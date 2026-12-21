@@ -11,7 +11,7 @@ pub use shared::fixture;
 mod wire;
 pub use shared::{
     Capabilities, Capture, Fault, LiveHost, Rejection, Report, Role, SharedClient, SharedError,
-    ShutdownError, Snapshot, attach_shared, start_shared,
+    ShutdownError, Snapshot, attach_shared, start_shared, start_shared_for_channels,
 };
 
 use endpoint::{Directory, Endpoint, Reservation};

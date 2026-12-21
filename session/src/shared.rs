@@ -105,11 +105,36 @@ pub(crate) fn start_with(
     role: Role,
     make: impl FnOnce(Identity, Guard) -> Input,
 ) -> Result<(Option<LiveHost>, SharedClient)> {
+    start_checked(source, initial, role, None, make)
+}
+
+/// Reject an incompatible local source before starting acquisition.
+/// Attachers still validate the existing host's snapshot after joining.
+pub fn start_shared_for_channels(
+    source: Source,
+    initial: Settings,
+    role: Role,
+    channels: &[u8],
+) -> Result<(Option<LiveHost>, SharedClient)> {
+    start_checked(source, initial, role, Some(channels), input)
+}
+
+fn start_checked(
+    source: Source,
+    initial: Settings,
+    role: Role,
+    channels: Option<&[u8]>,
+    make: impl FnOnce(Identity, Guard) -> Input,
+) -> Result<(Option<LiveHost>, SharedClient)> {
     match elect(source, |reservation, endpoint, listener| {
         let guard = Arc::new(Mutex::new(reservation));
         let mut endpoint = endpoint;
         let id = endpoint.identity();
-        let worker = Worker::start(id, make(id, guard.clone()), initial)?;
+        let input = make(id, guard.clone());
+        if channels.is_some_and(|required| required != input.source.capabilities().channels) {
+            return Err(Error::UnsupportedSettings);
+        }
+        let worker = Worker::start(id, input, initial)?;
         let server = Server::start(listener, id, Some(worker.hub.clone()))?;
         let client = SharedClient::join(endpoint.local_client()?, role)?;
         endpoint.publish()?;
@@ -140,13 +165,20 @@ pub mod fixture {
 
     pub fn simulated(
         initial: Settings,
+        channels: &[u8],
         make: impl FnOnce(u64) -> Box<dyn isds_acquisition::Source + Send>,
     ) -> Result<(Option<LiveHost>, SharedClient)> {
-        start_with(Source::Simulator, initial, Role::Operator, |id, _| Input {
-            source: make(id.instance),
-            minimum: 1,
-            failures: None,
-        })
+        start_checked(
+            Source::Simulator,
+            initial,
+            Role::Operator,
+            Some(channels),
+            |id, _| Input {
+                source: make(id.instance),
+                minimum: 1,
+                failures: None,
+            },
+        )
     }
 
     pub fn raw(

@@ -51,12 +51,20 @@ impl Source for Probe {
 
 #[test]
 fn incompatible_channels_rejected_before_start() {
-    let source = Probe {
-        case: "mono".into(),
-        sim: Simulator::new(1),
-        pulls: 0,
-    };
-    assert!(super::super::session::validate_channels(source.capabilities().channels).is_err());
+    if !shared::isolated("pty::incompatible_channels_rejected_before_start") {
+        return;
+    }
+    let result = sessions::simulated(SETTINGS, CHANNELS, |id| {
+        Box::new(Probe {
+            case: "mono".into(),
+            sim: Simulator::new(id),
+            pulls: 0,
+        })
+    });
+    assert!(matches!(
+        result,
+        Err(isds_session::Error::UnsupportedSettings)
+    ));
 }
 
 struct Observed<'a, C> {
@@ -190,7 +198,7 @@ fn exercise() {
             let pair = if case.starts_with("raw_") {
                 sessions::raw(initial(Origin::Device), injected(case.clone()))?
             } else {
-                sessions::simulated(SETTINGS, |id| {
+                sessions::simulated(SETTINGS, CHANNELS, |id| {
                     Box::new(Probe {
                         case: case.clone(),
                         sim: Simulator::new(id),
@@ -292,7 +300,7 @@ fn device_dispatch(case: &str) {
         |source, settings| {
             if case == "raw_sim" {
                 assert_eq!(source, Origin::Simulator);
-                return Ok(sessions::simulated(settings, |id| {
+                return Ok(sessions::simulated(settings, CHANNELS, |id| {
                     Box::new(Simulator::new(id))
                 })?);
             }

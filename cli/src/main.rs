@@ -101,10 +101,11 @@ fn main() -> ExitCode {
         .collect::<Vec<_>>();
     report(
         dispatch(&args, live::execute, record::execute, |source, settings| {
-            Ok(isds_session::start_shared(
+            Ok(isds_session::start_shared_for_channels(
                 source,
                 settings,
                 isds_session::Role::Operator,
+                scope::CHANNELS,
             )?)
         }),
         std::io::stdout().lock(),

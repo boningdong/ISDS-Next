@@ -3,13 +3,6 @@ use crate::record::healthy;
 use isds_acquisition::Delivery;
 use isds_session::{Rejection, SharedError, Snapshot};
 
-pub(super) fn validate_channels(channels: &[u8]) -> Result<(), Failure> {
-    if channels != [1, 2] {
-        return Err(Failure::unsupported());
-    }
-    Ok(())
-}
-
 #[derive(Default, Debug)]
 pub(super) struct Counts {
     pub last: u64,
@@ -77,7 +70,9 @@ impl Live {
         let state = self.client.inspect()?;
         healthy(state.fault)?;
         if v.session.is_none() {
-            validate_channels(&state.capabilities.channels)?;
+            if state.capabilities.channels != super::CHANNELS {
+                return Err(Failure::unsupported());
+            }
             v.rates.clone_from(&state.capabilities.rates_hz);
         }
         let latest = state.latest;

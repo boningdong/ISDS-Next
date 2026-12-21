@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use terminal::Console;
 use view::View;
 
+pub const CHANNELS: &[u8] = &[1, 2];
 const SETTINGS: Settings = Settings {
     rate_hz: 1_000_000,
     samples_per_channel: 16_000,

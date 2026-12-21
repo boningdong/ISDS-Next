@@ -43,7 +43,8 @@ fn frozen_draft_and_palette_do_not_survive_a_control_change() {
     if !isolated("shared::frozen_draft_and_palette_do_not_survive_a_control_change") {
         return;
     }
-    let (host, client) = sessions::simulated(SETTINGS, |id| Box::new(Simulator::new(id))).unwrap();
+    let (host, client) =
+        sessions::simulated(SETTINGS, CHANNELS, |id| Box::new(Simulator::new(id))).unwrap();
     let mut session = session::Live::new(client);
     let mut v = View::default();
     session.refresh(&mut v).unwrap();
@@ -89,7 +90,8 @@ fn record_across_settings_while_the_display_waits() {
     if !isolated("shared::record_across_settings_while_the_display_waits") {
         return;
     }
-    let (host, client) = sessions::simulated(SETTINGS, |id| Box::new(Simulator::new(id))).unwrap();
+    let (host, client) =
+        sessions::simulated(SETTINGS, CHANNELS, |id| Box::new(Simulator::new(id))).unwrap();
     let id = client.identity();
     let mut live = session::Live::new(client);
     let mut v = View::default();
@@ -159,7 +161,7 @@ fn compact_session_preserves_full_id_when_settings_change() {
         return;
     }
     let (host, mut client) =
-        sessions::simulated(SETTINGS, |id| Box::new(Simulator::new(id))).unwrap();
+        sessions::simulated(SETTINGS, CHANNELS, |id| Box::new(Simulator::new(id))).unwrap();
     let mut v = View::default();
     v.update_session(client.inspect().unwrap());
     v.accept(fixture()).unwrap();
