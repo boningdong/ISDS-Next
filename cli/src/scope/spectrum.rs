@@ -44,7 +44,8 @@ fn harmonics(frequency: Option<f64>, rate: u32, n: usize) -> [Option<usize>; 3] 
             return None;
         }
         let index = (hz * n as f64 / f64::from(rate)).round() as usize;
-        if index <= previous {
+        // For odd N, rounding a Nyquist tie up exceeds the last one-sided bin.
+        if index <= previous || index > n / 2 {
             return None;
         }
         previous = index;
@@ -59,7 +60,7 @@ impl Channel {
             result[0] = format!("{:.2} kHz", hz / 1000.);
         }
         for (field, index) in result[1..].iter_mut().zip(self.indices) {
-            if let Some(db) = index.and_then(|i| self.fft.bins[i].peak_dbv) {
+            if let Some(db) = index.and_then(|i| self.fft.bins.get(i)?.peak_dbv) {
                 *field = format!("{db:.1} dBV");
             }
         }

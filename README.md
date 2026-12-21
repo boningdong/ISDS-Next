@@ -86,6 +86,7 @@ Fundamental uses complete pulse cycles; Peak, Harmonic 2 and Harmonic 3 show pea
 F0 marks the fundamental bin; otherwise Peak marks the strongest visible bin when available.
 Off-bin tones spread across bins and may read low.
 Missing cycles, zero magnitude and unresolved or above-Nyquist harmonics give `—`.
+For odd sample counts, rounding up at Nyquist would exceed the final FFT bin, so that amplitude is unavailable even when the pulse frequency is known.
 At 48 MSa/s a frame spans less than one simulated pulse cycle.
 Clipping is unverified and simulated readings do not establish hardware accuracy.
 

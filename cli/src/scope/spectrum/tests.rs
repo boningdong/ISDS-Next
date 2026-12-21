@@ -3,6 +3,61 @@ use isds_acquisition::{Frame, Samples, Simulator, Source};
 use std::f64::consts::TAU;
 
 #[test]
+fn nyquist_requires_a_real_bin_for_each_harmonic_on_both_channels() {
+    let source = fixture(1_000_000, false);
+    let frame = &source.snapshot().unwrap().frame;
+    for n in [101, 100] {
+        let mut meta = frame.metadata().clone();
+        meta.requested.samples_per_channel = n;
+        meta.applied = Some(isds_acquisition::Settings {
+            rate_hz: 80_000,
+            samples_per_channel: n,
+        });
+        for (period, hz, odd, even) in [
+            (2, 40., [None, None, None], [Some(50), None, None]),
+            (4, 20., [Some(25), None, None], [Some(25), Some(50), None]),
+            (
+                6,
+                80. / 6.,
+                [Some(17), Some(34), None],
+                [Some(17), Some(33), Some(50)],
+            ),
+        ] {
+            for target in [1, 2] {
+                let mut channels = frame.channels().to_vec();
+                channels.reverse();
+                for ch in &mut channels {
+                    ch.samples = Samples::Volts(
+                        (0..n)
+                            .map(|j| {
+                                if ch.id != target {
+                                    1.
+                                } else if j % period == 1 {
+                                    2.
+                                } else {
+                                    0.
+                                }
+                            })
+                            .collect(),
+                    );
+                }
+                let snap = Snapshot::recorded(Frame::new(meta.clone(), channels).unwrap());
+                let rows = analyze(&snap);
+                let channel = rows[usize::from(target - 1)].as_ref().unwrap();
+                assert_eq!(channel.indices, if n == 101 { odd } else { even });
+                let values = channel.values();
+                assert_eq!(values[0], format!("{hz:.2} kHz"));
+                assert_eq!(values[period / 2] == "—", n == 101);
+                assert_eq!(
+                    rows[usize::from(2 - target)].as_ref().unwrap().values(),
+                    ["—"; 4]
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn cached_bins_follow_eviction_history_pending_waiting_and_single() {
     use super::super::view::Tab;
     use crossterm::event::KeyCode;
