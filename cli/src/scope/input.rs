@@ -1,4 +1,4 @@
-use super::view::{Layout, SCALES, TIMES_US, View};
+use super::view::{Layout, SCALES, SPANS_KHZ, TIMES_US, Tab as ViewTab, View};
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
 };
@@ -21,6 +21,9 @@ pub fn exit_requested(event: &Event) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    NextView,
+    Tab(ViewTab),
+    Span(i8),
     Commands,
     Choose(usize),
     Cursors,
@@ -134,7 +137,15 @@ impl View {
     }
     fn apply(&mut self, a: Action) {
         match a {
-            Action::Commands => self.palette = Some(Default::default()),
+            Action::NextView => {
+                self.tab = match self.tab {
+                    ViewTab::Scope => ViewTab::Spectrum,
+                    ViewTab::Spectrum => ViewTab::Scope,
+                }
+            }
+            Action::Tab(tab) => self.tab = tab,
+            Action::Span(d) => step(&mut self.span, d, SPANS_KHZ.len()),
+            Action::Commands => self.palette = Some(super::palette::Palette::new(self.tab)),
             Action::Choose(index) => {
                 if let Some(action) = self
                     .palette
@@ -237,6 +248,18 @@ impl View {
             Esc if self.help => self.help = false,
             _ if self.help => {}
             Char(':') => self.apply(Action::Commands),
+            Char('v' | 'V') => self.apply(Action::NextView),
+            PageUp => self.browse(-1),
+            PageDown => self.browse(1),
+            Char('1') => self.apply(Action::Target(0)),
+            Char('2') => self.apply(Action::Target(1)),
+            Char('f') => self.apply(Action::Rate),
+            Char(' ') => self.apply(Action::Hold),
+            _ if self.tab == ViewTab::Spectrum => match key.code {
+                Char('=') if !shift => self.apply(Action::Span(1)),
+                Char('-') if !shift => self.apply(Action::Span(-1)),
+                _ => {}
+            },
             Char('l' | 'L') => self.apply(Action::Cycle),
             Char('m' | 'M') => self.apply(Action::Overlay),
             Esc => self.cursors.visible = false,
@@ -245,10 +268,6 @@ impl View {
             Left | Right if shift && self.cursors.visible => self
                 .cursors
                 .move_active(if key.code == Left { -1 } else { 1 }),
-            PageUp => self.browse(-1),
-            PageDown => self.browse(1),
-            Char('1') => self.apply(Action::Target(0)),
-            Char('2') => self.apply(Action::Target(1)),
             Up => self.apply(Action::Move(i, 1)),
             Down => self.apply(Action::Move(i, -1)),
             Char('=' | '+' | '-' | '_') => {
@@ -263,7 +282,6 @@ impl View {
                     Action::Time(d)
                 })
             }
-            Char('f') => self.apply(Action::Rate),
             Char('g') => self.apply(Action::Mode),
             Char('s') => self.apply(Action::Source),
             Char('t' | 'T') => self.apply(Action::Edge),
@@ -274,7 +292,6 @@ impl View {
             Right => self.apply(Action::Shift(1)),
             Char('0') => self.apply(Action::Center),
             Char('a') => self.apply(Action::Arm),
-            Char(' ') => self.apply(Action::Hold),
             _ => {}
         }
         false

@@ -61,6 +61,15 @@ impl<C: Console> Console for Observed<'_, C> {
     }
     fn draw(&mut self, screen: cells::Screen) -> io::Result<()> {
         match self.case {
+            "spectrum_draw"
+                if screen.cells[..screen.w]
+                    .iter()
+                    .map(|c| c.ch)
+                    .collect::<String>()
+                    .contains("▸ Spectrum") =>
+            {
+                return Err(io::Error::other("test spectrum_draw failure"));
+            }
             "draw" => return Err(io::Error::other("test draw failure")),
             "unwind" => panic!("test unwind"),
             "cost" if (15..25).contains(&self.start.elapsed().as_secs()) => {
@@ -154,7 +163,7 @@ fn exercise() {
                 case == "held"
             );
         }
-        "setup" | "read" | "draw" => {
+        "setup" | "read" | "draw" | "spectrum_draw" => {
             assert!(error.message.contains(&format!("test {case} failure")))
         }
         _ => panic!("unknown case"),

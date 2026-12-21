@@ -145,7 +145,18 @@ impl Layout {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Scope,
+    Spectrum,
+}
+
+pub const SPANS_KHZ: [usize; 3] = [10, 25, 50];
+
 pub struct View {
+    pub tab: Tab,
+    pub span: usize,
+    spectra: std::cell::OnceCell<super::spectrum::Channels>,
     pub palette: Option<super::palette::Palette>,
     pub layout: Layout,
     pub overlay: bool,
@@ -173,6 +184,9 @@ impl View {
     }
     pub fn new(rates: &[u32]) -> Self {
         Self {
+            tab: Tab::Scope,
+            span: 1,
+            spectra: Default::default(),
             palette: None,
             layout: Layout::Sidebar,
             overlay: false,
@@ -207,6 +221,19 @@ impl View {
     pub fn snapshot(&self) -> Option<&Snapshot> {
         self.history.get(self.selected)
     }
+    pub fn spectra(&self) -> Option<&super::spectrum::Channels> {
+        let snapshot = self.snapshot()?;
+        Some(
+            self.spectra
+                .get_or_init(|| super::spectrum::analyze(snapshot)),
+        )
+    }
+    // Each immutable snapshot owns its capture ID and applied settings.
+    // Even at the eviction limit the same index may now name a different capture.
+    fn select(&mut self, index: usize) {
+        self.spectra.take();
+        self.selected = index;
+    }
     pub fn history_position(&self) -> Option<(usize, usize)> {
         let position = self.selected + 1;
         (position < self.history.len()).then_some((position, self.history.len()))
@@ -214,7 +241,7 @@ impl View {
     pub fn browse(&mut self, step: isize) {
         let next = self.selected.saturating_add_signed(step);
         if next != self.selected && next < self.history.len() {
-            self.selected = next;
+            self.select(next);
             self.held = true;
             self.waiting = false;
             self.resuming = false;
@@ -253,7 +280,7 @@ impl View {
         if self.history.len() == HISTORY_LIMIT {
             self.history.pop_front();
         }
-        self.selected = self.history.len();
+        self.select(self.history.len());
         self.history.push_back(snapshot);
         self.waiting = false;
         self.held = self.config.mode == Mode::Single;

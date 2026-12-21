@@ -3,6 +3,7 @@ mod display;
 mod input;
 mod palette;
 mod plot;
+mod spectrum;
 mod terminal;
 mod view;
 

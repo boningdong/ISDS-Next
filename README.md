@@ -50,6 +50,7 @@ The display uses at most 512 columns by 256 rows and inherits your terminal font
 
 | Keys            | Action                                                        |
 | --------------- | ------------------------------------------------------------- |
+| `V`             | Switch between Scope and Spectrum on the same capture.        |
 | `1` / `2`       | Select the channel marked ▸ for position and voltage changes. |
 | `L` / `M`       | Cycle layouts A/B/C or toggle split and overlay.             |
 | `↑` / `↓`       | Move it in quarter divisions, up to two either way.           |
@@ -67,8 +68,25 @@ The display uses at most 512 columns by 256 rows and inherits your terminal font
 | `C` / Tab / Esc | Toggle cursors, switch A/B, or hide cursors.                  |
 | Shift `←` / `→` | Move the active cursor by 1% of the visible span.             |
 | `?` / Esc       | Open help / close help.                                       |
-| `:`             | Search Scope commands by shortcut or name.                    |
+| `:`             | Search commands for this view by shortcut or name.            |
 | `q` or Ctrl-C   | Quit, including from help and the resize prompt.              |
+
+Click Scope or Spectrum in the header, press `V`, or run Next view from Commands.
+Recordings and `R` are reserved and inactive.
+Spectrum shares the selected channel (`1`/`2`), sample rate (`f`), freeze and history with Scope.
+Click the channel or span buttons, or use `=` / `-` in Spectrum to increase or decrease the span through 10, 25 (default) and 50 kHz.
+Scope layout, cursors, trigger and zoom are preserved.
+
+Spectrum runs the [rectangular FFT](#frequency-spectrum) over all 16,000 samples of the displayed capture on each channel.
+Only the selected capture's two transforms are cached, outside the history payload budget, with 8,001 bins each plus temporary work buffers during analysis.
+The plot omits DC, shows the tallest bin per column from −70 to +10 dBV and caps larger amplitudes at the top.
+The table covers the entire capture regardless of span.
+Fundamental uses complete pulse cycles; Peak, Harmonic 2 and Harmonic 3 show peak dBV relative to 1 V at the nearest bins to that frequency and its next two multiples (halfway rounds up).
+F0 marks the fundamental bin; otherwise Peak marks the strongest visible bin when available.
+Off-bin tones spread across bins and may read low.
+Missing cycles, zero magnitude and unresolved or above-Nyquist harmonics give `—`.
+At 48 MSa/s a frame spans less than one simulated pulse cycle.
+Clipping is unverified and simulated readings do not establish hardware accuracy.
 
 Click Commands or type `:` to search without leaving the trace.
 Type up to 40 printable ASCII characters, including spaces and `q`; matching ignores case.
@@ -135,7 +153,8 @@ Forced termination or loss of the terminal can prevent restoration.
 
 For terminal integration tests, `cargo test --release --locked -p isds --bin isds --no-run` prints the test executable path.
 Run that executable with `--ignored --exact scope::tests::pty::exercise --nocapture` on a disposable pseudo-terminal, with stderr captured separately.
-Set `ISDS_PTY_CASE` to `setup`, `mouse_setup`, `mouse_cleanup`, `start`, `configure`, `read`, `draw`, `unwind`, `disconnect`, `held`, `stop` or `cost`.
+Set `ISDS_PTY_CASE` to `setup`, `mouse_setup`, `mouse_cleanup`, `start`, `configure`, `read`, `draw`, `spectrum_draw`, `unwind`, `disconnect`, `held`, `stop` or `cost`.
+For `spectrum_draw`, send `v` after startup to inject a failure drawing Spectrum.
 For `held` send `C` and Page Up after several paints, before the injected disconnect at pull 40; verify History and the cursor row appear before failure.
 For `stop` or `mouse_cleanup` send `q` after startup; for `configure` send `f`.
 The mouse cases simulate a writer failure after enabling mouse reports or during their removal; check the remaining cleanup attempts separately.

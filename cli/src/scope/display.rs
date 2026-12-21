@@ -2,7 +2,7 @@ use super::{
     cells::*,
     input::{Action, decimal},
     plot,
-    view::{Layout, View},
+    view::{Layout, Tab, View},
 };
 use isds_acquisition::trigger::Mode;
 
@@ -15,16 +15,37 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
     let (w, h) = (s.w, s.h);
     s.fill(0, 0, w, PANEL);
     s.fill(0, h - 1, w, PANEL);
-    s.text(1, 0, TRACE[1], "┌─┐┌─");
-    s.text(7, 0, TEXT, "ISDS Next / Scope");
-    s.text(26, 0, VIOLET, "Simulated");
+    let start = if w >= 108 {
+        s.text(1, 0, TRACE[1], "┌─┐┌─");
+        s.text(7, 0, TEXT, "ISDS Next");
+        18
+    } else {
+        1
+    };
+    s.text(start, 0, DIM, "V");
+    for (offset, tab, label) in [(2, Tab::Scope, "Scope"), (11, Tab::Spectrum, "Spectrum")] {
+        let (mark, color) = if v.tab == tab {
+            ("▸", TRACE[1])
+        } else {
+            (" ", TEXT)
+        };
+        s.button(
+            start + offset,
+            0,
+            color,
+            &format!("{mark} {label} "),
+            Action::Tab(tab),
+        );
+    }
+    s.text(start + 23, 0, DIM, "Recordings");
+    s.text(start + 35, 0, VIOLET, "Simulated");
     if v.help {
-        help(&mut s);
+        help(&mut s, v.tab);
         return s;
     }
     if let Some(snap) = v.snapshot() {
         let id = snap.frame.metadata().id.number;
-        s.text(37, 0, DIM, &format!("#{id}"));
+        s.text(start + 46, 0, DIM, &format!("#{id}"));
     }
     if let Some((index, count)) = v.history_position() {
         s.button(
@@ -43,6 +64,18 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
         s.button(w - 10, 0, 0x82e7bd, " Live ", Action::Hold);
     }
     footer(&mut s, v);
+    match v.tab {
+        Tab::Spectrum => super::spectrum::draw(&mut s, v, status(v)),
+        Tab::Scope => scope(&mut s, v),
+    }
+    if let Some(palette) = &v.palette {
+        palette.draw(&mut s, v.held);
+    }
+    s
+}
+
+fn scope(s: &mut Screen, v: &View) {
+    let (w, h) = (s.w, s.h);
     let wide = w >= 108;
     let sidebar = v.layout == Layout::Sidebar;
     let (width, bottom) = if wide {
@@ -52,10 +85,10 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
     } else {
         (w, h - 4)
     };
-    navigation(&mut s, v, width);
+    navigation(s, v, width);
     if !sidebar {
         for i in 0..2 {
-            strip(&mut s, v, i, i * (width / 2), width / 2);
+            strip(s, v, i, i * (width / 2), width / 2);
         }
     }
     let origin = if sidebar { 2 } else { 4 };
@@ -63,29 +96,32 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
         bottom - usize::from(v.cursors.visible) - 3 * usize::from(v.layout == Layout::Top);
     if let Some(snap) = v.snapshot() {
         let area = plot::Area::new(v, width, origin, plot_bottom);
-        plot::draw(&mut s, v, snap, &area);
+        plot::draw(s, v, snap, &area);
         if v.layout == Layout::Top {
-            table(&mut s, v, width, plot_bottom);
+            table(s, v, width, plot_bottom);
         } else if v.layout == Layout::OnPlot {
             for (i, y) in area.readout_rows(v.overlay).into_iter().enumerate() {
-                readout(&mut s, v, i, width, y);
+                readout(s, v, i, width, y);
             }
         }
         if v.cursors.visible {
-            plot::cursor_bar(
-                &mut s,
-                v,
-                bottom - 1,
-                plot::window(v, snap).difference(v, snap),
-            );
+            plot::cursor_bar(s, v, bottom - 1, plot::window(v, snap).difference(v, snap));
         }
     } else {
         s.text(2, origin + 1, DIM, "Waiting for the first capture");
         if v.cursors.visible {
-            plot::cursor_bar(&mut s, v, bottom - 1, None);
+            plot::cursor_bar(s, v, bottom - 1, None);
         }
     }
-    let status = if v.held && v.pending() {
+    if wide {
+        rail(s, v, status(v))
+    } else {
+        below(s, v, status(v), bottom)
+    }
+}
+
+fn status(v: &View) -> &'static str {
+    if v.held && v.pending() {
         "Pending"
     } else if v.held && v.history_position().is_some() {
         "History"
@@ -101,16 +137,7 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
             Some(_) => "Auto · Free run",
             None => "Armed",
         }
-    };
-    if wide {
-        rail(&mut s, v, status)
-    } else {
-        below(&mut s, v, status, bottom)
     }
-    if let Some(palette) = &v.palette {
-        palette.draw(&mut s, v.held);
-    }
-    s
 }
 
 fn navigation(s: &mut Screen, v: &View, width: usize) {
@@ -262,9 +289,13 @@ fn footer(s: &mut Screen, v: &View) {
         TRACE[v.target],
         &format!("1 2 CH{}", v.target + 1),
     );
-    s.text(25, h - 1, TEXT, "↑↓ Pos  =- Time  +_ V/div");
-    if w >= 108 {
-        s.text(54, h - 1, VIOLET, "C Cursors  [ ] Level")
+    if v.tab == Tab::Spectrum {
+        s.text(25, h - 1, TEXT, "=− Span   V View   f Rate");
+    } else {
+        s.text(25, h - 1, TEXT, "↑↓ Pos  =- Time  +_ V/div");
+        if w >= 108 {
+            s.text(54, h - 1, VIOLET, "C Cursors  [ ] Level")
+        }
     }
     s.button(w - 28, h - 1, TEXT, ": Commands", Action::Commands);
     s.text(w - 15, h - 1, DIM, "? Help  q Quit");
@@ -278,6 +309,12 @@ fn selectors(v: &View) -> [(&'static str, String, Action); 3] {
     ]
 }
 fn acquisition(s: &mut Screen, v: &View, x: usize, y: usize) {
+    rate(s, v, x, y);
+    s.button(x + 15, y, TEXT, " − ", Action::Time(-1));
+    s.text(x + 19, y, DIM, &format!("{} µs/div", v.time_us()));
+    s.button(x + 31, y, TEXT, " + ", Action::Time(1));
+}
+pub(super) fn rate(s: &mut Screen, v: &View, x: usize, y: usize) {
     s.button(
         x,
         y,
@@ -285,9 +322,6 @@ fn acquisition(s: &mut Screen, v: &View, x: usize, y: usize) {
         &format!(" f {} MSa/s ", v.settings.rate_hz / 1_000_000),
         Action::Rate,
     );
-    s.button(x + 15, y, TEXT, " − ", Action::Time(-1));
-    s.text(x + 19, y, DIM, &format!("{} µs/div", v.time_us()));
-    s.button(x + 31, y, TEXT, " + ", Action::Time(1));
 }
 fn level(s: &mut Screen, v: &View, x: usize, y: usize) {
     s.button(x, y, VIOLET, " − ", Action::Level(-1));
@@ -434,36 +468,53 @@ fn readout(s: &mut Screen, v: &View, i: usize, width: usize, y: usize) {
     s.text(x, y, TRACE[i], &text);
 }
 
-fn help(s: &mut Screen) {
+fn help(s: &mut Screen, tab: Tab) {
     let x = (s.w - 68) / 2;
     let y = (s.h - 22) / 2;
-    for (row, line) in [
-        "Scope keys",
-        "L  M        Cycle layouts / toggle overlay (light dots: both)",
-        "1  2        Select CH1 or CH2 for keyboard controls",
-        "↑  ↓        Move selected trace by 0.25 div",
-        "=  -        Increase / decrease time per division",
-        "+  _        Increase / decrease volts per division (Shift = / -)",
-        "f           Cycle shared sampling frequency",
-        "g  s  t     Cycle mode, source or edge",
-        "[  ]  e     Lower / raise by 0.05 V or edit level (Enter applies)",
-        "←  →  0     Move time zero by 2% or center it",
-        "a           Arm Single again",
-        "Space       Freeze / resume display; simulation continues",
-        "PgUp PgDn   Inspect older / newer captures; Space returns live",
-        "C  Tab      Toggle cursors / switch A and B; Esc hides cursors",
-        "Shift ← →   Move active cursor by 1% of span; — means unavailable",
-        ":           Search commands; Esc closes, q types, Ctrl-C quits",
-        "Drag ▼ horizontally or T vertically. Click % to center.",
-        "While frozen, rate and trigger changes wait for resume or arm.",
-        "Shown: retained capture settings. Blank span: no samples.",
-        "Readings cover all 16,000 samples. Clipping is unverified.",
-        "fps counts live paints. MSa/s describes sample spacing.",
-        "Overlay axis follows the trigger source.",
-    ]
-    .iter()
-    .enumerate()
-    {
+    let lines: &[&str] = match tab {
+        Tab::Spectrum => &[
+            "Spectrum keys     V switches to Scope",
+            "1  2        Select channel",
+            "=  -        Increase / decrease span (10, 25 or 50 kHz)",
+            "f           Cycle shared sample rate; frozen changes wait",
+            "Space       Freeze / resume; simulation continues",
+            "PgUp PgDn   Inspect older / newer captures",
+            ":           Search commands; Esc closes, Ctrl-C quits",
+            "",
+            "FFT uses the entire displayed capture. DC omitted.",
+            "Peak dBV = 20 log10(peak volts / 1 V). Clipping unverified.",
+            "Fundamental uses complete pulse cycles. Peak, H2 and H3",
+            "use nearest bins at that frequency and its next multiples.",
+            "— means unavailable. Off-bin tones spread across bins.",
+            "Peak on the plot marks the strongest visible bin if the",
+            "fundamental cannot be marked. Span changes only the plot.",
+        ],
+        Tab::Scope => &[
+            "Scope keys     V switches to Spectrum",
+            "L  M        Cycle layouts / toggle overlay (light dots: both)",
+            "1  2        Select CH1 or CH2 for keyboard controls",
+            "↑  ↓        Move selected trace by 0.25 div",
+            "=  -        Increase / decrease time per division",
+            "+  _        Increase / decrease volts per division (Shift = / -)",
+            "f           Cycle shared sampling frequency",
+            "g  s  t     Mode (resumes and applies pending edits), source, edge",
+            "[  ]  e     Lower / raise by 0.05 V or edit level (Enter applies)",
+            "←  →  0     Move time zero by 2% or center it",
+            "a           Arm Single again",
+            "Space       Freeze / resume display; simulation continues",
+            "PgUp PgDn   Inspect older / newer captures; Space returns live",
+            "C  Tab      Toggle cursors / switch A and B; Esc hides cursors",
+            "Shift ← →   Move active cursor by 1% of span; — means unavailable",
+            ":           Search commands; Esc closes, q types, Ctrl-C quits",
+            "Drag ▼ horizontally or T vertically. Click % to center.",
+            "Frozen edits wait for resume, arm or mode change.",
+            "Shown: retained capture settings. Blank span: no samples.",
+            "Readings cover all 16,000 samples. Clipping is unverified.",
+            "fps counts live paints. MSa/s describes sample spacing.",
+            "Overlay axis follows the trigger source.",
+        ],
+    };
+    for (row, line) in lines.iter().enumerate() {
         s.text(x, y + row, if row == 0 { TRACE[1] } else { TEXT }, line);
     }
     s.text(1, s.h - 1, DIM, "Esc Close help   q Quit");

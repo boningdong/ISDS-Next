@@ -1,13 +1,20 @@
-use super::{cells::*, input::Action};
+use super::{cells::*, input::Action, view::Tab};
 use crossterm::event::KeyCode;
 
-#[derive(Default)]
 pub struct Palette {
+    tab: Tab,
     query: String,
     selected: usize,
 }
 
 impl Palette {
+    pub fn new(tab: Tab) -> Self {
+        Self {
+            tab,
+            query: String::new(),
+            selected: 0,
+        }
+    }
     fn matches(&self, held: bool) -> impl Iterator<Item = (&'static str, &'static str, Action)> {
         let query = self.query.to_ascii_lowercase();
         [
@@ -16,6 +23,10 @@ impl Palette {
                 if held { "Resume" } else { "Freeze" },
                 Action::Hold,
             ),
+            ("V", "Next view", Action::NextView),
+            ("f", "Cycle sample rate", Action::Rate),
+            ("=", "Increase span", Action::Span(1)),
+            ("-", "Decrease span", Action::Span(-1)),
             ("L", "Cycle channel layouts", Action::Cycle),
             ("M", "Overlay / split traces", Action::Overlay),
             ("C", "Toggle cursors", Action::Cursors),
@@ -26,6 +37,11 @@ impl Palette {
             ("2", "Keyboard targets CH2", Action::Target(1)),
         ]
         .into_iter()
+        .filter(|(_, _, action)| match action {
+            Action::Span(_) => self.tab == Tab::Spectrum,
+            Action::Hold | Action::Target(_) | Action::Rate | Action::NextView => true,
+            _ => self.tab == Tab::Scope,
+        })
         .filter(move |(key, name, _)| {
             format!("{key} {name}")
                 .to_ascii_lowercase()
@@ -66,7 +82,7 @@ impl Palette {
         let y = (s.h - 15) / 2;
         s.targets = Default::default();
         let blank = " ".repeat(52);
-        for row in y..y + 15 {
+        for row in y..y + 17 {
             s.fill(x, row, 52, PANEL);
             s.text(x, row, TEXT, &blank);
         }
@@ -93,6 +109,6 @@ impl Palette {
         if count == 0 {
             s.text(x + 3, y + 4, DIM, "No matches");
         }
-        s.text(x + 2, y + 13, DIM, "↑ ↓ Select   Enter Apply   Esc Close");
+        s.text(x + 2, y + 15, DIM, "↑ ↓ Select   Enter Apply   Esc Close");
     }
 }
