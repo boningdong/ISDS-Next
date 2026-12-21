@@ -576,3 +576,36 @@ fn changed_record_and_failed_publication_preserve_user_data() {
         home.probe();
     }
 }
+
+#[test]
+fn malformed_discovery_fields_never_authorize_recovery() {
+    let home = Home::new();
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(home.dir())
+        .unwrap();
+    let path = home.dir().join("device");
+    for fixture in [
+        r#"{"format": {"isds-session-v1": null}, "source": {"device": null}, "instance": 12, "socket": [1, 2]}"#,
+        r#"{"format":{"isds-session-v1":null},"source":"device","instance":12,"socket":{"dev":1,"ino":2}}"#,
+        r#"{"format":"isds-session-v1","source":{"device":null},"instance":12,"socket":{"dev":1,"ino":2}}"#,
+        r#"{"format":"isds-session-v1","source":"device","instance":12,"socket":[1,2]}"#,
+        r#"{"format":"isds-session-v1","source":"device","instance":12,"socket":{"dev":1,"ino":2,"ino":3}}"#,
+    ] {
+        println!("discovery {fixture}");
+        fs::write(&path, fixture).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let before = metadata(&path);
+        let mut starter = home.run("start", "");
+        starter.expect("election");
+        starter.expect("Conflict");
+        starter.done();
+        let mut observer = home.run("attach", "");
+        observer.expect("Conflict");
+        observer.done();
+        assert_eq!(metadata(&path), before);
+        assert_eq!(fs::read_to_string(&path).unwrap(), fixture);
+        assert_eq!(fs::read_dir(home.dir()).unwrap().count(), 1);
+        home.probe();
+    }
+}

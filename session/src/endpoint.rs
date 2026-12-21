@@ -41,9 +41,12 @@ impl From<Metadata> for Inode {
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Record {
+    #[serde(deserialize_with = "crate::json::string_enum")]
     format: RecordFormat,
+    #[serde(deserialize_with = "crate::json::string_enum")]
     source: Source,
     instance: u64,
+    #[serde(deserialize_with = "crate::json::object")]
     socket: Inode,
 }
 

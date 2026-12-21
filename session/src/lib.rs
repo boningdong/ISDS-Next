@@ -2,6 +2,7 @@
 #![cfg(unix)]
 
 mod endpoint;
+mod json;
 mod local;
 mod server;
 mod wire;

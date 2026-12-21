@@ -34,6 +34,8 @@ Both ends verify the peer effective user before exchanging application data (`ge
 The boundary assumes cooperating processes under one account, stable lock inodes and no malicious same-user path changes.
 
 `device` and `simulator` in that directory are private `isds-session-v1` discovery records.
+The JSON object uses strings for `format` and `source`, an unsigned integer for `instance`, and a `socket` object with unsigned `dev` and `ino` fields.
+Malformed records cause `Conflict` and stay in place, even when the socket is missing.
 Each points to a socket named `d` or `s` plus a random 16-digit lowercase hex instance.
 Publication links a complete pending record into place without replacing existing objects.
 Only a reservation holder can retire stale discovery state.
