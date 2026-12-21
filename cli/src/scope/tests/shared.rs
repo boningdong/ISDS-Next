@@ -58,6 +58,8 @@ fn frozen_draft_and_palette_do_not_survive_a_control_change() {
     let grant = ai.claim(&state).unwrap();
     session.refresh(&mut v).unwrap();
     assert_eq!(v.settings, SETTINGS);
+    let locked = display::render(&v, (80, 24), None);
+    assert!(text(&locked).contains("Rate locked · reopen Commands"));
     key(&mut v, KeyCode::Enter);
     assert!(v.palette.is_some());
     key(&mut v, KeyCode::Esc);

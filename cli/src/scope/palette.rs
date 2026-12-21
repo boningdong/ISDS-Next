@@ -180,6 +180,7 @@ impl Palette {
             let selected = i == selected_index;
             let mark = if selected { '▸' } else { ' ' };
             let row = y + 4 + i;
+            count += 1;
             if action == Action::Rate && self.stale_rate {
                 s.text(x + 2, row, DIM, "Rate locked · reopen Commands");
                 continue;
@@ -194,7 +195,6 @@ impl Palette {
             if !selected {
                 s.fill(x + 2, row, 48, PANEL);
             }
-            count += 1;
         }
         if count == 0 {
             s.text(x + 3, y + 4, DIM, "No matches");
