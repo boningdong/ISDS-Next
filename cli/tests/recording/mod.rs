@@ -3,7 +3,7 @@ use isds_acquisition::Frame;
 use isds_recording::Reader;
 use std::{
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Stdio},
     sync::Barrier,
 };
@@ -57,8 +57,23 @@ impl Recorder {
 
 impl Drop for Recorder {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let prior = self.0.try_wait();
+        if !matches!(prior, Ok(Some(_))) {
+            let _ = self.0.kill();
+        }
+        let exit = self.0.wait();
+        if let Some(mut out) = self.0.stdout.take() {
+            let mut text = String::new();
+            let _ = out.read_to_string(&mut text);
+            let mut errors = String::new();
+            if let Some(mut err) = self.0.stderr.take() {
+                let _ = err.read_to_string(&mut errors);
+            }
+            eprintln!(
+                "pid={} before cleanup={prior:?} exit={exit:?} stdout={text} stderr={errors}",
+                self.0.id()
+            );
+        }
     }
 }
 
@@ -116,25 +131,35 @@ impl Read for Staging {
     }
 }
 
-fn owner_file() -> fs::File {
-    progress(1);
+fn staged_files(count: usize) -> Vec<PathBuf> {
+    progress(count);
     let staging: Vec<_> = fs::read_dir(".")
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "partial"))
         .collect();
-    assert_eq!(staging.len(), 1);
-    fs::File::open(&staging[0]).unwrap()
+    assert_eq!(staging.len(), count);
+    staging
+}
+
+fn staged(path: &Path) -> Reader<Staging> {
+    Reader::open(Staging {
+        file: fs::File::open(path).unwrap(),
+        deadline: Instant::now() + Duration::from_secs(5),
+    })
+    .unwrap()
+}
+
+// A file length alone can describe a partially written frame. Require a
+// complete first capture from the new writer before changing its settings.
+fn attached_first(owner: &Path) -> Frame {
+    let path = staged_files(2).into_iter().find(|p| p != owner).unwrap();
+    staged(&path).next_frame().unwrap().unwrap()
 }
 
 // SIGINT stops at this writer's last append, independently of other clients.
-fn wait_for_owner_append(file: fs::File, expected: &Frame) {
+fn wait_for_owner_append(mut reader: Reader<Staging>, expected: &Frame) {
     let target = expected.metadata().id;
-    let mut reader = Reader::open(Staging {
-        file,
-        deadline: Instant::now() + Duration::from_secs(5),
-    })
-    .unwrap();
     for number in 1..=target.number {
         let frame = reader.next_frame().unwrap().unwrap();
         assert_eq!(frame.metadata().id.session, target.session);
@@ -151,12 +176,13 @@ fn shared_interval() {
     if isolated("recording::shared_interval") {
         return;
     }
-    let owner = Recorder::start("record --output main");
-    let staging = owner_file();
+    // Keep the debug writers within the 32-frame retention window from
+    // capture one. Pin only the sample count so rates can still change.
+    let owner = Recorder::start("record --output main --samples 400");
+    let path = staged_files(1).pop().unwrap();
+    let staging = staged(&path);
     let mut ai = attach_shared(Source::Simulator, Role::Ai).unwrap();
     let _frozen = attach_shared(Source::Simulator, Role::Observer).unwrap();
-    invoke("configure --samples 1600", 0);
-    until(|| ai.inspect().unwrap().latest_revision == 2);
     let state = ai.inspect().unwrap();
     let grant = ai.claim(&state).unwrap();
     assert_eq!(
@@ -164,13 +190,14 @@ fn shared_interval() {
         "settings_conflict"
     );
     assert!(!Path::new("conflict").exists());
-    invoke("record --frames 1 --samples 1600 --output constrained", 0);
+    invoke("record --frames 1 --samples 400 --output constrained", 0);
     let attached = Recorder::start("record --output second --frames 12");
-    progress(2);
-    let original = ai.latest().unwrap();
+    let first = attached_first(&path);
+    let original = ai.exact(first.metadata().id).unwrap();
+    assert_eq!(first, original.frame);
     let new = Settings {
         rate_hz: 4_000_000,
-        samples_per_channel: 1600,
+        samples_per_channel: 400,
     };
     ai.configure(&grant, new).unwrap();
     let summary = attached.finish(0);
@@ -178,13 +205,13 @@ fn shared_interval() {
     assert_eq!(summary["stop_reason"], "limit");
     assert_eq!(summary["requested"]["rate_hz"], 1000000);
     assert_eq!(ai.inspect().unwrap().settings(), new);
-    let pinned = Recorder::start("record --output pinned --samples 1600");
-    progress(2);
+    let pinned = Recorder::start("record --output pinned --rate 4000000");
+    assert_eq!(attached_first(&path).metadata().requested, new);
     let basis = ai.inspect().unwrap();
     ai.configure(
         &basis,
         Settings {
-            samples_per_channel: 800,
+            rate_hz: 8_000_000,
             ..new
         },
     )
@@ -199,10 +226,12 @@ fn shared_interval() {
     assert_eq!(owner.finish(0)["mixed_settings"], true);
     let main = verified("main");
     assert_ne!(main[0].metadata().requested, new);
-    assert!(main.contains(changed));
+    for frame in &second {
+        assert_eq!(frame, &main[frame.metadata().id.number as usize - 1]);
+    }
     assert_eq!(second.len(), 12);
     assert!(second[0].metadata().id.number > 1);
-    assert!(second.contains(&original.frame));
+    assert_eq!(second[0], original.frame);
     assert_eq!(
         invoke("replay --input second --frame 12", 0)["requested"]["rate_hz"],
         4000000
@@ -214,13 +243,15 @@ fn owner_and_attacher_save_matching_frames() {
     if isolated("recording::owner_and_attacher_save_matching_frames") {
         return;
     }
-    let owner = Recorder::start("record --output main");
-    let staging = owner_file();
+    let owner = Recorder::start("record --output main --samples 400");
+    let path = staged_files(1).pop().unwrap();
+    let staging = staged(&path);
     let mut observer = attach_shared(Source::Simulator, Role::Observer).unwrap();
     let second = Recorder::start("record --output second --frames 15");
-    progress(2);
-    let original = observer.latest().unwrap();
-    invoke("configure --rate 4000000 --samples 1600", 0);
+    let first = attached_first(&path);
+    let original = observer.exact(first.metadata().id).unwrap();
+    assert_eq!(first, original.frame);
+    invoke("configure --rate 4000000", 0);
     assert_eq!(second.finish(0)["mixed_settings"], true);
     let attached = verified("second");
     wait_for_owner_append(staging, attached.last().unwrap());
@@ -231,7 +262,7 @@ fn owner_and_attacher_save_matching_frames() {
     let main = verified("main");
     assert_eq!(main[0].metadata().id.number, 1);
     assert_eq!(attached.len(), 15);
-    assert!(attached.contains(&original.frame));
+    assert_eq!(attached[0], original.frame);
     for frame in &attached {
         assert_eq!(frame, &main[frame.metadata().id.number as usize - 1]);
     }
@@ -258,26 +289,26 @@ fn concurrent_starts() {
     let (one, two) = thread::scope(|scope| {
         let first = scope.spawn(|| {
             barrier.wait();
-            Recorder::start("record --output one --frames 30")
+            Recorder::start("record --output one --frames 30 --samples 400")
         });
         let second = scope.spawn(|| {
             barrier.wait();
-            Recorder::start("record --output two --frames 30")
+            Recorder::start("record --output two --frames 30 --samples 400")
         });
         barrier.wait();
         (first.join().unwrap(), second.join().unwrap())
     });
-    progress(2);
+    let paths = staged_files(2);
     let live = invoke("capture", 0);
     let mut client = attach_shared(Source::Simulator, Role::Observer).unwrap();
     let id = client.identity();
     assert_eq!(live["capture_id"]["session"], id.instance.to_string());
     let mut starts = vec![];
     // Inspect only provisional first frames while both writers are still running.
-    for entry in fs::read_dir(".").unwrap().flatten() {
-        let mut reader = Reader::open(fs::File::open(entry.path()).unwrap()).unwrap();
-        let frame = reader.next_frame().unwrap().unwrap();
+    for path in paths {
+        let frame = staged(&path).next_frame().unwrap().unwrap();
         assert_eq!(frame.metadata().id.session, id.instance);
+        assert_eq!(frame, client.exact(frame.metadata().id).unwrap().frame);
         starts.push(frame.metadata().id.number);
     }
     starts.sort();
