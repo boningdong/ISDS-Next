@@ -7,6 +7,26 @@ The ISDS205C is the only initial hardware target.
 Each model will have a profile describing its capabilities, and related models can share a protocol driver.
 The aim is to add future oscilloscopes, including other brands, without rewriting the analysis engine or interfaces.
 
+## Simulate a frame offline
+
+From the workspace root with Rust 1.89 or later, run the [Rust example](acquisition/examples/simulate.rs):
+
+```sh
+cargo run --offline --locked -p isds-acquisition --example simulate
+```
+
+This library has no USB dependency.
+Each `Source::pull` generates one frame in memory, with no recording, timer or background acquisition.
+CH1 is a 0–3.3 V PWM signal (2.5 kHz, 40% duty) and CH2 is its steady-state RC response (135 µs time constant).
+Both channels use the same 1, 4, 8, 16 or 48 MSa/s rate and 1–65,536 samples each.
+Simulation rates describe sample spacing; physical rates remain unverified.
+
+Assign each simulator instance a distinct session ID.
+Capture numbers start at one and advance across restarts.
+Changing the count with `configure` preserves phase; restarting or changing rate resets the sample index to zero and marks a discontinuity after prior output.
+Read `Frame::channels()` for original samples and `Frame::metadata()` for identity, settings and continuity.
+`elapsed_seconds` returns an exact fraction only for a confirmed continuous interval inside a frame.
+
 ## Identify on Apple Silicon macOS
 
 Use a normal user account with Xcode Command Line Tools, Rust 1.89 or later, `pkg-config` and libusb 1.0 (tested with 1.0.30).
