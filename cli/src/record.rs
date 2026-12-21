@@ -62,6 +62,7 @@ where
             })
         }
         Backend::Simulated => simulated(request, stop, &mut Simulator::new(session)),
+        Backend::Replay => Err(Failure::usage()),
     }
 }
 

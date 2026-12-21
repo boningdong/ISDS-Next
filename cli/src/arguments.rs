@@ -9,11 +9,14 @@ Usage: isds COMMAND [--simulate] [--json] [OPTIONS]
   measure   Acquire once and measure one channel (--channel ID, default first)
   record    Save all frames to a new file: --output PATH [--frames N]
             Positive u64 frame limit or Ctrl-C to finish; without a limit disk can fill.
+  replay    Offline: --input PATH [--frame N] [--measure [--channel ID]]
+            Frame positions start at 1 (default); measure defaults to the first channel.
+            No --simulate or live settings. The entire recording is checked first.
   -h, --help  Show this help
 For settings, capture, measure and record: --rate HZ (default 1000000 Sa/s)
   and --samples COUNT (default 16384 per channel), for this invocation only.
-Device is the default; close other scope apps before physical use.
-Device timing and scaling are unverified. Use --simulate for offline operation.
+Live commands default to the device; close other scope apps before physical use.
+Device timing and scaling are unverified. Use --simulate for simulated input.
 --json writes one v1 result or error. See README for fields and exit codes.";
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
@@ -25,6 +28,7 @@ pub enum Command {
     Capture,
     Measure,
     Record,
+    Replay,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -32,6 +36,7 @@ pub enum Command {
 pub enum Backend {
     Device,
     Simulated,
+    Replay,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -49,6 +54,9 @@ pub struct Request {
     pub channel: Option<u8>,
     pub output: Option<String>,
     pub frames: Option<u64>,
+    pub input: Option<String>,
+    pub frame: Option<u64>,
+    pub measure: bool,
 }
 
 impl Context {
@@ -61,10 +69,12 @@ impl Context {
             Some("capture") => Some(Command::Capture),
             Some("measure") => Some(Command::Measure),
             Some("record") => Some(Command::Record),
+            Some("replay") => Some(Command::Replay),
             _ => None,
         };
         let source = match command {
             Some(Command::Help) | None => None,
+            Some(Command::Replay) => Some(Backend::Replay),
             _ if args.iter().any(|s| s == "--simulate") => Some(Backend::Simulated),
             _ => Some(Backend::Device),
         };
@@ -84,6 +94,9 @@ impl Context {
             channel: None,
             output: None,
             frames: None,
+            input: None,
+            frame: None,
+            measure: false,
         };
         let configurable = matches!(
             command,
@@ -95,20 +108,29 @@ impl Context {
         while let Some(flag) = tokens.next() {
             match flag.as_str() {
                 "--json" if !json => json = true,
-                "--simulate" if !simulated && command != Command::Help => simulated = true,
+                "--simulate"
+                    if !simulated && !matches!(command, Command::Help | Command::Replay) =>
+                {
+                    simulated = true
+                }
                 "--rate" if configurable => number(&mut request.rate, tokens.next())?,
                 "--samples" if configurable => number(&mut request.samples, tokens.next())?,
                 "--frames" if command == Command::Record => {
                     number(&mut request.frames, tokens.next())?
                 }
                 "--output" if command == Command::Record && request.output.is_none() => {
-                    let path = tokens
-                        .next()
-                        .filter(|p| !p.is_empty() && !p.starts_with('-'))
-                        .ok_or_else(Failure::usage)?;
-                    request.output = Some(path.clone());
+                    request.output = Some(path(tokens.next())?);
                 }
-                "--channel" if command == Command::Measure => {
+                "--input" if command == Command::Replay && request.input.is_none() => {
+                    request.input = Some(path(tokens.next())?);
+                }
+                "--frame" if command == Command::Replay => {
+                    number(&mut request.frame, tokens.next())?
+                }
+                "--measure" if command == Command::Replay && !request.measure => {
+                    request.measure = true
+                }
+                "--channel" if matches!(command, Command::Measure | Command::Replay) => {
                     number(&mut request.channel, tokens.next())?
                 }
                 _ => return Err(Failure::usage()),
@@ -117,11 +139,23 @@ impl Context {
         if command == Command::Record && request.output.is_none() {
             return Err(Failure::usage());
         }
+        if command == Command::Replay
+            && (request.input.is_none() || request.channel.is_some() && !request.measure)
+        {
+            return Err(Failure::usage());
+        }
         if request.frames == Some(0) {
             return Err(Failure::unsupported());
         }
         Ok(request)
     }
+}
+
+fn path(token: Option<&String>) -> Result<String, Failure> {
+    token
+        .filter(|p| !p.is_empty() && !p.starts_with('-'))
+        .cloned()
+        .ok_or_else(Failure::usage)
 }
 
 fn number<T: std::str::FromStr>(

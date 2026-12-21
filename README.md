@@ -2,6 +2,7 @@
 
 ISDS Next aims to bring the InstruStar ISDS205C USB oscilloscope to macOS, with a shared Rust engine for terminal and Android applications.
 The `isds` CLI identifies sources, previews settings, captures and measures a single frame and explicitly records successive frames from a simulator or the ISDS205C(1.1) with descriptor revision `0x08`.
+It also replays and measures recorded frames offline.
 
 The ISDS205C is the only initial hardware target.
 Each model will have a profile describing its capabilities, and related models can share a protocol driver.
@@ -10,7 +11,8 @@ The aim is to add future oscilloscopes, including other brands, without rewritin
 ## Run the standalone CLI offline
 
 Follow the [macOS build instructions](#identify-on-apple-silicon-macos), then run these commands from the workspace root.
-Keep `--simulate` for offline use: omitting it selects the device and never falls back to simulation.
+Keep `--simulate` on live commands for offline use: omitting it selects the device and never falls back to simulation.
+The [replay command](#replay-a-recording-offline) reads only a file and takes no `--simulate` flag.
 
 ```sh
 ./target/debug/isds --help
@@ -69,11 +71,36 @@ A crash can leave a hidden staging file matching the reserved pattern above.
 Treat it as uncommitted even if its contents appear complete.
 Check the destination after a reporting error or staging cleanup error: the recording can already be committed.
 
+### Replay a recording offline
+
+Choose a new output name for this example, then inspect the second frame and measure the first:
+
+```sh
+./target/debug/isds record --simulate --output example.isds --frames 3 --samples 1600
+./target/debug/isds replay --input example.isds --frame 2 --json
+./target/debug/isds replay --input example.isds --measure --channel 1 --json
+```
+
+Use a stable local regular file with the same [filename rules](#record-explicitly) as `record`.
+Never use an abandoned staging file, even under an alias.
+Each request reads the entire [v1 recording](docs/recording.md) through its end marker and EOF before returning a result.
+Concurrent modification is unsupported.
+Memory use is bounded by frame size; selection time grows with recording length.
+Unsupported versions fail without migration.
+
+`--frame` is a positive unsigned 64-bit position starting at 1 (the default), independent of the original capture number.
+By default, replay returns all channels at full resolution.
+Omit `--json` for an indexed CSV with channel IDs and units, or a plain measurement report.
+`--measure` uses the same full-frame analysis as `measure`; `--channel ID` selects by stored ID, defaulting to the first stored channel.
+An internal gap prevents measurement, while a preceding gap separates frames.
+Replay preserves unknown timing and raw ADC units.
+Replay accepts no live settings or recording options and never opens a device or saves a recording.
+
 ### JSON version 1
 
 An exact `--json` token requests one newline-terminated object on stdout, including on argument errors.
 Diagnostics and optional USB traces use stderr.
-Each object has `version` (1), `command` (`identify`, `settings`, `capture`, `measure`, `record` or `help`), `source` (`simulated` or `device`), `ok` (boolean) and either `result` or `error`.
+Each object has `version` (1), `command` (`identify`, `settings`, `capture`, `measure`, `record`, `replay` or `help`), `source` (`simulated`, `device` or `replay`), `ok` (boolean) and either `result` or `error`.
 Undetermined command or source is null; `-h` and `--help` return `result.usage` with null source.
 
 - Identification returns `model`, `channel_ids`, `advertised_hz`, `capture_rates_hz`, `min_samples` and `max_samples` per channel.
@@ -92,6 +119,10 @@ Undetermined command or source is null; `-h` and `--help` return `result.usage` 
   `quality` reports `clipping` (`unknown`, `clear` or `clipped`), `rail_hit`, `continuity_unknown` and `clock_unconfirmed`.
   `pulse` contains `frequency_hz`, `period_seconds`, `high_seconds` and fractional `duty`, or `unavailable` with `raw_codes`, `unknown_continuity`, `unconfirmed_clock`, `insufficient_samples`, `flat` or `insufficient_edges`.
   A missing pulse still permits successful statistics.
+- Replay sets both `command` and `source` to `replay`.
+  Its capture or measurement result keeps the original `capture_id` including `origin` and adds `format_version` (1), `frame` (position) and `frames` (total), both counts as decimal strings.
+  `host_elapsed` is null or an exact duration with decimal-string `seconds` and integer `nanoseconds` within the second.
+  `host_elapsed_us` drops fractional microseconds and is null when unknown or too large for u64.
 
 ### Errors and exit status
 
@@ -108,9 +139,14 @@ Plain command failures print only on stderr.
 | 1    | Compatibility or protocol | `invalid_echo`, `unsupported_revision`, `invalid_layout`, `unsupported_gain`, `invalid_ack`    |
 | 1    | Processing                | `source_failed`, `invalid_frame`, `measurement_failed`                                        |
 | 1    | Recording                 | `recording_exists`, `recording_io`, `recording_limit`, `recording_invalid`, `interrupted`    |
+| 1    | Replay version or EOF     | `recording_unsupported_version`, `recording_incomplete`                                      |
 | 2    | Syntax or integer overflow | `invalid_arguments`                                                                          |
 | 3    | Unsupported choice        | `unsupported_settings`                                                                      |
 | 4    | Stdout write or flush     | `output_failed` on stderr when possible; discard stdout even if it appears complete           |
+
+Replay shares recording I/O, size limit and invalid data codes.
+Invalid filenames return `invalid_arguments`; zero, a position beyond the end or a missing channel ID returns `unsupported_settings`.
+Damage anywhere in the file takes precedence over a positive position or channel lookup.
 
 ## Simulate a frame offline
 

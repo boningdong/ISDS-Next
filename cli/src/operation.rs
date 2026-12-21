@@ -1,5 +1,6 @@
 use crate::arguments::{Backend, Command, Request};
 use crate::failure::Failure;
+use crate::replay::Position;
 use isds_acquisition::{Frame, Settings, Simulator, Source};
 use isds_analysis::{Clipping, Measurement};
 use isds_device::{Capabilities, CaptureSettings, Error, RawCapture};
@@ -18,9 +19,15 @@ pub enum Output {
     Identity(Identity),
     Preview(CaptureSettings),
     Raw(RawCapture),
-    Capture(Frame),
-    Measured(Frame, Measurement),
+    Capture(Frame, Option<Position>),
+    Measured(Frame, Measurement, Option<Position>),
     Recorded(crate::record::Summary),
+}
+
+impl Output {
+    pub fn live(frame: Frame) -> Self {
+        Self::Capture(frame, None)
+    }
 }
 
 pub fn execute(
@@ -31,6 +38,7 @@ pub fn execute(
 ) -> Result<Output, Failure> {
     match backend {
         None => Ok(Output::Help),
+        Some(Backend::Replay) => crate::replay::execute(request),
         Some(Backend::Device) => device(request, identify, capture),
         Some(Backend::Simulated) => simulated(request),
     }
@@ -61,7 +69,7 @@ fn device(
         Command::Measure => {
             let session = session_id()?;
             let frame = convert(capture(preset)?, session)?;
-            measure(frame, channel)
+            measure(frame, channel, None)
         }
         Command::Capture => Ok(Output::Raw(capture(preset)?)),
         _ => Err(Failure::usage()),
@@ -137,9 +145,9 @@ fn simulated(request: Request) -> Result<Output, Failure> {
     }
     let frame = acquire(&mut source, settings)?;
     if request.command == Command::Measure {
-        measure(frame, channel)
+        measure(frame, channel, None)
     } else {
-        Ok(Output::Capture(frame))
+        Ok(Output::live(frame))
     }
 }
 
@@ -152,7 +160,7 @@ pub fn acquire(source: &mut impl Source, settings: Settings) -> Result<Frame, Fa
     }
 }
 
-pub fn measure(frame: Frame, channel: u8) -> Result<Output, Failure> {
+pub fn measure(frame: Frame, channel: u8, position: Option<Position>) -> Result<Output, Failure> {
     let meta = frame.metadata();
     let count = meta.applied.unwrap_or(meta.requested).samples_per_channel;
     let measurement = isds_analysis::measure(&frame, channel, 0..count, Clipping::Unknown)
@@ -162,5 +170,5 @@ pub fn measure(frame: Frame, channel: u8) -> Result<Output, Failure> {
                 format!("cannot measure selected interval: {err:?}"),
             )
         })?;
-    Ok(Output::Measured(frame, measurement))
+    Ok(Output::Measured(frame, measurement, position))
 }

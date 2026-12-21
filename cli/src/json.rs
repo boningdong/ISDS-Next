@@ -73,7 +73,7 @@ fn payload(output: &Output) -> io::Result<Payload<'_>> {
         Output::Preview(s) => json!({"channel_ids":s.channels, "requested":settings(Settings {
             rate_hz:s.rate_hz, samples_per_channel:s.samples_per_channel
         })}),
-        Output::Capture(frame) => {
+        Output::Capture(frame, position) => {
             channels = Some(
                 frame
                     .channels()
@@ -87,10 +87,10 @@ fn payload(output: &Output) -> io::Result<Payload<'_>> {
                     })
                     .collect(),
             );
-            metadata(frame)?
+            metadata(frame, *position)?
         }
-        Output::Measured(frame, measurement) => {
-            let mut fields = metadata(frame)?;
+        Output::Measured(frame, measurement, position) => {
+            let mut fields = metadata(frame, *position)?;
             let selected = frame
                 .channels()
                 .iter()
@@ -109,7 +109,7 @@ fn settings(s: Settings) -> Value {
     json!({"rate_hz":s.rate_hz, "samples_per_channel":s.samples_per_channel})
 }
 
-fn metadata(frame: &Frame) -> io::Result<Value> {
+fn metadata(frame: &Frame, position: Option<crate::replay::Position>) -> io::Result<Value> {
     let m = frame.metadata();
     let preceding = match m.preceding {
         Boundary::First => "first",
@@ -128,15 +128,24 @@ fn metadata(frame: &Frame) -> io::Result<Value> {
     };
     let host_elapsed_us = m
         .host_elapsed
-        .map(|t| u64::try_from(t.as_micros()))
-        .transpose()
-        .map_err(|_| io::Error::other("host duration exceeds JSON field range"))?;
-    Ok(json!({
+        .and_then(|t| u64::try_from(t.as_micros()).ok());
+    let mut fields = json!({
         "capture_id":{"origin":origin, "session":m.id.session.to_string(), "number":m.id.number.to_string()},
         "requested":settings(m.requested), "applied":m.applied.map(settings),
         "first_index":m.first_index, "host_elapsed_us":host_elapsed_us,
         "preceding":preceding, "within":within
-    }))
+    });
+    if let Some(position) = position {
+        fields["frame"] = json!(position.ordinal.to_string());
+        fields["frames"] = json!(position.total.to_string());
+        fields["format_version"] = json!(isds_recording::VERSION);
+        fields["host_elapsed"] = json!(m.host_elapsed.map(|t| json!({
+            "seconds":t.as_secs().to_string(), "nanoseconds":t.subsec_nanos()
+        })));
+    } else if m.host_elapsed.is_some() && host_elapsed_us.is_none() {
+        return Err(io::Error::other("host duration exceeds JSON field range"));
+    }
+    Ok(fields)
 }
 
 fn inputs(s: &InputSettings) -> Value {

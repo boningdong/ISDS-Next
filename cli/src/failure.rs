@@ -58,12 +58,23 @@ impl From<isds_recording::Error> for Failure {
         match error {
             Error::Io(e) => Self::new(
                 "recording_io",
-                format!("check output directory and free space: {e}"),
+                format!("check recording path, permissions and available storage: {e}"),
             ),
             Error::Limit => Self::new("recording_limit", "frame exceeds recording limits"),
-            _ => Self::new(
+            Error::UnsupportedVersion(version) => Self::new(
+                "recording_unsupported_version",
+                format!(
+                    "cannot read version {version}; expected version {}",
+                    isds_recording::VERSION
+                ),
+            ),
+            Error::Incomplete => Self::new(
+                "recording_incomplete",
+                "unexpected end of recording; choose a complete file",
+            ),
+            Error::Invalid | Error::Failed => Self::new(
                 "recording_invalid",
-                "invalid frame sequence or recording state",
+                "invalid recording data or sequence; check the recording",
             ),
         }
     }

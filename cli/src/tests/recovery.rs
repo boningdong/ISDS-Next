@@ -121,7 +121,7 @@ fn stop_after_one_pull_before_slow_output_and_recover_after_failures() {
         let v = check(
             Response {
                 context,
-                result: operation::acquire(&mut source, settings).map(Output::Capture),
+                result: operation::acquire(&mut source, settings).map(Output::live),
             },
             1,
         );
@@ -131,7 +131,7 @@ fn stop_after_one_pull_before_slow_output_and_recover_after_failures() {
             assert_eq!(v["error"]["cleanup"][0]["code"], "timeout");
         }
         source.events.clear();
-        let result = operation::acquire(&mut source, settings).map(Output::Capture);
+        let result = operation::acquire(&mut source, settings).map(Output::live);
         let mut writer = SlowWriter(&source.events, vec![]);
         assert_eq!(
             report(Response { context, result }, &mut writer, Vec::new()),
@@ -157,13 +157,16 @@ impl Write for FailedFlush {
 
 #[test]
 fn failed_output_never_appends_an_error_object() {
-    let invoke = || {
+    check_output_failures(|| {
         run(
             &args("capture --simulate --samples 8 --json"),
             || panic!(),
             |_| panic!(),
         )
-    };
+    });
+}
+
+pub(super) fn check_output_failures(invoke: impl Fn() -> Response) {
     let mut flush = FailedFlush(vec![]);
     let mut short = [0u8; 5];
     let mut slice = &mut short[..];

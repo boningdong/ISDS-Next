@@ -16,6 +16,9 @@ fn request(path: &std::path::Path) -> Request {
         channel: None,
         output: Some(path.to_str().unwrap().into()),
         frames: Some(2),
+        input: None,
+        frame: None,
+        measure: false,
     }
 }
 

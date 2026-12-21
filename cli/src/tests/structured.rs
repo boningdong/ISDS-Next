@@ -245,7 +245,7 @@ fn supplied_frame_preserves_identity_and_rejects_known_gap() {
     };
     let response = |within| Response {
         context: Context::inspect(&args("measure --simulate --json")),
-        result: operation::measure(supplied(within), 5),
+        result: operation::measure(supplied(within), 5, None),
     };
     let v = check(response(Continuity::Continuous), 0);
     assert_eq!(

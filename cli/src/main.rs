@@ -3,6 +3,7 @@ mod failure;
 mod json;
 mod operation;
 mod record;
+mod replay;
 mod text;
 
 use arguments::{Backend, Context};
@@ -43,7 +44,7 @@ fn dispatch(
         })
         .and_then(|output| match output {
             Output::Raw(raw) if context.json => {
-                operation::convert(raw, operation::session_id()?).map(Output::Capture)
+                operation::convert(raw, operation::session_id()?).map(Output::live)
             }
             other => Ok(other),
         });

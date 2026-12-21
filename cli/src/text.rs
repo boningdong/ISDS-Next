@@ -45,8 +45,29 @@ pub fn write(output: Output, out: &mut impl Write, simulated: bool) -> io::Resul
             "{source} request only: channels {:?}, {} Sa/s, {} samples/channel",
             s.channels, s.rate_hz, s.samples_per_channel
         ),
-        Output::Capture(frame) => simulated_csv(&frame, out),
-        Output::Measured(frame, m) => {
+        Output::Capture(frame, position) => {
+            if let Some(position) = position {
+                replay_header(&frame, position, out)?;
+            } else {
+                let settings = frame
+                    .metadata()
+                    .applied
+                    .ok_or_else(|| io::Error::other("missing simulator settings"))?;
+                writeln!(
+                    out,
+                    "# simulated rate_sa_s={} samples_per_channel={}",
+                    settings.rate_hz, settings.samples_per_channel
+                )?;
+            }
+            csv(&frame, out)
+        }
+        Output::Measured(frame, m, position) => {
+            let source = if let Some(position) = position {
+                replay_header(&frame, position, out)?;
+                "replay"
+            } else {
+                source
+            };
             let s = m.statistics;
             writeln!(
                 out,
@@ -81,28 +102,47 @@ pub fn write(output: Output, out: &mut impl Write, simulated: bool) -> io::Resul
     }
 }
 
-fn simulated_csv(frame: &Frame, out: &mut impl Write) -> io::Result<()> {
-    let settings = frame
-        .metadata()
-        .applied
-        .ok_or_else(|| io::Error::other("missing simulator settings"))?;
+fn replay_header(
+    frame: &Frame,
+    position: crate::replay::Position,
+    out: &mut impl Write,
+) -> io::Result<()> {
+    let m = frame.metadata();
     writeln!(
         out,
-        "# simulated rate_sa_s={} samples_per_channel={}",
-        settings.rate_hz, settings.samples_per_channel
-    )?;
+        "# replay frame={}/{} origin={:?} session={} capture={} requested_rate_sa_s={} applied_rate_sa_s={} preceding={:?} within={:?}",
+        position.ordinal,
+        position.total,
+        m.id.origin,
+        m.id.session,
+        m.id.number,
+        m.requested.rate_hz,
+        m.applied
+            .map_or_else(|| "unknown".into(), |s| s.rate_hz.to_string()),
+        m.preceding,
+        m.within
+    )
+}
+
+fn csv(frame: &Frame, out: &mut impl Write) -> io::Result<()> {
+    let m = frame.metadata();
+    let settings = m.applied.unwrap_or(m.requested);
     write!(out, "index")?;
     for ch in frame.channels() {
-        write!(out, ",CH{}_V", ch.id)?;
+        let unit = match &ch.samples {
+            Samples::AdcCodes(_) => "adc_code",
+            Samples::Volts(_) => "V",
+        };
+        write!(out, ",CH{}_{unit}", ch.id)?;
     }
     writeln!(out)?;
     for index in 0..settings.samples_per_channel {
         write!(out, "{index}")?;
         for ch in frame.channels() {
-            let Samples::Volts(values) = &ch.samples else {
-                return Err(io::Error::other("expected simulated volts"));
-            };
-            write!(out, ",{}", values[index])?;
+            match &ch.samples {
+                Samples::AdcCodes(values) => write!(out, ",{}", values[index])?,
+                Samples::Volts(values) => write!(out, ",{}", values[index])?,
+            }
         }
         writeln!(out)?;
     }

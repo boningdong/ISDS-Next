@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 mod recovery;
+mod replay;
 mod structured;
 
 // Synthetic 205C(1.1) layout from the Apple Silicon experiment. Unused bytes
