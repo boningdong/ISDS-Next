@@ -23,7 +23,7 @@ struct Envelope<'a> {
 
 // Only small fields use a JSON tree. Serialize samples directly from the frame.
 #[derive(Serialize)]
-struct Payload<'a> {
+pub(crate) struct Payload<'a> {
     #[serde(flatten)]
     fields: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -60,7 +60,7 @@ pub fn write(
     writeln!(out)
 }
 
-fn payload(output: &Output) -> io::Result<Payload<'_>> {
+pub(crate) fn payload(output: &Output) -> io::Result<Payload<'_>> {
     let mut channels = None;
     let fields = match output {
         Output::Session(s, id) => json!({

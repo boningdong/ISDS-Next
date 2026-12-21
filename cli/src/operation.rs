@@ -95,6 +95,17 @@ pub fn session_id() -> Result<u64, Failure> {
 }
 
 impl Request {
+    pub fn initial(&self, backend: Backend) -> Result<Settings, Failure> {
+        match backend {
+            Backend::Device => self.device_settings(&CaptureSettings::default()),
+            Backend::Simulated => {
+                let settings = self.simulator_settings();
+                Simulator::profile().validate(settings)?;
+                Ok(settings)
+            }
+            Backend::Replay => Err(Failure::usage()),
+        }
+    }
     pub fn device_settings(&self, preset: &CaptureSettings) -> Result<Settings, Failure> {
         let settings = self.settings(preset.rate_hz, preset.samples_per_channel);
         if settings.rate_hz != preset.rate_hz

@@ -117,6 +117,7 @@ dependencies = [
  "isds-recording",
  "isds-session",
  "libc",
+ "rustix",
  "serde",
  "serde_json",
 ]

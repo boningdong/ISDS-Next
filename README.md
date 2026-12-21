@@ -5,6 +5,7 @@ The `isds` CLI identifies sources, previews settings, captures and measures a si
 It also replays and measures recorded frames offline.
 The [local session library](docs/local-sessions.md) shares full-resolution captures, settings and revocable control among local desktop clients.
 The CLI can attach to a running local session or perform a guarded standalone operation.
+The [local MCP server](docs/mcp.md) exposes the same session to automation clients over stdio.
 
 The ISDS205C is the only initial hardware target.
 Each model will have a profile describing its capabilities, and related models can share a protocol driver.
@@ -13,7 +14,7 @@ The aim is to add future oscilloscopes, including other brands, without rewritin
 ## Run the standalone CLI offline
 
 Follow the [macOS build instructions](#identify-on-apple-silicon-macos), then run these commands from the workspace root.
-Keep `--simulate` on live commands for offline use: omitting it selects the device and never falls back to simulation, except that `scope` requires an explicit source.
+Keep `--simulate` on live commands for offline use: `scope` and `mcp` require an explicit source and other live commands default to the device.
 The [replay command](#replay-a-recording-offline) reads only a file and takes no `--simulate` flag.
 
 ```sh
@@ -36,7 +37,7 @@ When a session owns the source, `identify` reads its capture capabilities and `c
 Supplied sampling flags must match that frame's requested settings.
 Failed attachment never opens another source.
 `settings` remains a local preview.
-Live `scope` and `record` share the same session for a given source.
+Live `scope`, `record` and `mcp` share the same session for a given source.
 
 Start `./target/debug/isds record --simulate --output shared.isds` in one terminal with a new destination.
 In another terminal use these commands, then press Ctrl-C in the first terminal to finish:
@@ -59,6 +60,14 @@ Replace `123:5` with the actual session and one-based number, both unsigned deci
 Use origin `device` without `--simulate` for a device session.
 Exact reads require the original session, accept no sampling flags and never substitute a later frame.
 History is bounded; read promptly.
+
+### Connect an MCP client
+
+Configure a trusted local stdio client to launch the absolute path to `target/debug/isds` with arguments `["mcp", "--simulate"]`.
+The first long-running process starts acquisition immediately.
+No provider key, installed service or TCP listener is needed.
+Use `status` to find a retained capture ID, or `claim` to take settings control without prompting.
+See [MCP tools, permissions and shutdown](docs/mcp.md) before allowing a client to make changes.
 
 ### Watch the simulated scope
 
@@ -418,7 +427,8 @@ Replay accepts no live settings or recording options and never opens a device or
 
 ### JSON version 1
 
-An exact `--json` token requests one newline-terminated object on stdout, including on argument errors.
+Except for `mcp`, an exact `--json` token requests one newline-terminated object on stdout, including on argument errors.
+`mcp` rejects that flag and reserves stdout for MCP messages even on startup failure.
 Diagnostics and optional USB traces use stderr.
 Each object has `version` (1), `command` (`identify`, `settings`, `inspect`, `configure`, `capture`, `measure`, `record`, `replay`, `scope` or `help`), `source` (`simulated`, `device` or `replay`), `ok` (boolean) and either `result` or `error`.
 `scope --json` returns an argument error before terminal setup.

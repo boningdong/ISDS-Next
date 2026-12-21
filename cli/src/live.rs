@@ -98,16 +98,22 @@ fn read(request: &Request, mut client: SharedClient) -> Result<Output, Failure> 
         Some(target) => client.exact(target)?,
         None => client.latest()?,
     };
-    let frame = capture.frame;
-    request.check_settings(frame.metadata().requested)?;
-    let selection = Some(Selection::Shared {
-        revision: capture.revision,
-    });
-    if request.command == Command::Measure {
+    request.check_settings(capture.frame.metadata().requested)?;
+    shared_frame(capture, request.command, request.channel)
+}
+
+pub fn shared_frame(
+    capture: isds_session::Capture,
+    command: Command,
+    selected: Option<u8>,
+) -> Result<Output, Failure> {
+    let isds_session::Capture { frame, revision } = capture;
+    let selection = Some(Selection::Shared { revision });
+    if command == Command::Measure {
         let channel = frame
             .channels()
             .iter()
-            .find(|ch| request.channel.is_none_or(|id| id == ch.id))
+            .find(|ch| selected.is_none_or(|id| id == ch.id))
             .ok_or_else(Failure::unsupported)?
             .id;
         operation::measure(frame, channel, selection)

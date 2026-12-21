@@ -1,7 +1,9 @@
 use crate::arguments::{Backend, Request};
 use crate::failure::Failure;
 use crate::operation::Output;
-use isds_acquisition::{Frame, Settings, Simulator};
+#[cfg(test)]
+use isds_acquisition::Simulator;
+use isds_acquisition::{Frame, Settings};
 use isds_recording::Destination;
 use isds_session::{Fault, Rejection, Role, SharedClient, SharedError, start_shared};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,15 +47,7 @@ fn save(
     backend: Backend,
     capture: impl FnOnce(&Request, Settings, &mut Destination) -> Result<Interval, Failure>,
 ) -> Result<Output, Failure> {
-    let initial = match backend {
-        Backend::Device => request.device_settings(&isds_device::CaptureSettings::default())?,
-        Backend::Simulated => {
-            let settings = request.simulator_settings();
-            Simulator::profile().validate(settings)?;
-            settings
-        }
-        Backend::Replay => return Err(Failure::usage()),
-    };
+    let initial = request.initial(backend)?;
     let path = request.output.take().ok_or_else(Failure::usage)?;
     let mut destination = Destination::begin(&path)?;
     let interval = match capture(&request, initial, &mut destination) {

@@ -8,6 +8,9 @@ Usage: isds COMMAND [--simulate] [--json] [OPTIONS]
   settings  Preview a supported request without opening or changing a device
   inspect   Show an existing session, controller, settings and retained IDs
   configure Change an existing session: --rate HZ and/or --samples COUNT
+  mcp       Local MCP stdio server: isds mcp (--simulate | --device)
+            Starts or joins immediately. --device opens hardware; testing suspended.
+            No --json. Close stdin to disconnect or end the hosted session.
   capture   Read all channels (latest shared frame or a new standalone capture)
   measure   Measure one channel (--channel ID, default first) from the same sources
             For capture or measure: --capture-id ORIGIN:SESSION:NUMBER instead of
@@ -28,7 +31,7 @@ Usage: isds COMMAND [--simulate] [--json] [OPTIONS]
 For settings, capture, measure and record: --rate HZ (default 1000000 Sa/s)
   and --samples COUNT (default 16384 per channel). Attached reads check supplied
   fields against the frame without changing settings.
-Except scope, live commands default to the device; close other scope apps before physical use.
+Except scope and mcp, live commands default to the device; close other scope apps before physical use.
 Device timing and scaling are unverified. Use --simulate for simulated input.
 --json writes one v1 result or error. See README for fields and exit codes.";
 
@@ -45,6 +48,7 @@ pub enum Command {
     Record,
     Replay,
     Scope,
+    Mcp,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -90,6 +94,7 @@ impl Context {
             Some("record") => Some(Command::Record),
             Some("replay") => Some(Command::Replay),
             Some("scope") => Some(Command::Scope),
+            Some("mcp") => Some(Command::Mcp),
             _ => None,
         };
         let source = match command {
@@ -99,21 +104,29 @@ impl Context {
                 Some(Backend::Replay)
             }
             _ if args.iter().any(|s| s == "--simulate") => Some(Backend::Simulated),
-            Some(Command::Scope) if args.get(1).is_some_and(|a| a == "--device") => {
+            Some(Command::Scope | Command::Mcp) if args.get(1).is_some_and(|a| a == "--device") => {
                 Some(Backend::Device)
             }
-            Some(Command::Scope) => None,
+            Some(Command::Scope | Command::Mcp) => None,
             _ => Some(Backend::Device),
         };
         Self {
             command,
             source,
-            json: args.iter().any(|s| s == "--json"),
+            json: command != Some(Command::Mcp) && args.iter().any(|s| s == "--json"),
         }
     }
 
     pub fn parse(self, args: &[String]) -> Result<Request, Failure> {
         let command = self.command.ok_or_else(Failure::usage)?;
+        if command == Command::Mcp
+            && !matches!(args, [_, flag] if flag == "--simulate" || flag == "--device")
+        {
+            return Err(Failure::new(
+                "invalid_arguments",
+                "choose one MCP source: --simulate or --device",
+            ));
+        }
         if command == Command::Scope
             && !matches!(args, [_, flag] if flag == "--simulate" || flag == "--device")
             && !matches!(args, [_, flag, _] if flag == "--input")
@@ -149,7 +162,7 @@ impl Context {
         while let Some(flag) = tokens.next() {
             match flag.as_str() {
                 "--json" if !json => json = true,
-                "--device" if command == Command::Scope => {}
+                "--device" if matches!(command, Command::Scope | Command::Mcp) => {}
                 "--simulate"
                     if !simulated && !matches!(command, Command::Help | Command::Replay) =>
                 {

@@ -3,6 +3,7 @@ mod failure;
 mod interrupt;
 mod json;
 mod live;
+mod mcp;
 mod operation;
 mod record;
 mod replay;
@@ -53,6 +54,7 @@ fn dispatch(
                 scope::execute(source, request.input, starter)
             }
             (arguments::Command::Record, Some(source)) => record(request, source),
+            (arguments::Command::Mcp, Some(source)) => mcp::execute(request, source),
             _ => operation(request, context.source),
         })
         .and_then(|output| match output {

@@ -8,6 +8,7 @@ Clients own analysis, display settings and any explicit disk recording.
 The [CLI](../README.md#read-and-change-a-shared-session) hosts acquisition for `record`, joins existing sessions and uses `short_operation` for ordinary standalone reads.
 `inspect`, `configure` and exact CLI capture IDs use attach-only access.
 The [interactive scope](../README.md#watch-the-simulated-scope) starts or joins as an operator.
+Each [MCP stdio server](mcp.md) starts or joins as a single AI peer and keeps that connection through successive calls.
 The terminal inspects control even when frozen or reviewing a clip, and reads current captures independently from local trigger and history decisions.
 An explicit recording adds an attach-only observer for the same instance; the terminal takes its display frames from that observer after append.
 Standalone `scope --input` bypasses session discovery.
