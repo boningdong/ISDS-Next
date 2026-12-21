@@ -100,3 +100,31 @@ A hosting process ends the shared session, signals attachments and releases its 
 On shutdown or connection loss, attached servers exit with a stderr diagnostic even while idle.
 A fresh launch is required to elect another host.
 Check process exit status and stderr for acquisition and cleanup errors.
+
+## Verify locally
+
+Run from the workspace root using Python 3.11 or newer, `uv` and the [build prerequisites](../README.md#identify-on-apple-silicon-macos).
+Cargo and `uv` can download missing dependencies into their caches.
+The scripts launch only explicit simulators and use disposable private homes, including temporary session files and an explicit recording in the control test.
+They need no provider key or device.
+
+```sh
+cargo build --release --locked -p isds
+cargo test --locked -p isds --test mcp
+python3 cli/tests/mcp/stdio.py target/release/isds
+cargo test --release --locked -p isds --test mcp_fixture --no-run
+```
+
+Replace `FIXTURE` below with the test executable path printed by the last command.
+The [reference client](../cli/tests/mcp/reference.py) uses the official Python MCP SDK pinned in the script.
+The [fixture](../cli/tests/mcp_fixture.rs) holds two simulated pulls while the production server and CLI read the same retained frame.
+The script checks both full arrays, measurements and rejection after eviction.
+
+```sh
+uv run cli/tests/mcp/reference.py target/release/isds FIXTURE
+PYTHONDONTWRITEBYTECODE=1 uv run cli/tests/mcp/control.py target/release/isds
+```
+
+The [control test](../cli/tests/mcp/control.py) uses two SDK connections and a 120×30 pseudo-terminal.
+Allow about 35 seconds for conflicts, recording, human reclaim, release, inactivity expiry and disconnect.
+Run Python with assertions enabled.
