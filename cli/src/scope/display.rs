@@ -41,17 +41,25 @@ fn body(v: &View, mut s: Screen, fps: Option<f64>, usable: bool) -> Screen {
             );
         }
         if v.palette.is_some() {
+            let message = if v.player.is_some() {
+                "Replay"
+            } else if v.library.stopping {
+                "Stopping…"
+            } else if v.library.recording() {
+                "Recording · R Stop after Esc"
+            } else {
+                v.library.completion_message()
+            };
+            let ink = if v.library.failure.is_some() {
+                library::RED
+            } else {
+                TEXT
+            };
             s.text(
                 0,
                 s.h / 2,
-                library::RED,
-                if v.player.is_some() {
-                    "Replay   Esc Close search   Resize to 80×24"
-                } else if v.library.recording() {
-                    "Esc Close search, then R Stop   Resize to 80×24"
-                } else {
-                    "Esc Close search   Recording failed   Resize to 80×24"
-                },
+                ink,
+                &format!("{message}   Esc Close search   Resize to 80×24"),
             );
         } else if v.library.recording() {
             s.text(
@@ -200,7 +208,7 @@ fn body(v: &View, mut s: Screen, fps: Option<f64>, usable: bool) -> Screen {
         }
     }
     if let Some(palette) = &v.palette {
-        palette.draw(&mut s, v.held, v.library.recording());
+        palette.draw(&mut s, v.held, &v.library);
     }
     s
 }

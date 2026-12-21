@@ -104,8 +104,8 @@ impl Palette {
     }
 
     pub fn action(&self, held: bool, recording: bool, index: usize) -> Option<Action> {
-        // Never reinterpret a painted Stop or its row index after the worker
-        // aborts a recording. Text remains in this palette until Esc.
+        // Never reinterpret a painted Stop or its row index after completion.
+        // Text remains in this palette until Esc.
         if self.failed || self.recording != recording {
             return None;
         }
@@ -139,7 +139,7 @@ impl Palette {
         }
     }
 
-    pub fn draw(&self, s: &mut Screen, held: bool, recording: bool) {
+    pub fn draw(&self, s: &mut Screen, held: bool, library: &super::recording::Library) {
         let x = (s.w - 52) / 2;
         let y = (s.h - 15) / 2;
         s.targets = Default::default();
@@ -159,18 +159,22 @@ impl Palette {
             );
             return;
         }
-        if self.recording != recording {
+        if self.recording != library.recording() {
             s.text(
                 x + 2,
                 y + 4,
-                super::library::RED,
-                "Recording failed. Commands disabled.",
+                if library.failure.is_some() {
+                    super::library::RED
+                } else {
+                    TRACE[1]
+                },
+                library.completion_message(),
             );
             s.text(
                 x + 2,
                 y + 6,
                 TEXT,
-                "Esc to close, then see Recordings for details.",
+                "Esc to close. Reopen Commands for new actions.",
             );
             return;
         }

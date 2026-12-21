@@ -136,3 +136,50 @@ fn first_reclaim_click_uses_the_painted_epoch_across_completion() {
         }
     }
 }
+
+#[test]
+fn commands_keep_the_query_and_report_the_stop_result_across_resize() {
+    if !shared::isolated_case(
+        "transitions::commands_keep_the_query_and_report_the_stop_result_across_resize",
+        "stall",
+    ) {
+        return;
+    }
+    let (host, client) =
+        fixture::simulated(SETTINGS, CHANNELS, |id| Box::new(Simulator::new(id))).unwrap();
+    let mut live = session::Live::new(client);
+    let mut v = View::default();
+    let mut ui = Interaction::default();
+    live.refresh(&mut v).unwrap();
+    for fail in [false, true] {
+        press(&mut ui, &mut live, &mut v, 'r');
+        until(|| Path::new("held").exists());
+        for c in "r:stop".chars() {
+            press(&mut ui, &mut live, &mut v, c);
+        }
+        assert!(paint(&mut ui, &v).contains(": stop"));
+        v.shrink();
+        if fail {
+            let last = live.client.inspect().unwrap().latest;
+            until(|| live.client.inspect().unwrap().oldest > last + 1);
+        }
+        fs::write("released", []).unwrap();
+        until(|| v.library.check());
+        let result = if fail {
+            "Recording failed"
+        } else {
+            "Recording saved"
+        };
+        assert!(text(&display::render(&v, (60, 16), None)).contains(result));
+        let cells = paint(&mut ui, &v);
+        assert!(cells.contains(result) && cells.contains(": stop"));
+        assert_eq!(v.library.failure.is_some(), fail);
+        assert_eq!(v.library.saved.len(), 1);
+        key(&mut v, KeyCode::Enter);
+        assert!(!v.library.requested && v.palette.is_some());
+        key(&mut v, KeyCode::Esc);
+        fs::remove_file("held").unwrap();
+        fs::remove_file("released").unwrap();
+    }
+    host.unwrap().shutdown().unwrap();
+}

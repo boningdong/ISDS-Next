@@ -225,6 +225,22 @@ impl Drop for Worker {
 }
 
 impl Library {
+    pub fn completion_message(&self) -> &'static str {
+        if self
+            .saved
+            .last()
+            .is_some_and(|s| s.capture.number == self.sequence)
+        {
+            if self.failure.is_some() {
+                "Recording saved; cleanup failed"
+            } else {
+                "Recording saved"
+            }
+        } else {
+            "Recording failed"
+        }
+    }
+
     pub fn recording(&self) -> bool {
         self.active.is_some()
     }

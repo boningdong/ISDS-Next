@@ -185,6 +185,9 @@ If the observer cannot keep up with [server retention](docs/local-sessions.md#re
 Press `R` again or click Stop to finish and keep watching live.
 During “Stopping”, the writer completes the current append, takes a final latest ID and drains through that frame before publishing.
 You can still reclaim control while it drains or writes; a blocked local write can delay exit.
+If recording ends while Commands is open, the search keeps your text and shows the result.
+Press Esc and reopen Commands for fresh actions.
+After a recording failure, wait for the error to appear before pressing `R` to retry.
 Below 80×24, `R` can only stop.
 Recordings lists committed files from this session newest first; use ↑/↓ to select.
 Files remain after exit; reopen them with interactive playback or [CLI replay](#replay-a-recording-offline).
