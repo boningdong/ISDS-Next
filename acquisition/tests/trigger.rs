@@ -64,6 +64,22 @@ fn data(number: u64, values: &[f64]) -> Delivery {
     fixture(number, values, |_, _| {})
 }
 
+#[test]
+fn suffix_search_respects_breaks_and_leaves_stream_priming_alone() {
+    let mut detector = Trigger::new(BASE).unwrap();
+    assert_eq!(detector.inspect(&data(1, &[-1.])).unwrap(), Waiting);
+    let d = fixture(5, &[-1., 1., -1., 1., -1., 1.], |meta, _| {
+        meta.within = Continuity::Breaks(vec![1, 3]);
+    });
+    assert_eq!(
+        detector.find_in_frame(&d.frame, 2).unwrap().unwrap().index,
+        5
+    );
+    assert_eq!(detector.find_in_frame(&d.frame, 5).unwrap(), None);
+    assert_eq!(detector.find_in_frame(&d.frame, usize::MAX).unwrap(), None);
+    hit(&mut detector, &data(2, &[1.]), BASE, 0);
+}
+
 fn hit(trigger: &mut Trigger, d: &Delivery, config: Config, index: usize) -> Event {
     let expected = Event {
         capture: d.frame.metadata().id,

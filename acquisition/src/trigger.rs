@@ -188,7 +188,7 @@ impl Trigger {
             Continuity::Unknown => return Err(Error::UnknownContinuity),
         };
         let primed = previous.is_some_and(|next| next.matches(delivery, channel));
-        let (first, primed) = self.scan(samples, breaks, primed);
+        let (first, primed) = self.scan(samples, breaks, primed, 0);
         if first.is_some() && self.config.mode == Mode::Single {
             self.frozen = Some(meta.id);
         } else if primed {
@@ -205,15 +205,45 @@ impl Trigger {
         })
     }
 
+    /// Search a single frame with fresh priming from `start` (inclusive).
+    /// Does not read or modify stream adjacency or the Single latch.
+    /// An empty suffix has no edge. Returned indices are frame-relative.
+    pub fn find_in_frame(
+        &self,
+        frame: &crate::Frame,
+        start: usize,
+    ) -> Result<Option<Event>, Error> {
+        let channel = frame
+            .channels()
+            .iter()
+            .find(|ch| ch.id == self.config.source)
+            .ok_or(Error::MissingChannel)?;
+        let Samples::Volts(samples) = &channel.samples else {
+            return Err(Error::ExpectedVolts);
+        };
+        let breaks = match &frame.metadata().within {
+            Continuity::Continuous => &[][..],
+            Continuity::Breaks(indices) => &indices[indices.partition_point(|i| *i < start)..],
+            Continuity::Unknown => return Err(Error::UnknownContinuity),
+        };
+        let (first, _) = self.scan(samples, breaks, false, start);
+        Ok(first.map(|index| Event {
+            capture: frame.metadata().id,
+            config: self.config,
+            index,
+        }))
+    }
+
     fn scan(
         &self,
         samples: &[f64],
         mut breaks: &[usize],
         mut primed: bool,
+        start: usize,
     ) -> (Option<usize>, bool) {
         let mut first = None;
         let level = self.config.level_v;
-        for (i, &v) in samples.iter().enumerate() {
+        for (i, &v) in samples.iter().enumerate().skip(start) {
             if breaks.first() == Some(&i) {
                 primed = false;
                 breaks = &breaks[1..];
