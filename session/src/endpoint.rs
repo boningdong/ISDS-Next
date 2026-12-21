@@ -201,7 +201,7 @@ impl Directory {
     }
 
     // Called exclusively under the corresponding source reservation.
-    fn recover(&self) -> Result<()> {
+    pub(super) fn recover(&self) -> Result<()> {
         let (record, inode) = match self.read() {
             Err(Error::Unavailable) => return Ok(()),
             other => other?,

@@ -125,8 +125,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 pub fn identify() -> Result<Capabilities, Error> {
-    let _owner = CaptureOwner::acquire()?;
-    usb::with_port(|port| protocol::identify(port, protocol::deadline()))
+    CaptureOwner::acquire()?.identify()
 }
 
 pub fn capture(settings: CaptureSettings) -> Result<RawCapture, Error> {
@@ -140,6 +139,10 @@ pub struct CaptureOwner {
 }
 
 impl CaptureOwner {
+    pub fn identify(&mut self) -> Result<Capabilities, Error> {
+        usb::with_port(|port| protocol::identify(port, protocol::deadline()))
+    }
+
     pub fn acquire() -> Result<Self, Error> {
         let home = std::env::home_dir()
             .filter(|path| path.is_absolute())

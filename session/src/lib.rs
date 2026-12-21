@@ -76,6 +76,12 @@ pub enum Session<T> {
 pub struct DeviceAccess<'a>(&'a mut CaptureOwner);
 
 impl DeviceAccess<'_> {
+    pub fn identify(
+        &mut self,
+    ) -> std::result::Result<isds_device::Capabilities, isds_device::Error> {
+        self.0.identify()
+    }
+
     pub fn capture(
         &mut self,
         settings: CaptureSettings,
@@ -141,6 +147,35 @@ fn elect<T>(
     // Keep the reservation alive through endpoint cleanup on failed initialization.
     start: impl FnOnce(Reservation, Endpoint, std::os::unix::net::UnixListener) -> Result<T>,
 ) -> Result<SessionWinner<T>> {
+    reserve_or_attach(source, |directory, reservation| {
+        let (endpoint, listener) = directory.bind()?;
+        #[cfg(test)]
+        tests::pause("bound", None);
+        start(reservation, endpoint, listener)
+    })
+}
+
+/// Run one guarded operation or read from the existing owner. No retry after contention.
+pub fn short_operation<T>(
+    source: Source,
+    direct: impl FnOnce(Option<DeviceAccess<'_>>) -> T,
+    attached: impl FnOnce(SharedClient) -> T,
+) -> Result<T> {
+    match reserve_or_attach(source, |directory, mut reservation| {
+        directory.recover()?;
+        Ok(direct(reservation.device().map(DeviceAccess)))
+    })? {
+        SessionWinner::Host(value) => Ok(value),
+        SessionWinner::Attached(client) => {
+            Ok(attached(SharedClient::join(client, Role::Observer)?))
+        }
+    }
+}
+
+fn reserve_or_attach<T>(
+    source: Source,
+    start: impl FnOnce(Directory, Reservation) -> Result<T>,
+) -> Result<SessionWinner<T>> {
     let directory = Directory::open(source, true)?;
     let until = Instant::now() + TIMEOUT;
     let reservation = match directory.reserve() {
@@ -164,10 +199,7 @@ fn elect<T>(
     };
     #[cfg(test)]
     tests::pause("reserved", None);
-    let (endpoint, listener) = directory.bind()?;
-    #[cfg(test)]
-    tests::pause("bound", None);
-    start(reservation, endpoint, listener).map(SessionWinner::Host)
+    start(directory, reservation).map(SessionWinner::Host)
 }
 
 /// Never creates a directory, takes a lock or starts a session.

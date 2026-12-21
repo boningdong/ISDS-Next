@@ -84,6 +84,18 @@ fn child() {
     command();
     match mode.as_str() {
         mode if mode.starts_with("live-") => live::run(mode),
+        "short" => {
+            let result = short_operation(
+                source,
+                |access| {
+                    assert!(access.is_some());
+                    event("direct callback");
+                    command();
+                },
+                |_| panic!("unexpected attachment"),
+            );
+            event(&format!("{result:?}"));
+        }
         "direct" => match CaptureOwner::acquire() {
             Ok(_guard) => {
                 event("locked");
@@ -293,6 +305,32 @@ impl Drop for Process {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+#[test]
+fn short_guard_excludes_other_openers_and_never_retries_after_contention() {
+    let home = Home::new();
+    let mut first = home.run("short", "");
+    first.expect("election");
+    first.expect("direct callback");
+    home.vacant();
+    let mut second = home.run("short", "busy");
+    second.expect("election");
+    second.expect("busy");
+    first.go();
+    first.expect("Ok(())");
+    first.done();
+    second.go();
+    assert!(second.next().starts_with("remaining_ms="));
+    second.expect("Err(Busy)");
+    second.done();
+    let (host, _) = home.host("start");
+    let mut short = home.run("short", "");
+    short.expect("election");
+    assert!(short.next().starts_with("Err("));
+    short.done();
+    host.shutdown();
+    home.probe();
 }
 
 #[test]

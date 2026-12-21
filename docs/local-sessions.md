@@ -71,6 +71,11 @@ Dropping the host performs cleanup without reporting errors.
 
 ## Ownership
 
+`short_operation` runs a single callback under the same reservation after stale discovery recovery.
+Borrow `DeviceAccess` for identification or capture; the simulator receives no device access.
+It starts no worker or listener.
+On contention only the observer callback can run, after a successful shared handshake.
+
 `start_or_attach(source, initialize)` attempts one exclusive reservation.
 For `Source::Device`, the library takes the same `CaptureOwner` lock at `~/.isds.lock` as [standalone identification](../README.md#identify-on-apple-silicon-macos).
 `Source::Simulator` uses `~/.isds/simulator.lock` independently.
