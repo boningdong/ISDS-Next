@@ -105,7 +105,6 @@ fn painted_lane_buttons_do_not_steal_keyboard_focus_and_drag_uses_source_lane() 
         let mut v = View::default();
         v.accept(fixture()).unwrap();
         let mut input = Input::default();
-        input.targets = display::render(&v, (w, h), None).targets;
         for i in 0..2 {
             v.target = 1 - i;
             let (col, row) = if i == 0 {
@@ -116,6 +115,7 @@ fn painted_lane_buttons_do_not_steal_keyboard_focus_and_drag_uses_source_lane() 
                 (x + 40, y)
             };
             for j in [16, 34] {
+                input.targets = display::render(&v, (w, h), None).targets;
                 input.event(&mut v, pointer(Down(left), col + j, row));
                 input.event(&mut v, pointer(Up(left), col + j, row));
             }
@@ -370,7 +370,7 @@ fn every_rate_and_span_keeps_both_lanes_on_the_same_partial_window() {
                 let s = display::render(&v, (120, 30), None);
                 let origin = 10 + (66 * percent as usize + 50) / 100;
                 assert_eq!(
-                    s.targets.at(origin, 1),
+                    s.targets.at(origin, 2),
                     Some(Action::Origin { left: 10, last: 76 })
                 );
                 let n = span * rate as usize;
@@ -493,7 +493,12 @@ fn cursor_guides_leave_mouse_zoom_and_both_trigger_drags_available() {
             let (x, y) = if marker == '−' {
                 zoom
             } else {
-                let i = s.cells.iter().position(|c| c.ch == marker).unwrap();
+                let i = s
+                    .cells
+                    .iter()
+                    .enumerate()
+                    .position(|(index, c)| c.ch == marker && (marker != 'T' || index % s.w == 0))
+                    .unwrap();
                 ((i % s.w) as u16, (i / s.w) as u16)
             };
             input.targets = s.targets;

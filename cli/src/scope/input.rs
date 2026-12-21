@@ -1,4 +1,4 @@
-use super::view::{SCALES, TIMES_US, View};
+use super::view::{Layout, SCALES, TIMES_US, View};
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
 };
@@ -6,6 +6,8 @@ use isds_acquisition::trigger::{Edge, Mode};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    Layout(Layout),
+    Overlay,
     Rate,
     Time(i8),
     Scale(usize, i8),
@@ -50,11 +52,8 @@ impl Input {
             Event::FocusLost => self.drag = None,
             Event::Key(key) if key.kind != KeyEventKind::Release => {
                 self.drag = None;
-                let modal = (v.help, v.edit.is_some());
                 let quit = v.key(key);
-                if modal != (v.help, v.edit.is_some()) {
-                    self.targets = Targets::default()
-                }
+                self.targets = Targets::default();
                 return quit;
             }
             Event::Mouse(m) if !v.help && v.edit.is_none() => {
@@ -67,7 +66,10 @@ impl Input {
                                 Action::Origin { .. } | Action::Voltage { .. } => {
                                     self.drag = Some(a)
                                 }
-                                _ => v.apply(a),
+                                _ => {
+                                    v.apply(a);
+                                    self.targets = Targets::default();
+                                }
                             }
                         }
                     }
@@ -79,9 +81,7 @@ impl Input {
                         Some(Action::Voltage { top, last }) => {
                             let lane = &v.lanes[usize::from(v.config.source - 1)];
                             let fraction = (y.clamp(top, last) - top) as f64 / (last - top) as f64;
-                            v.set_level(
-                                1.5 + (2. - 4. * fraction - lane.position()) * lane.volts(),
-                            );
+                            v.set_level(lane.voltage(fraction, v.divisions()));
                         }
                         _ => {}
                     },
@@ -109,6 +109,8 @@ impl View {
     }
     fn apply(&mut self, a: Action) {
         match a {
+            Action::Layout(layout) => self.layout = layout,
+            Action::Overlay => self.overlay = !self.overlay,
             Action::Rate => {
                 let current = self
                     .rates
@@ -187,6 +189,8 @@ impl View {
             Char('?') => self.help = !self.help,
             Esc if self.help => self.help = false,
             _ if self.help => {}
+            Char('l' | 'L') => self.apply(Action::Layout(self.layout.next())),
+            Char('m' | 'M') => self.apply(Action::Overlay),
             Esc => self.cursors.visible = false,
             Char('c' | 'C') => self.cursors.visible = !self.cursors.visible,
             Tab if self.cursors.visible => self.cursors.active ^= 1,

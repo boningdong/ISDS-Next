@@ -101,8 +101,11 @@ pub struct Lane {
     pub quarters: i8,
 }
 impl Lane {
-    pub fn fraction(&self, volts: f64) -> f64 {
-        0.5 - (self.position() + (volts - 1.5) / self.volts()) / 4.
+    pub fn fraction(&self, volts: f64, divisions: usize) -> f64 {
+        0.5 - (self.position() + (volts - 1.5) / self.volts()) / divisions as f64
+    }
+    pub fn voltage(&self, fraction: f64, divisions: usize) -> f64 {
+        1.5 + ((0.5 - fraction) * divisions as f64 - self.position()) * self.volts()
     }
     pub fn volts(&self) -> f64 {
         SCALES[self.scale]
@@ -125,7 +128,26 @@ impl Cursors {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Layout {
+    Top,
+    Sidebar,
+    OnPlot,
+}
+
+impl Layout {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Top => Self::Sidebar,
+            Self::Sidebar => Self::OnPlot,
+            Self::OnPlot => Self::Top,
+        }
+    }
+}
+
 pub struct View {
+    pub layout: Layout,
+    pub overlay: bool,
     pub cursors: Cursors,
     history: VecDeque<Snapshot>,
     selected: usize,
@@ -145,8 +167,13 @@ pub struct View {
 }
 
 impl View {
+    pub fn divisions(&self) -> usize {
+        if self.overlay { 8 } else { 4 }
+    }
     pub fn new(rates: &[u32]) -> Self {
         Self {
+            layout: Layout::Sidebar,
+            overlay: false,
             cursors: Cursors {
                 visible: false,
                 active: 0,

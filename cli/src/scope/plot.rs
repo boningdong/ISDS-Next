@@ -1,7 +1,7 @@
 use super::{
     cells::*,
     input::Action,
-    view::{Lane, Snapshot, View},
+    view::{Lane, Layout, Snapshot, View},
 };
 use isds_acquisition::{Samples, trigger::Position};
 use isds_analysis::{Clipping, CursorDifference, Input, Reciprocal, cursor_difference};
@@ -74,7 +74,43 @@ pub fn cursor_bar(s: &mut Screen, view: &View, y: usize, difference: Option<Curs
     s.text(36, y, DIM, "Tab switch  Shift ←→ move");
 }
 
-fn guides(s: &mut Screen, view: &View, cols: usize, bottom: usize) {
+const OVERLAP: Ink = 0xfff4ed;
+
+pub struct Area {
+    width: usize,
+    origin: usize,
+    bottom: usize,
+    lanes: [Range<usize>; 2],
+}
+
+impl Area {
+    pub fn new(view: &View, width: usize, origin: usize, bottom: usize) -> Self {
+        let start = origin + 1 + usize::from(view.cursors.visible);
+        let end = bottom - 1;
+        let inset = usize::from(view.layout == Layout::OnPlot);
+        let mid = (start + end) / 2;
+        let lanes = if view.overlay {
+            std::array::from_fn(|_| start + inset..end - inset)
+        } else {
+            [start..mid - inset, mid + inset..end]
+        };
+        Self {
+            width,
+            origin,
+            bottom,
+            lanes,
+        }
+    }
+    pub fn readout_rows(&self, overlay: bool) -> [usize; 2] {
+        if overlay {
+            [self.lanes[0].start - 1, self.lanes[0].end]
+        } else {
+            [self.lanes[0].end, self.lanes[1].start - 1]
+        }
+    }
+}
+
+fn guides(s: &mut Screen, view: &View, cols: usize, area: &Area) {
     let positions = view
         .cursors
         .percent
@@ -82,52 +118,55 @@ fn guides(s: &mut Screen, view: &View, cols: usize, bottom: usize) {
     for (i, x) in positions.into_iter().enumerate() {
         let active = i == view.cursors.active;
         let ink = if active { TEXT } else { DIM };
-        s.put(x, 2, ink, ['A', 'B'][i]);
-        for y in 3..bottom - 1 {
+        s.put(x, area.origin + 1, ink, ['A', 'B'][i]);
+        for y in area.lanes[0].start..area.lanes[1].end {
+            if !area.lanes.iter().any(|lane| lane.contains(&y)) {
+                continue;
+            }
             let cell = &mut s.cells[y * s.w + x];
-            if !TRACE.contains(&cell.fg) && cell.ch != '│' {
+            if !TRACE.contains(&cell.fg) && cell.fg != OVERLAP && cell.ch != '│' {
                 cell.ch = if active { '│' } else { '┆' };
                 cell.fg = ink;
             }
         }
     }
     if positions[0] == positions[1] {
-        s.text(positions[0] - 1, 2, TEXT, "A/B");
+        s.text(positions[0] - 1, area.origin + 1, TEXT, "A/B");
     }
 }
 
-pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, width: usize, bottom: usize) {
+pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
+    let (width, bottom) = (area.width, area.bottom);
     let cols = width - LEFT - 5;
     let percent = usize::from(view.percent);
     let mid = LEFT + ((cols - 1) * percent + 50) / 100;
-    let start = 2 + usize::from(view.cursors.visible);
-    let rows = bottom - start - 1;
-    let split = rows / 2;
     let span = view.time_us() * 10;
     let window = window(view, snap);
-    if view.cursors.visible {
-        cursor_bar(s, view, bottom, window.difference(view, snap));
-    }
     let Window {
         indices,
         offset,
         intervals,
     } = window;
     let partial = if indices.len() < intervals + 1 {
-        " · partial"
+        " partial"
     } else {
         ""
     };
-    let label = format!("{span} µs span{partial}");
-    let x = if mid > label.len() + 3 {
+    let zero = if snap.event.is_some() {
+        "edge"
+    } else {
+        "midpoint"
+    };
+    let label = format!("{span} µs{partial} · 0: {zero}");
+    let x = if mid > label.chars().count() + 1 {
         1
     } else {
         width - label.chars().count() - 1
     };
-    s.text(x, 1, DIM, &label);
+    s.text(x, area.origin, DIM, &label);
     s.button(
         mid,
-        1,
+        area.origin,
         VIOLET,
         "▼ 0 s",
         Action::Origin {
@@ -141,23 +180,37 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, width: usize, bottom: 
         let label = format!("{t} µs");
         s.text(x - label.chars().count() / 2, bottom - 1, DIM, &label);
     }
+    let divisions = view.divisions();
+    let source = usize::from(view.config.source - 1);
     for (i, color) in TRACE.into_iter().enumerate() {
+        if view.overlay && i != source {
+            continue;
+        }
         let lane = &view.lanes[i];
-        let top = if i == 0 { start } else { start + split };
-        let height = if i == 0 { split } else { rows - split };
+        let top = area.lanes[i].start;
+        let height = area.lanes[i].len();
         for row in 0..height {
             for n in 0..=10 {
                 let col = LEFT + ((cols - 1) * n + 5) / 10;
                 s.put(col, top + row, GRID, '┊');
             }
         }
-        for n in 0..=4 {
-            let row = top + ((height - 1) * n + 2) / 4;
-            let volts = 1.5 + (2. - n as f64 - lane.position()) * lane.volts();
+        for n in 0..=divisions {
+            let row = top + ((height - 1) * n + divisions / 2) / divisions;
+            let volts = lane.voltage(n as f64 / divisions as f64, divisions);
             for x in LEFT..LEFT + cols {
-                s.put(x, row, GRID, if i == 1 && n == 0 { '─' } else { '·' });
+                s.put(
+                    x,
+                    row,
+                    GRID,
+                    if !view.overlay && i == 1 && n == 0 {
+                        '─'
+                    } else {
+                        '·'
+                    },
+                );
             }
-            if n != (1 - i) * 4 && (height >= 10 || n % 2 == 0) {
+            if (view.overlay || n != (1 - i) * 4) && (height > divisions || n % 2 == 0) {
                 s.text(0, row, color, &format!("{volts:>7.2} V"));
             }
         }
@@ -167,7 +220,7 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, width: usize, bottom: 
         }
         if i + 1 == usize::from(view.config.source) {
             let last = (height * 4 - 1) as f64;
-            let level = lane.fraction(view.config.level_v) * last;
+            let level = lane.fraction(view.config.level_v, divisions) * last;
             let row = top + level.clamp(0., last) as usize / 4;
             let marker = if level < 0. {
                 "↑"
@@ -191,6 +244,10 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, width: usize, bottom: 
                 },
             );
         }
+    }
+    for (i, color) in TRACE.into_iter().enumerate() {
+        let top = area.lanes[i].start;
+        let height = area.lanes[i].len();
         let Samples::Volts(samples) = &snap.frame.channels()[i].samples else {
             unreachable!("validated snapshot")
         };
@@ -200,21 +257,26 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, width: usize, bottom: 
             intervals,
             cols,
             height,
-            lane,
+            &view.lanes[i],
+            divisions,
         );
         for (index, dots) in raster.into_iter().enumerate() {
             if dots != 0 {
-                s.put(
-                    LEFT + index % cols,
-                    top + index / cols,
-                    color,
-                    char::from_u32(0x2800 + u32::from(dots)).unwrap(),
-                );
+                let x = LEFT + index % cols;
+                let y = top + index / cols;
+                let previous = s.cells[y * s.w + x];
+                // A terminal cell has one foreground. Keep both sets of Braille dots.
+                let (dots, ink) = if view.overlay && i == 1 && previous.fg == TRACE[0] {
+                    (dots | previous.ch as u8, OVERLAP)
+                } else {
+                    (dots, color)
+                };
+                s.put(x, y, ink, char::from_u32(0x2800 + u32::from(dots)).unwrap());
             }
         }
     }
     if view.cursors.visible {
-        guides(s, view, cols, bottom);
+        guides(s, view, cols, area);
     }
 }
 
@@ -227,13 +289,14 @@ fn rasterize(
     cols: usize,
     height: usize,
     lane: &Lane,
+    divisions: usize,
 ) -> Vec<u8> {
     let mut cells = vec![0; cols * height];
     let last = (height * 4 - 1) as i32;
     let mut previous = None;
     for (j, v) in samples.iter().enumerate() {
         let x = ((offset + j) * (cols * 2 - 1) + intervals / 2) / intervals;
-        let y = (lane.fraction(*v) * f64::from(last)).round() as i32;
+        let y = (lane.fraction(*v, divisions) * f64::from(last)).round() as i32;
         let (px, py) = previous.unwrap_or((x, y));
         for col in px + 1..x {
             dot(&mut cells, cols, col, py, last);
@@ -264,7 +327,7 @@ fn a_one_sample_spike_survives_reduction_at_both_voltage_limits() {
         for intervals in [500, 10000] {
             let mut values = vec![1.5 - 2. * volts; intervals + 1];
             values[intervals / 2] = 1.5 + 2. * volts;
-            let cells = rasterize(&values, 0, intervals, 61, 10, &v.lanes[0]);
+            let cells = rasterize(&values, 0, intervals, 61, 10, &v.lanes[0], 4);
             for row in 0..10 {
                 assert_ne!(cells[row * 61 + 30], 0);
             }

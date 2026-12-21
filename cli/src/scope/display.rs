@@ -2,7 +2,7 @@ use super::{
     cells::*,
     input::{Action, decimal},
     plot,
-    view::View,
+    view::{Layout, View},
 };
 use isds_acquisition::trigger::Mode;
 
@@ -44,14 +44,45 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
     }
     footer(&mut s, v);
     let wide = w >= 108;
-    let (width, bottom) = if wide { (w - 38, h - 1) } else { (w, h - 10) };
-    let plot_bottom = bottom - usize::from(v.cursors.visible);
-    if let Some(snap) = v.snapshot() {
-        plot::draw(&mut s, v, snap, width, plot_bottom);
+    let sidebar = v.layout == Layout::Sidebar;
+    let (width, bottom) = if wide {
+        (w - 38, h - 1)
+    } else if sidebar {
+        (w, h - 10)
     } else {
-        s.text(2, 3, DIM, "Waiting for the first capture");
+        (w, h - 4)
+    };
+    navigation(&mut s, v, width);
+    if !sidebar {
+        for i in 0..2 {
+            strip(&mut s, v, i, i * (width / 2), width / 2);
+        }
+    }
+    let origin = if sidebar { 2 } else { 4 };
+    let plot_bottom =
+        bottom - usize::from(v.cursors.visible) - 3 * usize::from(v.layout == Layout::Top);
+    if let Some(snap) = v.snapshot() {
+        let area = plot::Area::new(v, width, origin, plot_bottom);
+        plot::draw(&mut s, v, snap, &area);
+        if v.layout == Layout::Top {
+            table(&mut s, v, width, plot_bottom);
+        } else if v.layout == Layout::OnPlot {
+            for (i, y) in area.readout_rows(v.overlay).into_iter().enumerate() {
+                readout(&mut s, v, i, width, y);
+            }
+        }
         if v.cursors.visible {
-            plot::cursor_bar(&mut s, v, plot_bottom, None);
+            plot::cursor_bar(
+                &mut s,
+                v,
+                bottom - 1,
+                plot::window(v, snap).difference(v, snap),
+            );
+        }
+    } else {
+        s.text(2, origin + 1, DIM, "Waiting for the first capture");
+        if v.cursors.visible {
+            plot::cursor_bar(&mut s, v, bottom - 1, None);
         }
     }
     let status = if v.held && v.pending() {
@@ -74,9 +105,63 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
     if wide {
         rail(&mut s, v, status)
     } else {
-        below(&mut s, v, status)
+        below(&mut s, v, status, bottom)
     }
     s
+}
+
+fn navigation(s: &mut Screen, v: &View, width: usize) {
+    s.text(1, 1, DIM, "L Layout");
+    for (x, label, layout) in [
+        (11, "A Top", Layout::Top),
+        (21, "B Sidebar", Layout::Sidebar),
+        (35, "C On plot", Layout::OnPlot),
+    ] {
+        let active = v.layout == layout;
+        let mark = if active { '▸' } else { ' ' };
+        s.button(
+            x,
+            1,
+            if active { TRACE[1] } else { TEXT },
+            &format!("{mark} {label} "),
+            Action::Layout(layout),
+        );
+    }
+    s.button(
+        width - 13,
+        1,
+        TEXT,
+        if v.overlay {
+            " M Split "
+        } else {
+            " M Overlay "
+        },
+        Action::Overlay,
+    );
+}
+
+fn strip(s: &mut Screen, v: &View, i: usize, x: usize, width: usize) {
+    let color = TRACE[i];
+    let lane = &v.lanes[i];
+    for y in 2..4 {
+        s.fill(x, y, width, PANEL);
+        if i == v.target {
+            s.put(x, y, color, '▏');
+        }
+    }
+    let mark = if i == v.target { "▸" } else { " " };
+    s.text(
+        x + 1,
+        2,
+        color,
+        &format!("{mark} CH{}  Scale       Position", i + 1),
+    );
+    s.button(x + 1, 3, color, " − ", Action::Scale(i, -1));
+    s.text(x + 5, 3, color, &format!("{} V/div", lane.volts()));
+    s.button(x + 13, 3, color, " + ", Action::Scale(i, 1));
+    s.button(x + 17, 3, color, " ↓ ", Action::Move(i, -1));
+    s.text(x + 21, 3, color, &format!("{:+.2} div", lane.position()));
+    s.button(x + 31, 3, color, " ↑ ", Action::Move(i, 1));
 }
 
 fn rail(s: &mut Screen, v: &View, status: &str) {
@@ -92,13 +177,21 @@ fn rail(s: &mut Screen, v: &View, status: &str) {
     let start = if roomy { 3 } else { 1 };
     s.text(x, start, TEXT, "Acquisition");
     acquisition(s, v, x, start + 1 + gap / 4);
-    for i in 0..2 {
-        channel(s, v, i, x - 1, start + 2 + gap + i * (6 + gap), roomy);
-    }
-    let y = start + 14 + gap * 3;
+    let y = if v.layout == Layout::Sidebar {
+        for i in 0..2 {
+            channel(s, v, i, x - 1, start + 2 + gap + i * (6 + gap), roomy);
+        }
+        start + 14 + gap * 3
+    } else {
+        start + 4 + gap
+    };
     s.text(x, y, VIOLET, "Trigger");
     s.text(x + 18, y, VIOLET, status);
-    let stride = if roomy { 2 } else { 1 };
+    let stride = if roomy || v.layout != Layout::Sidebar {
+        2
+    } else {
+        1
+    };
     for (j, (label, value, a)) in selectors(v).into_iter().enumerate() {
         let row = y + (j + 1) * stride;
         s.text(x, row, DIM, label);
@@ -111,8 +204,8 @@ fn rail(s: &mut Screen, v: &View, status: &str) {
     arm(s, v, x, y + 6 * stride);
     retained(s, v, x, y + 7 * stride);
 }
-fn below(s: &mut Screen, v: &View, status: &str) {
-    let (w, h, bottom) = (s.w, s.h, s.h - 10);
+fn below(s: &mut Screen, v: &View, status: &str, bottom: usize) {
+    let (w, h) = (s.w, s.h);
     for y in bottom..h - 1 {
         s.fill(0, y, w, PANEL)
     }
@@ -127,8 +220,10 @@ fn below(s: &mut Screen, v: &View, status: &str) {
     s.text(46, bottom + 1, DIM, "Pre-trigger");
     origin(s, v, 59, bottom + 1);
     retained(s, v, 1, bottom + 2);
-    for i in 0..2 {
-        channel(s, v, i, 1 + i * (w / 2), h - 7, false)
+    if v.layout == Layout::Sidebar {
+        for i in 0..2 {
+            channel(s, v, i, 1 + i * (w / 2), h - 7, false)
+        }
     }
 }
 fn footer(s: &mut Screen, v: &View) {
@@ -259,19 +354,10 @@ fn channel(s: &mut Screen, v: &View, i: usize, x: usize, y: usize, roomy: bool) 
     s.button(x + 33, row, color, " ↑ ", Action::Move(i, 1));
     let line = controls + 2 + shift;
     s.text(x + 2, line, GRID, "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄");
-    let Some(a) = v.snapshot() else { return };
-    let measurement = &a.readings[i];
-    let stats = measurement.statistics;
-    let (freq, duty) = match measurement.pulse {
-        Ok(p) => (
-            format!("{:.2} kHz", p.frequency_hz / 1000.),
-            format!("{:.1}%", p.duty * 100.),
-        ),
-        Err(_) => ("—".into(), "—".into()),
-    };
+    let [vpp, freq, mean, duty] = readings(v, i);
     for (col, row, label, value) in [
-        (2, 1, "Vpp", format!("{:.2} V", stats.peak_to_peak)),
-        (20, 1, "Vmean", format!("{:.2} V", stats.mean)),
+        (2, 1, "Vpp", vpp),
+        (20, 1, "Vmean", mean),
         (2, 2, "Freq", freq),
         (20, 2, "Duty", duty),
     ] {
@@ -285,12 +371,61 @@ fn channel(s: &mut Screen, v: &View, i: usize, x: usize, y: usize, roomy: bool) 
     }
 }
 
+fn readings(v: &View, i: usize) -> [String; 4] {
+    let Some(a) = v.snapshot() else {
+        return std::array::from_fn(|_| "—".into());
+    };
+    let measurement = &a.readings[i];
+    let stats = measurement.statistics;
+    let (freq, duty) = match measurement.pulse {
+        Ok(p) => (
+            format!("{:.2} kHz", p.frequency_hz / 1000.),
+            format!("{:.1}%", p.duty * 100.),
+        ),
+        Err(_) => ("—".into(), "—".into()),
+    };
+    [
+        format!("{:.2} V", stats.peak_to_peak),
+        freq,
+        format!("{:.2} V", stats.mean),
+        duty,
+    ]
+}
+
+fn table(s: &mut Screen, v: &View, width: usize, y: usize) {
+    s.fill(0, y, width, PANEL);
+    s.text(1, y, DIM, "Measurements");
+    for (j, label) in ["Peak–peak", "Frequency", "Mean", "Duty"]
+        .into_iter()
+        .enumerate()
+    {
+        s.text(15 + j * 13, y, DIM, label);
+    }
+    for (i, color) in TRACE.into_iter().enumerate() {
+        s.text(1, y + i + 1, color, &format!("CH{}", i + 1));
+        for (j, value) in readings(v, i).iter().enumerate() {
+            s.text(15 + j * 13, y + i + 1, TEXT, value);
+        }
+    }
+}
+
+fn readout(s: &mut Screen, v: &View, i: usize, width: usize, y: usize) {
+    let [vpp, freq, mean, duty] = readings(v, i);
+    let text = format!(
+        " CH{}   Vpp {vpp}   Freq {freq}   Mean {mean}   Duty {duty} ",
+        i + 1
+    );
+    let x = width.saturating_sub(text.chars().count() + 1);
+    s.fill(x, y, width - x, PANEL);
+    s.text(x, y, TRACE[i], &text);
+}
+
 fn help(s: &mut Screen) {
     let x = (s.w - 68) / 2;
     let y = (s.h - 22) / 2;
     for (row, line) in [
         "Scope keys",
-        "",
+        "L  M        Cycle layouts / toggle overlay (light dots: both)",
         "1  2        Select CH1 or CH2 for keyboard controls",
         "↑  ↓        Move selected trace by 0.25 div",
         "=  -        Increase / decrease time per division",
@@ -310,7 +445,7 @@ fn help(s: &mut Screen) {
         "Shown: retained capture settings. Blank span: no samples.",
         "Readings cover all 16,000 samples. Clipping is unverified.",
         "fps counts live paints. MSa/s describes sample spacing.",
-        "r / R reserved for recording (unavailable).",
+        "Overlay axis follows the trigger source.",
     ]
     .iter()
     .enumerate()

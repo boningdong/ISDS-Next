@@ -38,13 +38,20 @@ After `cargo build --workspace --locked`, run this in a UTF-8 terminal with inte
 This command accepts only `--simulate` and never opens a device or saves a recording.
 Use a true-color terminal with a font or fallback supporting Braille dots, arrows and box drawing.
 Crossterm honors `NO_COLOR`; remove it from the environment to see the amber CH1 and cyan CH2 traces.
-At 108 columns the channel controls sit beside the plot; at 80–107 they move below.
+Click A, B or C to choose a layout.
+A puts channel controls above the plot and measurements in a table below; B (default) groups controls with readings in a sidebar; C puts controls above and readings inside the plot.
+At 80–107 columns sidebar controls move below the plot.
+Click Overlay or Split to change the trace arrangement independently.
+Split gives each lane four vertical divisions; overlay shares eight divisions with independent channel scales and positions.
+The overlay voltage labels follow the trigger source, identified on the right.
+Light dots mark a character cell containing both traces; their dot patterns are combined.
 Resize to at least 80 columns and 24 rows to leave the small-window prompt.
 The display uses at most 512 columns by 256 rows and inherits your terminal font size.
 
 | Keys            | Action                                                        |
 | --------------- | ------------------------------------------------------------- |
 | `1` / `2`       | Select the channel marked ▸ for position and voltage changes. |
+| `L` / `M`       | Cycle layouts A/B/C or toggle split and overlay.             |
 | `↑` / `↓`       | Move it in quarter divisions, up to two either way.           |
 | `=` / `-`       | Increase / decrease time per division for both traces.        |
 | `+` / `_`       | Increase / decrease volts per division for the selected lane. |
@@ -84,6 +91,7 @@ The scope leaves unavailable portions blank and marks the span `partial`.
 At 48 MSa/s even the shortest span exceeds the 333 µs capture, which can miss an edge and cannot contain a full PWM cycle.
 
 On a miss, Auto runs freely with the frame midpoint as zero.
+The plot labels zero as `edge` or `midpoint` using the displayed capture, including in history.
 Normal and armed Single wait for an edge and retain any previous capture.
 Single freezes its first qualifying capture.
 While frozen, rate and detector edits are pending until resume, rearm or a mode change, which also resumes acquisition display.
