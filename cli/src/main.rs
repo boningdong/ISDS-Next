@@ -2,6 +2,7 @@ mod arguments;
 mod failure;
 mod json;
 mod operation;
+mod record;
 mod text;
 
 use arguments::{Backend, Context};
@@ -16,15 +17,30 @@ struct Response {
     result: Result<Output, Failure>,
 }
 
+#[cfg(test)]
 fn run(
     args: &[String],
     identify: impl FnOnce() -> Result<Capabilities, Error>,
     capture: impl FnOnce(CaptureSettings) -> Result<RawCapture, Error>,
 ) -> Response {
+    dispatch(args, identify, capture, |_, _| {
+        panic!("unexpected recording")
+    })
+}
+
+fn dispatch(
+    args: &[String],
+    identify: impl FnOnce() -> Result<Capabilities, Error>,
+    capture: impl FnOnce(CaptureSettings) -> Result<RawCapture, Error>,
+    record: impl FnOnce(arguments::Request, Backend) -> Result<Output, Failure>,
+) -> Response {
     let context = Context::inspect(args);
     let result = context
         .parse(args)
-        .and_then(|request| operation::execute(request, context.source, identify, capture))
+        .and_then(|request| match (request.command, context.source) {
+            (arguments::Command::Record, Some(source)) => record(request, source),
+            _ => operation::execute(request, context.source, identify, capture),
+        })
         .and_then(|output| match output {
             Output::Raw(raw) if context.json => {
                 operation::convert(raw, operation::session_id()?).map(Output::Capture)
@@ -66,10 +82,16 @@ fn report(
 fn main() -> ExitCode {
     let args = std::env::args_os()
         .skip(1)
-        .map(|arg| arg.to_string_lossy().into_owned())
+        // An empty token fails parsing. Never redirect a non-UTF-8 path via replacement characters.
+        .map(|arg| arg.into_string().unwrap_or_default())
         .collect::<Vec<_>>();
     report(
-        run(&args, isds_device::identify, isds_device::capture),
+        dispatch(
+            &args,
+            isds_device::identify,
+            isds_device::capture,
+            record::execute,
+        ),
         std::io::stdout().lock(),
         std::io::stderr(),
     )

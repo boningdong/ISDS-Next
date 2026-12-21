@@ -29,6 +29,17 @@ pub fn write(output: Output, out: &mut impl Write, simulated: bool) -> io::Resul
         }
         Output::Raw(raw) => write_frame(raw, out),
         Output::Help => writeln!(out, "{HELP}"),
+        Output::Recorded(s) => writeln!(
+            out,
+            "{source} recorded {} frames to {:?} (v{}, stop={}, channels {:?}, requested {} Sa/s, {} samples/channel)",
+            s.frames,
+            s.path,
+            isds_recording::VERSION,
+            s.reason,
+            s.channels,
+            s.settings.rate_hz,
+            s.settings.samples_per_channel
+        ),
         Output::Preview(s) => writeln!(
             out,
             "{source} request only: channels {:?}, {} Sa/s, {} samples/channel",

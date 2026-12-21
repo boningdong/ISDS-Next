@@ -32,7 +32,7 @@ impl Failure {
     pub fn unsupported() -> Self {
         Self::new(
             "unsupported_settings",
-            "check channel, rate and sample count with identify --json",
+            "check channel, rate and sample count with identify --json; frame limit must be positive",
         )
     }
 
@@ -49,6 +49,49 @@ impl Failure {
             .push_str(&format!("; cleanup: {}", other.message));
         self.cleanup.push(other);
         self
+    }
+}
+
+impl From<isds_recording::Error> for Failure {
+    fn from(error: isds_recording::Error) -> Self {
+        use isds_recording::Error;
+        match error {
+            Error::Io(e) => Self::new(
+                "recording_io",
+                format!("check output directory and free space: {e}"),
+            ),
+            Error::Limit => Self::new("recording_limit", "frame exceeds recording limits"),
+            _ => Self::new(
+                "recording_invalid",
+                "invalid frame sequence or recording state",
+            ),
+        }
+    }
+}
+
+impl From<isds_recording::FileError> for Failure {
+    fn from(error: isds_recording::FileError) -> Self {
+        use isds_recording::FileError;
+        match error {
+            FileError::Exists => Self::new("recording_exists", "choose a new recording path"),
+            FileError::Write(e) => e.into(),
+            FileError::Cleanup {
+                primary,
+                staging,
+                committed,
+                error,
+            } => {
+                let mut message = format!("could not remove {staging:?}: {error}");
+                if let Some(path) = committed {
+                    message.push_str(&format!("; recording already committed to {path:?}"));
+                }
+                let cleanup = Self::new("recording_io", message);
+                match primary {
+                    Some(e) => Self::from(*e).with_cleanup(cleanup),
+                    None => cleanup,
+                }
+            }
+        }
     }
 }
 

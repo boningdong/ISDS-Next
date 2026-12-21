@@ -1,7 +1,7 @@
 # ISDS Next
 
 ISDS Next aims to bring the InstruStar ISDS205C USB oscilloscope to macOS, with a shared Rust engine for terminal and Android applications.
-The `isds` CLI identifies sources, previews settings, captures and measures a single frame from a simulator or the ISDS205C(1.1) with descriptor revision `0x08`.
+The `isds` CLI identifies sources, previews settings, captures and measures a single frame and explicitly records successive frames from a simulator or the ISDS205C(1.1) with descriptor revision `0x08`.
 
 The ISDS205C is the only initial hardware target.
 Each model will have a profile describing its capabilities, and related models can share a protocol driver.
@@ -28,22 +28,55 @@ Neither command records to disk.
 Use `isds COMMAND` followed by separate options, each at most once.
 `identify` reports the source and advertised rates; use JSON for the driver's capture limits.
 `settings` validates and previews a request without opening hardware or changing subsequent commands.
-Pass `--rate HZ` and `--samples COUNT` directly to `settings`, `capture` or `measure`.
+Pass `--rate HZ` and `--samples COUNT` directly to `settings`, `capture`, `measure` or `record`.
 Both channels share the rate (default 1,000,000 Sa/s) and length (default 16,384 samples per channel).
 Only the defaults are available for [physical capture](#capture-a-raw-frame); actual device compatibility is checked during acquisition.
 `measure` takes an optional `--channel ID` (default first) and [analyzes the full interval](#measure-a-frame-offline).
 Physical measurements are statistics in ADC codes with unverified clock, continuity, gain and coupling.
 Use unsigned decimal integers (32-bit rate, platform-sized count, 8-bit channel).
 
+### Record explicitly
+
+Choose a **new** UTF-8 file path in a trusted directory with enough space and hard-link support.
+Prefix a filename starting with `-` with `./`.
+For example, record three frames of both simulated channels:
+
+```sh
+./target/debug/isds record --simulate --output example.isds --frames 3 --rate 4000000 --samples 800 --json
+```
+
+`--frames` accepts a positive unsigned 64-bit decimal count.
+Omit it to run until Ctrl-C or failure, potentially filling the disk.
+The simulator runs as fast as acquisition and storage allow; each default simulated frame uses about 256 KiB.
+Every pull is written before the next one, independent of display refresh.
+Slow writes delay acquisition.
+No other command creates a recording.
+
+Ctrl-C requests a graceful stop after any current pull and write.
+Completing the frame limit takes precedence over a simultaneous stop request.
+Stopping before the first frame returns `interrupted`.
+Allow time for source shutdown, file synchronization and final publication.
+Without `--simulate`, the device owner holds the exclusive lock across repeated standalone captures, reopening the port for each.
+Repeated physical capture, applied settings and continuity remain unverified.
+The first acquisition or shutdown failure ends the run without publishing it.
+
+The [v1 binary format and Rust reader](docs/recording.md) preserve full-resolution samples, settings, timing, capture IDs and gaps.
+The final name appears only after successful completion; existing entries are never replaced.
+A crash can leave a hidden `.isds-*.partial` staging file.
+Treat it as uncommitted even if its contents appear complete.
+Check the destination after a reporting error or staging cleanup error: the recording can already be committed.
+
 ### JSON version 1
 
 An exact `--json` token requests one newline-terminated object on stdout, including on argument errors.
 Diagnostics and optional USB traces use stderr.
-Each object has `version` (1), `command` (`identify`, `settings`, `capture`, `measure` or `help`), `source` (`simulated` or `device`), `ok` (boolean) and either `result` or `error`.
+Each object has `version` (1), `command` (`identify`, `settings`, `capture`, `measure`, `record` or `help`), `source` (`simulated` or `device`), `ok` (boolean) and either `result` or `error`.
 Undetermined command or source is null; `-h` and `--help` return `result.usage` with null source.
 
 - Identification returns `model`, `channel_ids`, `advertised_hz`, `capture_rates_hz`, `min_samples` and `max_samples` per channel.
 - Settings returns `channel_ids` and `requested` with `rate_hz` and `samples_per_channel`.
+- Record returns `path`, `format_version` (1), `frames` (actual count as a decimal string), `stop_reason` (`limit` or `user`), `channel_ids` and `requested`.
+  Frame numbers start at one in a fresh session.
 - Capture and measure include `capture_id` (`origin`, random session and sequential number as decimal strings in `session` and `number`), `requested`, `applied`, `first_index`, `host_elapsed_us`, `preceding` and `within`.
   Each invocation starts a new session with number `"1"`.
   Unknown settings, index or host duration are null.
@@ -71,9 +104,10 @@ Plain command failures print only on stderr.
 | 1    | Transport                 | `usb_failed`, `timeout`, `short_transfer`, `interrupted`, `disconnected`                       |
 | 1    | Compatibility or protocol | `invalid_echo`, `unsupported_revision`, `invalid_layout`, `unsupported_gain`, `invalid_ack`    |
 | 1    | Processing                | `source_failed`, `invalid_frame`, `measurement_failed`                                        |
+| 1    | Recording                 | `recording_exists`, `recording_io`, `recording_limit`, `recording_invalid`, `interrupted`    |
 | 2    | Syntax or integer overflow | `invalid_arguments`                                                                          |
 | 3    | Unsupported choice        | `unsupported_settings`                                                                      |
-| 4    | Write or flush failed     | `output_failed` on stderr when possible; discard stdout even if it appears complete           |
+| 4    | Stdout write or flush     | `output_failed` on stderr when possible; discard stdout even if it appears complete           |
 
 ## Simulate a frame offline
 

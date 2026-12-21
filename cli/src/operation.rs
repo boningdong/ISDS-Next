@@ -20,6 +20,7 @@ pub enum Output {
     Raw(RawCapture),
     Capture(Frame),
     Measured(Frame, Measurement),
+    Recorded(crate::record::Summary),
 }
 
 pub fn execute(
@@ -53,12 +54,7 @@ fn device(
             max_samples: preset.samples_per_channel,
         }));
     }
-    let settings = request.settings(preset.rate_hz, preset.samples_per_channel);
-    if settings.rate_hz != preset.rate_hz
-        || settings.samples_per_channel != preset.samples_per_channel
-    {
-        return Err(Failure::unsupported());
-    }
+    request.device_settings(&preset)?;
     let channel = request.selected(&preset.channels)?;
     match request.command {
         Command::Settings => Ok(Output::Preview(preset)),
@@ -73,7 +69,11 @@ fn device(
 }
 
 pub fn convert(raw: RawCapture, session: u64) -> Result<Frame, Failure> {
-    raw.into_frame(session, 1)
+    convert_numbered(raw, session, 1)
+}
+
+pub fn convert_numbered(raw: RawCapture, session: u64, number: u64) -> Result<Frame, Failure> {
+    raw.into_frame(session, number)
         .map_err(|err| Failure::new("invalid_frame", format!("check raw capture: {err:?}")))
 }
 
@@ -83,6 +83,20 @@ pub fn session_id() -> Result<u64, Failure> {
 }
 
 impl Request {
+    pub fn device_settings(&self, preset: &CaptureSettings) -> Result<Settings, Failure> {
+        let settings = self.settings(preset.rate_hz, preset.samples_per_channel);
+        if settings.rate_hz != preset.rate_hz
+            || settings.samples_per_channel != preset.samples_per_channel
+        {
+            return Err(Failure::unsupported());
+        }
+        Ok(settings)
+    }
+
+    pub fn simulator_settings(&self) -> Settings {
+        self.settings(1_000_000, 16_384)
+    }
+
     fn settings(&self, rate: u32, samples: usize) -> Settings {
         Settings {
             rate_hz: self.rate.unwrap_or(rate),
@@ -111,7 +125,7 @@ fn simulated(request: Request) -> Result<Output, Failure> {
             max_samples: capabilities.max_samples_per_channel,
         }));
     }
-    let settings = request.settings(1_000_000, 16_384);
+    let settings = request.simulator_settings();
     capabilities.validate(settings)?;
     let channel = request.selected(capabilities.channels)?;
     if request.command == Command::Settings {

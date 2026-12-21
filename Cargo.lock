@@ -50,6 +50,8 @@ dependencies = [
  "isds-acquisition",
  "isds-analysis",
  "isds-device",
+ "isds-recording",
+ "libc",
  "serde",
  "serde_json",
 ]
