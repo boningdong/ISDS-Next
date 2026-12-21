@@ -2,9 +2,11 @@
 mod profile;
 pub mod protocol;
 mod raw_frame;
+mod source;
 mod usb;
 
 pub use raw_frame::ConversionError;
+pub use source::{CaptureFailure, DeviceSource};
 
 use std::fmt;
 use std::fs::{File, OpenOptions};

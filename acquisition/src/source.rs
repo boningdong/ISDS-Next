@@ -26,6 +26,8 @@ pub enum SourceError {
     UnsupportedRate,
     InvalidCount,
     CounterExhausted,
+    /// Terminal acquisition failure with further detail supplied by the source.
+    CaptureFailed,
     Disconnected,
     Timeout,
     ShortTransfer {
