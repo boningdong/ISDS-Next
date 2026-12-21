@@ -32,9 +32,26 @@ pub(super) fn raw(home: &Home, id: &str) -> UnixStream {
     stream
 }
 
+fn failure(id: &str, error: Value) -> Vec<u8> {
+    let body = json!({
+        "version": 1, "source": "device", "instance": id, "kind": "failure", "error": error
+    });
+    frame(body.to_string().as_bytes())
+}
+
 fn invalid(id: &str, kind: &str) -> Vec<(Vec<u8>, Error)> {
     let text = String::from_utf8(message(id, kind)[4..].to_vec()).unwrap();
+    let wrong_kind = json!({
+        "version": 1, "source": "device", "instance": id, "kind": {(kind): null}
+    });
+    let wrong_source = json!({
+        "version": 1, "source": {"device": null}, "instance": id, "kind": kind
+    });
     vec![
+        (frame(wrong_kind.to_string().as_bytes()), Error::Malformed),
+        (frame(wrong_source.to_string().as_bytes()), Error::Malformed),
+        (failure(id, json!({"busy": null})), Error::Malformed),
+        (failure(id, Value::Null), Error::Malformed),
         (vec![0; 4], Error::Malformed),
         (65537u32.to_be_bytes().to_vec(), Error::Malformed),
         (u32::MAX.to_be_bytes().to_vec(), Error::Malformed),
@@ -137,6 +154,7 @@ fn client_checks_independent_responses_and_deadlines() {
         instance: 26,
     };
     let mut cases = invalid(id, "ready");
+    cases.push((failure(id, json!("busy")), Error::Busy));
     cases.extend([
         (vec![], Error::Lost),
         (vec![0, 0], Error::Lost),
@@ -145,11 +163,14 @@ fn client_checks_independent_responses_and_deadlines() {
     for (bytes, error) in cases {
         let (caller, mut fake) = UnixStream::pair().unwrap();
         caller.set_nonblocking(true).unwrap();
+        fake.set_read_timeout(Some(WATCH)).unwrap();
         fake.write_all(&bytes).unwrap();
         fake.shutdown(std::net::Shutdown::Write).unwrap();
         let actual = Client::hello(caller, identity, Instant::now() + WATCH).err();
         println!("client {} bytes -> {actual:?}", bytes.len());
         assert_eq!(actual, Some(error));
+        assert_eq!(read(&mut fake)["kind"], "hello");
+        eof(&mut fake);
     }
     let (caller, mut fake) = UnixStream::pair().unwrap();
     caller.set_nonblocking(true).unwrap();

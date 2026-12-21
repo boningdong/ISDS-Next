@@ -22,8 +22,10 @@ pub(crate) enum Kind {
 #[serde(deny_unknown_fields)]
 struct Message {
     version: u32,
+    #[serde(deserialize_with = "crate::json::string_enum")]
     source: Source,
     instance: String,
+    #[serde(deserialize_with = "crate::json::string_enum")]
     kind: Kind,
     #[serde(
         default,
@@ -36,7 +38,7 @@ struct Message {
 fn error_code<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Option<Error>, D::Error> {
-    Error::deserialize(d).map(Some)
+    crate::json::string_enum(d).map(Some)
 }
 
 pub(crate) fn encode(id: Identity, kind: Result<Kind>) -> Result<Vec<u8>> {

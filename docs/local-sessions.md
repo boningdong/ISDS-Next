@@ -47,6 +47,7 @@ Resolve conflicts by checking ownership and contents before any manual cleanup.
 ## Wire version 1
 
 Each message is a four-byte unsigned big-endian length followed by 1–65,536 bytes of UTF-8 JSON.
+`source`, `kind` and `instance` must be strings, as must `error` when present on a failure.
 These examples show bodies in exchange order.
 Use the same `source` (`device` or `simulator`) and `instance` throughout.
 
