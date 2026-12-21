@@ -14,7 +14,8 @@ Usage: isds COMMAND [--simulate] [--json] [OPTIONS]
             sampling flags. Use simulated with --simulate, otherwise device.
             Exact reads require the original running session.
   scope     Interactive terminal: isds scope (--simulate | --input PATH | --device)
-            --device opens hardware. Shutdown can time out; physical tests suspended.
+            Live scopes host or join. Ctrl-G reclaims control; owners confirm exit.
+            --device can open hardware. Shutdown can time out; physical tests suspended.
             Offline playback starts paused. ? for keys, q to quit.
   record    Save all frames to a new file: --output PATH [--frames N]
             Host a session or attach at the next frame. Supplied flags must

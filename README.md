@@ -35,7 +35,8 @@ Live commands use the [local reservation and runtime directory](docs/local-sessi
 When a session owns the source, `identify` reads its capture capabilities and `capture` and `measure` read its latest retained frame.
 Supplied sampling flags must match that frame's requested settings.
 Failed attachment never opens another source.
-`settings` remains a local preview, and interactive `scope` still runs separately.
+`settings` remains a local preview.
+Live `scope` and `record` share the same session for a given source.
 
 Start `./target/debug/isds record --simulate --output shared.isds` in one terminal with a new destination.
 In another terminal use these commands, then press Ctrl-C in the first terminal to finish:
@@ -69,7 +70,26 @@ After `cargo build --workspace --locked`, run this in a UTF-8 terminal with inte
 
 Choose exactly one: `--simulate`, [offline playback](#play-a-recording-in-the-terminal) with `--input PATH`, or [raw device input](#raw-device-input) with `--device`.
 Only the last selection attempts hardware access.
-Viewing alone writes no files.
+Viewing alone creates no recording; the [local session](docs/local-sessions.md#paths-and-trust) uses a private lock and temporary discovery files.
+The first long-running process hosts acquisition (`Owner`); another terminal joins as `Attached` without changing the rate or length.
+`Accepted` shows shared settings; `pending` indicates the newest capture does not yet reflect them or a change is queued.
+`Shown` identifies the displayed capture and its own rate and length, even while frozen or viewing history.
+Use the complete `simulated:SESSION:NUMBER` from this row with [CLI exact reads](#read-and-change-a-shared-session) before the server evicts the capture.
+
+`Operator` means operators can request settings changes.
+An AI peer can claim exclusive control without a prompt.
+While `AI #N` is visible, rate changes are locked; local trigger, inspection and recording remain available.
+Press Ctrl-G or click Reclaim to revoke that grant immediately, including in help or search.
+Already accepted changes stand; another controller or revision invalidates an outstanding local draft.
+Review any rejection and repeat a change explicitly if still needed.
+See [control policy](docs/local-sessions.md#read-and-write-policy) for the 30-second expiry.
+
+When the owner quits, press Y after the warning to end the shared session, or Esc to cancel.
+Enlarge a tiny window if necessary to read and confirm.
+Attached quit leaves the host running.
+On shutdown or connection loss, attachments exit with a diagnostic; start a fresh session explicitly.
+External SIGINT interrupts without an interactive prompt.
+
 Use a true-color terminal with a font or fallback supporting Braille dots, arrows and box drawing.
 Crossterm honors `NO_COLOR`; remove it from the environment to see the amber CH1 and cyan CH2 traces.
 Click A, B or C to choose a layout.
@@ -104,15 +124,16 @@ The display uses at most 512 columns by 256 rows and inherits your terminal font
 | Shift `←` / `→` | Move the active cursor by 1% of the visible span.             |
 | `?` / Esc       | Open help / close help.                                       |
 | `:`             | Search commands for this view by shortcut or name.            |
-| `q` or Ctrl-C   | Quit, including from help and the resize prompt.              |
+| Ctrl-G          | Reclaim settings control from the displayed AI peer.          |
+| `q` or Ctrl-C   | Request quit; live owners confirm with Y or cancel with Esc.  |
 
 Click a tab in the header, press `V`, or run Next view from Commands.
 Spectrum shares the selected channel (`1`/`2`), sample rate (`f`), freeze and history with Scope.
 Click the channel or span buttons, or use `=` / `-` in Spectrum to increase or decrease the span through 10, 25 (default) and 50 kHz.
 Scope layout, cursors, trigger and zoom are preserved.
 
-Spectrum runs the [rectangular FFT](#frequency-spectrum) over all 16,000 samples of the displayed capture on each channel.
-Only the selected capture's two transforms are cached, outside the history payload budget, with 8,001 bins each plus temporary work buffers during analysis.
+Spectrum runs the [rectangular FFT](#frequency-spectrum) over the displayed capture on each channel.
+Only the selected capture's two transforms are cached, outside the history payload budget, with up to 32,769 bins each plus temporary work buffers during analysis.
 The plot omits DC, shows the tallest bin per column from −70 to +10 dBV and caps larger amplitudes at the top.
 The table covers the entire capture regardless of span.
 Fundamental uses complete pulse cycles; Peak, Harmonic 2 and Harmonic 3 show peak dBV relative to 1 V at the nearest bins to that frequency and its next two multiples (halfway rounds up).
@@ -126,7 +147,7 @@ Clipping is unverified and simulated readings do not establish hardware accuracy
 Click Commands or type `:` to search without leaving the trace.
 Type up to 40 printable ASCII characters, including spaces and `q`; matching ignores case.
 Backspace deletes a character, ↑ and ↓ select a result, and Enter or a click runs it.
-Esc closes the palette without applying a command; Ctrl-C still quits.
+Esc closes the palette without applying a command; Ctrl-C still requests quit.
 Shrinking below 80×24 dismisses the palette unless opened during recording.
 In that case, Esc closes search even at small sizes.
 If a write fails while searching, the query stays in the palette and commands are disabled until Esc.
@@ -149,22 +170,26 @@ Use the characters your terminal sends: Shift with `=` / `-` usually sends `+` /
 Launch in a trusted, stable local directory with hard links and sufficient free space.
 Press `r` or `R`, click Record, or choose Start recording in Commands to start immediately.
 The footer shows `./capture-<session>-<sequence>.isds` in the current directory.
-The session is a random hexadecimal ID; each attempt uses a new sequence number.
+The shared session ID is printed in hexadecimal in filenames; each terminal numbers its own attempts.
+If terminals in the same directory choose the same name, retry for a new sequence number.
 Existing files are never replaced.
 
 The timer shows host minutes, seconds and tenths.
-Every live pull stores both full channels before display replacement, even while waiting for a trigger, inspecting history, frozen, resized or on another tab.
-Resume to apply any pending rate change before starting; the rate is fixed during recording.
-One encoded frame buffer is reused, without queuing additional captures.
-Allow about 16 MB/s at the default cadence, potentially much more at higher rates.
-Synchronous local writes can slow acquisition and delay controls or exit.
+An additional observer uses one session slot and starts after the latest ID at its first inspection.
+It saves consecutive full frames before display replacement, even while waiting for a trigger, inspecting history, frozen, resized or on another tab.
+Resume to apply a pending local rate edit before starting.
+The local rate selector locks during recording; changes from other clients are preserved per frame and clips with different rates show “Mixed rates”.
+Allow about 16 MB/s at the default cadence and more for longer frames.
+If the observer cannot keep up with [server retention](docs/local-sessions.md#reading-captures), fails to make progress for 15 seconds plus an outstanding exchange, or loses the session, the recording fails visibly.
 
-Press `R` again or click Stop to finish at a pull boundary and keep watching live.
+Press `R` again or click Stop to finish and keep watching live.
+During “Stopping”, the writer completes the current append, takes a final latest ID and drains through that frame before publishing.
+You can still reclaim control while it drains or writes; a blocked local write can delay exit.
 Below 80×24, `R` can only stop.
 Recordings lists committed files from this session newest first; use ↑/↓ to select.
 Files remain after exit; reopen them with interactive playback or [CLI replay](#replay-a-recording-offline).
-Normal `q` finishes a healthy nonempty recording after successful shutdown.
-Raw Ctrl-C, SIGINT or a source or terminal error before finish aborts an open recording.
+Normal quit finishes a healthy nonempty recording after successful owner shutdown or an attached health check.
+Confirmed raw Ctrl-C, SIGINT or a source or terminal error before finish aborts an open recording.
 Empty intervals and failed writes are reported; see Recordings for details and retry with `R`.
 An outstanding recording error is reported on exit.
 Once finish starts, check the actual destination: even a staging cleanup error can follow [successful publication](docs/recording.md#publishing-a-file).
@@ -173,7 +198,7 @@ Once finish starts, check the actual destination: even a staging cleanup error c
 
 **Physical testing is suspended after a shutdown timeout.**
 The explicit `scope --device` selection is experimental; integration checks use injected captures only.
-The process holds one exclusive owner across pulls, including while frozen or replaying a saved clip.
+The shared host holds one exclusive reservation across pulls, including while frozen or replaying a saved clip.
 Each pull opens the port, requests both channels at 1 MSa/s with 16,384 retained samples each, then attempts shutdown and release.
 The first failure ends the session without retry or fallback.
 Exit waits for any synchronous transfer and cleanup, which can delay terminal restoration.
@@ -227,7 +252,7 @@ Validation and long seeks yield between batches of records; a blocked local read
 
 #### Read the simulated display
 
-The [simulator](#simulate-a-frame-offline) generates 16,000 samples per channel, initially 40 PWM cycles at 1 MSa/s.
+A new TUI-owned [simulator](#simulate-a-frame-offline) starts with 16,000 samples per channel, initially 40 PWM cycles at 1 MSa/s.
 The [shared trigger](#trigger-on-delivered-samples) starts in Auto at 1.65 V on CH1 rising with zero hysteresis.
 The first confirmed edge qualifies a capture.
 For more pre-trigger history, the plot searches again from one sample before the midpoint with fresh priming, using the first decision edge if this search misses.
@@ -256,7 +281,7 @@ Zoom in with `-` or out with `=` (50–1000 µs/div); both cursors keep their pe
 Coincident samples give zero time and no reciprocal; a cursor in a blank margin makes both values unavailable (`—`).
 Shift arrows require a terminal that reports the modifier; ordinary arrows move time zero.
 
-The [stream](#stream-the-latest-frame) keeps running during freeze.
+The [session worker](docs/local-sessions.md#shared-acquisition) keeps running during freeze.
 The scope takes the newest available frame and skips older ones, without joining frames.
 History keeps the last 32 accepted captures in RAM, evicting the oldest first.
 Page Up holds an older capture when available; History shows the position from oldest to newest and `#` identifies the capture.
@@ -265,7 +290,8 @@ While inspecting or frozen, incoming deliveries are drained and discarded, so th
 Space returns to live acquisition; the retained capture remains visible until a new one qualifies.
 History disappears on exit and never writes a recording.
 At two channels × 16,000 samples × 8 bytes, history holds at most 8,192,000 bytes of sample payload, including the selected frame.
-With the worker, pending slot and incoming delivery the total is at most 8,960,000 sample bytes, plus metadata, analysis and terminal buffers.
+At 65,536 samples the 32-entry display history holds up to 32 MiB of sample payload.
+Budget separately for one incoming frame, an optional observer's current frame and replaceable display slot (up to 1 MiB each), recording encoder, replay, metadata, analysis, terminal buffers and [shared session storage](docs/local-sessions.md#shared-operations-api-1).
 The fps counter measures completed live paints over host time, capped at 30 per second independently of simulator sample spacing.
 On a source error the scope exits and reports the failure after cleanup.
 Quit normally or use SIGINT to let the scope restore the terminal.
@@ -275,7 +301,9 @@ For terminal integration tests, `cargo test --release --locked -p isds --bin isd
 Run that executable with `--ignored --exact scope::tests::pty::exercise --nocapture` on a disposable pseudo-terminal, with stderr captured separately.
 Set `ISDS_PTY_CASE` to `setup`, `mouse_setup`, `mouse_cleanup`, `start`, `configure`, `read`, `record_read`, `draw`, `spectrum_draw`, `unwind`, `disconnect`, `held`, `stop` or `cost`.
 The same **test executable** has an injected owner for raw cases; never substitute the production binary.
-Use an empty temporary directory for each run.
+Use a fresh, short, absolute, symlink-free private directory as both `HOME` and the working directory for each run.
+Confirm owner `q` and raw Ctrl-C with `Y` only after observing “End shared session?”.
+Before executing raw cases, verify the test starter calls `isds_session::fixture::raw` with synthetic data and has no route to the production device factory.
 `raw_cost` uses the cost sequence below; `raw_quit`, `raw_sim` and `raw_resize` end with `q`.
 For `raw_ctrl` and `raw_sig` freeze then interrupt with Ctrl-C or SIGINT.
 `raw_busy`, `raw_missing`, `raw_file`, `raw_read` and `raw_draw` fail without input; run `raw_redirect` with redirected streams instead of a terminal.
@@ -289,6 +317,13 @@ For `stop` or `mouse_cleanup` send `q` after startup; for `configure` send `f`.
 The mouse cases simulate a writer failure after enabling mouse reports or during their removal; check the remaining cleanup attempts separately.
 For `cost` use 120×30, send Space at 5 and 10 seconds and `q` at 30 seconds; the test delays draws by 100 ms from seconds 15 to 25.
 The harness checks expected errors and emits timing data on successful runs.
+For `record_stop_fail`, start recording and confirm normal quit to inject a shutdown failure.
+For `append_fail`, the second append fails until a `retry` marker exists in the temporary directory.
+For `stall`, start recording, wait for the `held` marker and request Stop.
+Use the same test executable with `--ignored --exact scope::tests::shared::controller --nocapture` in the same simulator home for the AI peer.
+Send `claim` on its stdin, reclaim in the terminal, then send `write` and verify stale control while the writer is blocked.
+Create `released` in the temporary directory within eight seconds to unblock it; waiting beyond retention should produce explicit eviction.
+The peer also accepts `inspect` and `release`; close stdin to disconnect.
 Compare terminal settings and screen restoration before and after each case.
 
 To check simultaneous keyboard input and resize on macOS, use Python 3.11 or later with its standard library:

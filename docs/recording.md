@@ -3,7 +3,7 @@
 Use `isds_recording::Writer::begin` with a new output stream, `append(&frame)` once per source pull, then `finish` to write the end marker and flush.
 Append before publishing to a replaceable display slot.
 After an error discard the stream; dropping the writer does not finish it.
-The encoder reuses one payload buffer and synchronous writes can delay further acquisition.
+The encoder reuses one payload buffer and synchronous writes can delay the recording client.
 
 `Reader::open` accepts a binary `Read` input.
 `next_frame` returns original `isds_acquisition::Frame` values in order.
@@ -80,8 +80,10 @@ An attached recorder checks session health before `finish`; an owning recorder r
 Transport, worker and endpoint errors all prevent publication, including a device failure discovered during shutdown.
 The CLI reports secondary errors in `cleanup`, with `phases` identifying their stage.
 Frame IDs and per-frame requests survive replay; the live session's revision counter is not stored.
-In `isds scope --simulate`, explicit Stop detaches a healthy, nonempty recording between pulls and calls `finish` while live acquisition continues.
-Normal quit with an active recording requires successful stream shutdown before `finish`.
+In live `isds scope`, a separate observer saves exact IDs from the first frame after its initial inspection through the latest frame inspected when handling Stop.
+An evicted ID or failure aborts the interval; display skips do not change the saved sequence.
+Explicit Stop finishes a healthy nonempty interval asynchronously while acquisition continues.
+Normal quit with an active interval drains before owner shutdown and requires successful shutdown or a final attached health check before `finish`.
 Interruption observed before finish aborts the open scope recording; entering finish starts publication but only the hard link commits it.
 Finish writes the count, flushes and syncs the file, then creates the destination by hard link without replacement and removes the staging name.
 No directory synchronization or power-loss durability is promised.
