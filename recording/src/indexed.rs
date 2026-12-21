@@ -85,6 +85,76 @@ mod tests {
     use isds_acquisition::{Settings, Simulator, Source};
     use std::io::Cursor;
 
+    struct Counted {
+        input: Cursor<Vec<u8>>,
+        bytes: usize,
+        fail_seek: bool,
+    }
+
+    impl Read for Counted {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.input.read(buf)?;
+            self.bytes += n;
+            Ok(n)
+        }
+    }
+
+    impl Seek for Counted {
+        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+            if self.fail_seek {
+                return Err(std::io::Error::other("injected seek failure"));
+            }
+            self.input.seek(pos)
+        }
+    }
+
+    #[test]
+    fn one_validation_pass_then_one_record_per_dense_seek() {
+        let mut source = Simulator::new(31);
+        source
+            .start(Settings {
+                rate_hz: 1_000_000,
+                samples_per_channel: 1600,
+            })
+            .unwrap();
+        let mut writer = Writer::begin(vec![]).unwrap();
+        let frames: Vec<_> = (0..8).map(|_| source.pull().unwrap()).collect();
+        for frame in &frames {
+            writer.append(frame).unwrap();
+        }
+        let bytes = writer.finish().unwrap().0;
+        let size = bytes.len();
+        let mut file = Indexed::open(Counted {
+            input: Cursor::new(bytes),
+            bytes: 0,
+            fail_seek: false,
+        })
+        .unwrap();
+        while file.scan(|_| {}).unwrap().is_none() {}
+        assert_eq!(file.reader.input.bytes, size);
+        assert_eq!(file.offsets.capacity(), 65536);
+        for i in [7, 0, 1, 6, 3] {
+            let before = file.reader.input.bytes;
+            let frame = file.advance(i + 1).unwrap().unwrap();
+            assert_eq!(frame, frames[i as usize]);
+            let end = file
+                .offsets
+                .get(i as usize + 1)
+                .copied()
+                .unwrap_or(size as u64 - 17);
+            let read = file.reader.input.bytes - before;
+            assert_eq!(read as u64, end - file.offsets[i as usize]);
+            eprintln!(
+                "validation={size} bytes, offset capacity={}, payload capacity={}, ordinal={} read={read} bytes",
+                file.offsets.capacity(),
+                file.reader.payload.capacity(),
+                i + 1
+            );
+        }
+        file.reader.input.fail_seek = true;
+        assert!(matches!(file.advance(2), Err(Error::Io(_))));
+    }
+
     #[test]
     fn compacted_index_bounds_work_even_when_the_target_changes() {
         let mut source = Simulator::new(4);
