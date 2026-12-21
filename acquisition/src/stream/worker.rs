@@ -1,5 +1,6 @@
 use super::{Command, Receiver, Settings, Slot, Source, SourceError, StreamError, SyncSender};
 use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{Mutex, mpsc::RecvTimeoutError},
     time::{Duration, Instant},
 };
@@ -98,16 +99,20 @@ pub(super) fn run(
     };
     // Retire stale output before cleanup, but notify failure only after release.
     slot.lock().unwrap().transition(false);
-    let cleanup = if needs_stop {
-        source
-            .stop()
-            .err()
-            .filter(|err| *err != SourceError::Stopped)
+    // Keep the first failure outside both unwind boundaries. After a failed
+    // stop the only remaining operation on the source is destruction.
+    let stopped = if needs_stop {
+        catch_unwind(AssertUnwindSafe(|| source.stop()))
     } else {
-        None
+        Ok(Ok(()))
     };
-    drop(source);
+    let released = catch_unwind(AssertUnwindSafe(|| drop(source)));
+    let panics = u64::from(stopped.is_err()) + u64::from(released.is_err());
+    let cleanup = match stopped {
+        Ok(Err(error)) if error != SourceError::Stopped => Some(error),
+        _ => None,
+    };
     slot.lock()
         .unwrap()
-        .fail(StreamError::Source(failure), cleanup);
+        .fail(StreamError::Source(failure), cleanup, panics);
 }

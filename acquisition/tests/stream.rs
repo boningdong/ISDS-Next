@@ -118,10 +118,19 @@ struct Script {
     steps: Receiver<Step>,
     entered: Sender<()>,
     cleanup: Result<(), SourceError>,
+    panic_at: Option<&'static str>,
 }
 
 impl Resource {
     fn open(&self, cleanup: Result<(), SourceError>) -> (Stream, Sender<Step>, Receiver<()>) {
+        self.open_with_panic(cleanup, None)
+    }
+
+    fn open_with_panic(
+        &self,
+        cleanup: Result<(), SourceError>,
+        panic_at: Option<&'static str>,
+    ) -> (Stream, Sender<Step>, Receiver<()>) {
         assert!(!self.held.swap(true, Ordering::SeqCst));
         let (send, steps) = mpsc::channel();
         let (entered, pulls) = mpsc::channel();
@@ -130,6 +139,7 @@ impl Resource {
             steps,
             entered,
             cleanup,
+            panic_at,
         };
         (Stream::new(source).unwrap(), send, pulls)
     }
@@ -143,6 +153,7 @@ impl Drop for Script {
     fn drop(&mut self) {
         self.resource.log("release");
         self.resource.held.store(false, Ordering::SeqCst);
+        assert_ne!(self.panic_at, Some("release"), "injected release panic");
     }
 }
 
@@ -177,6 +188,7 @@ impl Source for Script {
 
     fn stop(&mut self) -> Result<(), SourceError> {
         self.resource.log("stop");
+        assert_ne!(self.panic_at, Some("stop"), "injected stop panic");
         self.cleanup
     }
 }
@@ -326,6 +338,7 @@ fn terminal_fault_releases_before_notification_and_allows_reacquisition() {
         let stats = stream.stats();
         println!("{stats:?} {:?}", resource.events.lock().unwrap());
         assert_eq!(stats.terminal, Some(StreamError::Source(fault)));
+        assert_eq!(stats.cleanup_panics, 0);
         assert_eq!(stats.cleanup_error, cleanup.err().filter(|e| *e != Stopped));
         assert_eq!((stats.produced, stats.cleared), (1, 1));
         assert!(!stats.running && !stats.pending);
@@ -340,6 +353,42 @@ fn terminal_fault_releases_before_notification_and_allows_reacquisition() {
             *resource.events.lock().unwrap(),
             ["start", "pull", "pull", "stop", "release"]
         );
+        let (mut fresh, steps, _pulls) = resource.open(Ok(()));
+        steps.send(Ok(fixture(5, SLOW))).unwrap();
+        fresh.start(SLOW).unwrap();
+        wait_for(|| fresh.stats().pending);
+        assert_eq!(fresh.take().unwrap().unwrap().frame, fixture(5, SLOW));
+        fresh.stop().unwrap();
+    }
+}
+
+#[test]
+fn cleanup_panic_preserves_timeout_and_releases_before_notification() {
+    for stage in ["stop", "release"] {
+        let resource = Resource::default();
+        let (mut stream, steps, _pulls) = resource.open_with_panic(Ok(()), Some(stage));
+        steps.send(Ok(fixture(2, FAST))).unwrap();
+        steps.send(Err(SourceError::Timeout)).unwrap();
+        stream.start(FAST).unwrap();
+        wait_for(|| stream.stats().terminal.is_some());
+        let stats = stream.stats();
+        println!(
+            "panic at {stage}: {stats:?} {:?}",
+            resource.events.lock().unwrap()
+        );
+        assert!(!resource.held.load(Ordering::SeqCst));
+        assert_eq!(
+            *resource.events.lock().unwrap(),
+            ["start", "pull", "pull", "stop", "release"]
+        );
+        let timeout = StreamError::Source(SourceError::Timeout);
+        assert_eq!(stats.terminal, Some(timeout));
+        assert_eq!(stats.cleanup_panics, 1);
+        assert_eq!(stats.cleanup_error, None);
+        assert_eq!((stats.timeouts, stats.other_errors), (1, 1));
+        assert_eq!(stats.cleared, 1);
+        assert_eq!(stream.take().unwrap_err(), timeout);
+        assert_eq!(stream.stop(), Err(timeout));
         let (mut fresh, steps, _pulls) = resource.open(Ok(()));
         steps.send(Ok(fixture(5, SLOW))).unwrap();
         fresh.start(SLOW).unwrap();

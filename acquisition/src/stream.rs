@@ -32,6 +32,8 @@ pub struct StreamStats {
     pub other_errors: u64,
     pub terminal: Option<StreamError>,
     pub cleanup_error: Option<SourceError>,
+    /// Unwinds during terminal cleanup, also counted in `other_errors`.
+    pub cleanup_panics: u64,
 }
 
 #[derive(Debug)]
@@ -81,10 +83,12 @@ impl Slot {
         }
     }
 
-    fn fail(&mut self, error: StreamError, cleanup: Option<SourceError>) {
+    fn fail(&mut self, error: StreamError, cleanup: Option<SourceError>, cleanup_panics: u64) {
         self.transition(false);
         self.stats.terminal = Some(error);
         self.stats.cleanup_error = cleanup;
+        self.stats.cleanup_panics = cleanup_panics;
+        self.stats.other_errors += cleanup_panics;
         for cause in [Some(error), cleanup.map(StreamError::Source)]
             .into_iter()
             .flatten()
@@ -127,7 +131,7 @@ impl Stream {
                 shared
                     .lock()
                     .unwrap()
-                    .fail(StreamError::WorkerPanicked, None);
+                    .fail(StreamError::WorkerPanicked, None, 0);
             }
         })?;
         Ok(Self {

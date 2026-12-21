@@ -41,7 +41,8 @@ Check it before joining traces: `Boundary::Continuous` refers to neighboring sou
 Produced equals taken plus overwritten plus cleared plus the pending frame, if present.
 Successful `configure` and `stop` clear unread output before returning; rejected settings leave it intact.
 Call `start` again after a normal stop.
-After a terminal error, inspect `terminal` and `cleanup_error` and create a fresh source and stream.
+After a terminal error, inspect `terminal`, `cleanup_error` and `cleanup_panics` and create a fresh source and stream.
+If cleanup unwinds after a source failure, `terminal` retains the original cause and each caught cleanup panic also increments `other_errors`.
 Timeout and other error counts include cleanup failures and exclude rejected settings.
 Stop and drop wake pacing waits but must wait for any current synchronous source call and cleanup.
 Use explicit stop to observe shutdown errors; drop joins the worker.
