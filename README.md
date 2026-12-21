@@ -94,6 +94,14 @@ The effective sampling rate and the meaning of `0x10` remain unconfirmed by the 
 Transfer budgets are five seconds each for identification and acquisition, plus two seconds for cleanup; OS interface release is separate.
 On timeout or failed shutdown, preserve the trace and check the scope before further work.
 
+### Convert an existing raw capture
+
+Rust callers can pass a unique session ID and increasing capture number to `RawCapture::into_frame(session, number)`.
+This consumes an existing capture in memory and checks the supported preset and interleaved length before separating the ADC codes by channel.
+The resulting frame preserves host elapsed time and the requested rate, gain and coupling.
+Applied settings, sample timing and continuity remain unknown.
+Conversion performs no USB operations or voltage scaling.
+
 ## Remaining first milestone
 
 Capture both analog channels repeatedly on macOS, close the connection, then reopen the scope without unplugging it.

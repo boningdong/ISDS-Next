@@ -33,6 +33,7 @@ version = "0.1.0"
 name = "isds-device"
 version = "0.1.0"
 dependencies = [
+ "isds-acquisition",
  "rusb",
 ]
 

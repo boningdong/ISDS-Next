@@ -1,7 +1,10 @@
 //! Exclusive scope identification and single-frame raw acquisition.
 mod profile;
 pub mod protocol;
+mod raw_frame;
 mod usb;
+
+pub use raw_frame::ConversionError;
 
 use std::fmt;
 use std::fs::{File, OpenOptions};
