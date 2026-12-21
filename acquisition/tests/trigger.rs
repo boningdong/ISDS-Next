@@ -5,6 +5,8 @@ use isds_acquisition::{trigger::*, *};
 
 #[path = "trigger/continuity.rs"]
 mod continuity;
+#[path = "trigger/placement.rs"]
+mod placement;
 
 const BASE: Config = Config {
     source: 1,

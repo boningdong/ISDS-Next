@@ -77,6 +77,19 @@ Missing channels, ADC codes on the selected channel and unknown interior continu
 Unknown sampling rate permits local indices only.
 The detector cannot recover edges in missed deliveries or establish voltage calibration.
 
+Run the [offline trigger example](acquisition/examples/trigger.rs):
+
+```sh
+cargo run --offline --locked -p isds-acquisition --example trigger
+```
+
+`Position::place` aligns both channels around the event in a window measured in samples.
+Set `percent` from 0 to 100 (default 50) to position time zero between the first and last slots.
+In the example, sample 400 goes in slot 500; copy or draw samples `0..901` at slots `100..1001` and leave the first 100 slots blank.
+`relative_seconds` takes a visible source index and returns signed intervals and the confirmed rate when available.
+Only samples from the same continuous span of the original frame are available.
+Moving the origin changes the view without requesting hardware pre-trigger capture or changing the data used for analysis.
+
 ### Measure a slow reader offline
 
 Build the [stream soak example](acquisition/examples/stream_soak.rs) and run two short trials and a ten-minute trial on the same awake Mac:

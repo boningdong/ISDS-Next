@@ -1,4 +1,7 @@
 //! Software triggering on ordered, full-resolution deliveries.
+mod placement;
+pub use placement::*;
+
 use crate::{
     Boundary, CaptureId, Channel, Continuity, Delivery, InputSettings, Metadata, Samples, Settings,
 };
