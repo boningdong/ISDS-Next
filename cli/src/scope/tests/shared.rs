@@ -85,6 +85,115 @@ fn frozen_draft_and_palette_do_not_survive_a_control_change() {
 }
 
 #[test]
+fn record_across_settings_while_the_display_waits() {
+    if !isolated("shared::record_across_settings_while_the_display_waits") {
+        return;
+    }
+    let (host, client) = sessions::simulated(SETTINGS, |id| Box::new(Simulator::new(id))).unwrap();
+    let id = client.identity();
+    let mut live = session::Live::new(client);
+    let mut v = View::default();
+    v.config.level_v = 10.;
+    v.config.mode = isds_acquisition::trigger::Mode::Normal;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let first_path = format!("capture-{:016x}-01.isds", id.instance);
+    std::fs::write(&first_path, b"keep").unwrap();
+    v.library.toggle(id, SETTINGS.rate_hz, false, &RUNNING);
+    while !v.library.check() {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert_eq!(v.library.failure.as_ref().unwrap().code, "recording_exists");
+    assert_eq!(std::fs::read(first_path).unwrap(), b"keep");
+    v.library.toggle(id, SETTINGS.rate_hz, false, &RUNNING);
+    while !v.waiting {
+        live.refresh(&mut v).unwrap();
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(v.snapshot().is_none());
+    let mut other = attach_shared(Origin::Simulator, Role::Operator).unwrap();
+    let basis = other.inspect().unwrap();
+    let second = Settings {
+        rate_hz: 4_000_000,
+        samples_per_channel: 801,
+    };
+    let change = other.configure(&basis, second).unwrap();
+    // No display polls during these pulls. The recording must still include every ID.
+    while other.inspect().unwrap().latest < change.latest + 5 {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    v.library.toggle(id, SETTINGS.rate_hz, false, &RUNNING);
+    assert!(v.library.stopping);
+    while !v.library.check() {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert!(v.library.failure.is_none());
+    let saved = &v.library.saved[0];
+    assert!(saved.mixed_rate && saved.frames >= 6);
+    let mut reader =
+        isds_recording::Reader::open(std::fs::File::open(&saved.capture.path).unwrap()).unwrap();
+    let mut count = 0;
+    let mut last = None;
+    while let Some(frame) = reader.next_frame().unwrap() {
+        let meta = frame.metadata();
+        if let Some(number) = last {
+            assert_eq!(meta.id.number, number + 1)
+        } else {
+            assert_eq!(meta.requested, SETTINGS)
+        }
+        assert_eq!(other.exact(meta.id).unwrap().frame, frame);
+        count += 1;
+        last = Some(meta.id.number);
+    }
+    assert_eq!(count, saved.frames);
+    assert!(last.unwrap() >= change.latest + 5);
+    host.unwrap().shutdown().unwrap();
+}
+
+#[test]
+fn compact_session_preserves_full_id_when_settings_change() {
+    if !isolated("shared::compact_session_preserves_full_id_when_settings_change") {
+        return;
+    }
+    let (host, mut client) =
+        sessions::simulated(SETTINGS, |id| Box::new(Simulator::new(id))).unwrap();
+    let mut v = View::default();
+    v.update_session(client.inspect().unwrap());
+    v.accept(fixture()).unwrap();
+    let id = v.snapshot().unwrap().frame.metadata().id;
+    v.notice = Some("Rate draft cancelled");
+    for w in [80, 107, 108, 120] {
+        for h in [24, 25, 26, 30, 48, 50] {
+            for tab in [view::Tab::Scope, view::Tab::Spectrum, view::Tab::Recordings] {
+                v.tab = tab;
+                for _ in 0..3 {
+                    v.layout = v.layout.next();
+                    v.config.mode = isds_acquisition::trigger::Mode::Single;
+                    v.cursors.visible = true;
+                    let s = display::render(&v, (w, h), None);
+                    assert!(text(&s).contains(&format!(
+                        "simulated:{}:{}  1000000 Hz ×16000",
+                        id.session, id.number
+                    )));
+                    if tab == view::Tab::Scope {
+                        assert!(text(&s).contains("Arm single"));
+                    }
+                }
+            }
+            v.help = true;
+            v.tab = view::Tab::Scope;
+            let s = display::render(&v, (w, h), None);
+            assert!(text(&s).contains("▸ Scope") && text(&s).contains("Scope keys"));
+            v.help = false;
+        }
+    }
+    host.unwrap().shutdown().unwrap();
+}
+
+#[test]
 #[ignore = "interactive simulator peer for PTY tests"]
 fn controller() {
     use std::io::BufRead;

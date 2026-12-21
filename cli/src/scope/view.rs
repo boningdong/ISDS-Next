@@ -392,8 +392,11 @@ impl View {
             .as_ref()
             .is_none_or(|old| old.revision != state.revision || old.epoch != state.epoch)
         {
-            if let Some(old) = &self.session
-                && self.settings != old.settings()
+            if self.settings != state.settings()
+                && self
+                    .session
+                    .as_ref()
+                    .is_some_and(|old| self.settings != old.settings())
             {
                 self.notice = Some("Rate draft cancelled");
             }

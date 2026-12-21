@@ -33,17 +33,13 @@ pub fn draw(s: &mut Screen, v: &View, state: &Snapshot) {
     } else {
         ""
     };
-    s.text(
-        x,
-        row,
-        TEXT,
-        &format!(
-            "  Accepted {} MSa/s ×{}{}",
-            state.rate_hz / 1_000_000,
-            state.samples_per_channel,
-            pending
-        ),
+    let accepted = format!(
+        "  Accepted {} MSa/s ×{}{}",
+        state.rate_hz / 1_000_000,
+        state.samples_per_channel,
+        pending
     );
+    s.text(x, row, TEXT, &accepted);
     if s.usable() {
         if let Some(a) = v.snapshot() {
             let m = a.frame.metadata();
@@ -64,25 +60,37 @@ pub fn draw(s: &mut Screen, v: &View, state: &Snapshot) {
         }
         if let Some(message) = v.notice {
             let start = s.w - message.len() - 1;
-            s.fill(start, 2, message.len(), PANEL);
-            s.text(start, 2, TRACE[0], message);
+            if start > x + accepted.chars().count() {
+                s.text(start, row, TRACE[0], message);
+            } else {
+                // Even at 80 columns keep the full capture ID and settings intact.
+                let y = s.h - 1;
+                s.fill(0, y, s.w, PANEL);
+                s.text(0, y, TEXT, &" ".repeat(s.w));
+                s.text(1, y, TRACE[0], message);
+                s.targets.clear_row(y);
+            }
         }
     }
     if v.confirming {
         let y = s.h / 2;
-        let note = if v.library.recording() {
+        let note = if v.library.stopping {
+            "Clients disconnect. Recording is stopping."
+        } else if v.library.recording() {
             if v.interrupted {
-                "Discard open recording"
+                "Disconnect clients and discard recording"
             } else {
-                "Save healthy recording"
+                "Disconnect clients and save healthy recording"
             }
         } else {
             "Attached clients will disconnect"
         };
-        for (i, line) in ["End shared session?  Y end / Esc cancel", note]
-            .iter()
-            .enumerate()
-        {
+        let prompt = if s.w < 40 {
+            "End shared session? Y / Esc"
+        } else {
+            "End shared session?  Y end / Esc cancel"
+        };
+        for (i, line) in [prompt, note].iter().enumerate() {
             if y + i >= s.h {
                 break;
             }

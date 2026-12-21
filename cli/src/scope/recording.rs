@@ -33,6 +33,7 @@ pub struct Saved {
     pub capture: Capture,
     pub elapsed: Duration,
     pub frames: u64,
+    pub mixed_rate: bool,
 }
 
 #[derive(Default)]
@@ -184,16 +185,13 @@ impl Worker {
                         let capture = Capture {
                             number,
                             path,
-                            rate_hz: if interval.mixed {
-                                0
-                            } else {
-                                interval.rate.unwrap_or_default()
-                            },
+                            rate_hz: interval.rate.expect("nonempty interval"),
                         };
                         let saved = Saved {
                             capture,
                             elapsed: start.elapsed(),
                             frames: interval.frames,
+                            mixed_rate: interval.mixed,
                         };
                         Ok(Completion::Finished(saved, interval.file.finish()))
                     }

@@ -34,6 +34,7 @@ fn clip(v: &mut View) -> Clip {
     }
     writer.finish().unwrap();
     v.library.saved.push(Saved {
+        mixed_rate: false,
         capture: Capture {
             number: 42,
             path: path.display().to_string(),

@@ -76,20 +76,17 @@ fn run(
     view.device = live.client.identity().source == Origin::Device;
     let mut result = interact(Some(&mut live), console, stop, &mut view);
     let clean = result.is_ok() && !view.interrupted && !stop.load(Ordering::Relaxed);
-    let mut pending = None;
-    match view.library.close(clean) {
-        Ok(file) => pending = file,
-        Err(e) => result = combine(result, Err(e)),
-    }
+    let recording = view.library.close(clean);
     if let Some(host) = host {
         result = crate::record::shutdown::combine(result, host.shutdown());
-    } else if pending.is_some() {
+    } else if matches!(recording, Ok(Some(_))) {
         result = combine(result, live.health());
     }
-    if let Some(file) = pending {
-        let healthy = result.is_ok() && !stop.load(Ordering::Relaxed);
-        result = combine(result, file.finish(healthy));
-    }
+    let healthy = result.is_ok() && !stop.load(Ordering::Relaxed);
+    result = combine(
+        result,
+        recording.and_then(|pending| pending.map_or(Ok(()), |file| file.finish(healthy))),
+    );
     if view.device
         && let Err(e) = &mut result
     {
@@ -198,6 +195,9 @@ fn interact(
                 session.reclaim(view)?;
             }
             continue;
+        }
+        if matches!(event, crossterm::event::Event::Key(_)) {
+            view.notice = None;
         }
         if view.confirming {
             if input::escape_pressed(&event) {

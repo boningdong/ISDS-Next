@@ -129,6 +129,7 @@ fn scroll_stops_at_last_full_page_and_reflows_after_resize() {
     v.tab = Tab::Recordings;
     for number in 1..=8 {
         v.library.saved.push(Saved {
+            mixed_rate: false,
             capture: capture(number),
             elapsed: Duration::from_secs(1),
             frames: 62,
@@ -161,6 +162,7 @@ fn long_running_session_preserves_controls_and_reaches_oldest_file() {
     type_keys(&mut v, " Cvv");
     for number in 1..=12 {
         v.library.saved.push(Saved {
+            mixed_rate: false,
             capture: capture(number),
             elapsed: Duration::from_secs(61723),
             frames: u64::MAX,

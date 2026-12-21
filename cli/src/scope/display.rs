@@ -812,7 +812,7 @@ fn readout(s: &mut Screen, v: &View, i: usize, width: usize, y: usize) {
 
 fn help(s: &mut Screen, v: &View) {
     let x = (s.w - 68) / 2;
-    let y = (s.h - 22) / 2;
+    let y = ((s.h - 22) / 2).max(1);
     if v.indexed() {
         for (row, line) in [
             "ADC codes · fixed scale. Req = requested rate only.",
@@ -923,6 +923,9 @@ fn help(s: &mut Screen, v: &View) {
         ],
     };
     for (row, line) in lines.iter().enumerate() {
+        if y + row >= s.h - 1 {
+            break;
+        }
         s.text(x, y + row, if row == 0 { TRACE[1] } else { TEXT }, line);
     }
     if v.library.failure.is_some() {

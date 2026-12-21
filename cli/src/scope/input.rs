@@ -88,6 +88,9 @@ pub enum Action {
 #[derive(Default)]
 pub struct Targets(Vec<(usize, usize, usize, Action)>);
 impl Targets {
+    pub fn clear_row(&mut self, row: usize) {
+        self.0.retain(|(_, y, _, _)| *y != row);
+    }
     pub fn shift_body(&mut self, rows: usize) {
         for (_, y, _, action) in &mut self.0 {
             if *y != 0 {

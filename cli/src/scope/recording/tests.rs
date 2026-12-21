@@ -30,6 +30,7 @@ fn committed_cleanup_warning_retains_metadata_and_identifies_both_paths() {
     for committed in [false, true] {
         let mut library = Library::default();
         let saved = Saved {
+            mixed_rate: false,
             capture: Capture {
                 number: 1,
                 path: "./capture.isds".into(),

@@ -150,7 +150,7 @@ pub fn draw(s: &mut Screen, library: &Library) {
             s.put(x, y, TRACE[1], '▸');
         }
         let title = format!("Capture {:02}    {}", c.number, duration(saved.elapsed));
-        let details = if c.rate_hz == 0 {
+        let details = if saved.mixed_rate {
             format!("Mixed rates   {} frames", saved.frames)
         } else {
             format!(

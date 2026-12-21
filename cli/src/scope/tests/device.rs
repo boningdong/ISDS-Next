@@ -264,6 +264,7 @@ fn recorded_device_frames_match_cli_and_never_reuse_voltage_spectra() {
     v.tab = Tab::Spectrum;
     assert!(v.spectra().is_some());
     v.library.saved.push(Saved {
+        mixed_rate: false,
         capture: Clip {
             number: 1,
             path: path.clone(),
