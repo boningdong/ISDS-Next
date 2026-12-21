@@ -1,3 +1,4 @@
+mod recording;
 mod support;
 
 use isds_acquisition::{Samples, Settings};
@@ -67,6 +68,61 @@ fn until(mut ready: impl FnMut() -> bool) {
         assert!(start.elapsed() < Duration::from_secs(5));
         thread::sleep(Duration::from_millis(5));
     }
+}
+
+#[test]
+fn short_reads_respect_exclusion_and_saturation() {
+    if isolated("short_reads_respect_exclusion_and_saturation") {
+        return;
+    }
+    let source = Source::Simulator;
+    let mut direct = 0;
+    isds_session::short_operation(
+        source,
+        |access| {
+            direct += 1;
+            assert!(access.is_none());
+            thread::scope(|scope| {
+                let short = scope.spawn(|| invoke("capture", 1));
+                let host = scope.spawn(|| invoke("record --frames 1 --output blocked", 1));
+                assert_eq!(short.join().unwrap()["code"], "session_busy");
+                assert_eq!(host.join().unwrap()["code"], "session_busy");
+            });
+        },
+        |_| panic!("unexpected attachment"),
+    )
+    .unwrap();
+    let (host, mut observer) = start_shared(
+        source,
+        Settings {
+            rate_hz: 1_000_000,
+            samples_per_channel: 800,
+        },
+        Role::Observer,
+    )
+    .unwrap();
+    let host = host.unwrap();
+    let peers: Vec<_> = (0..7)
+        .map(|_| attach_shared(source, Role::Observer).unwrap())
+        .collect();
+    assert!(matches!(
+        invoke("measure", 1)["code"].as_str(),
+        Some("session_lost" | "session_io")
+    ));
+    assert!(isds_session::short_operation(source, |_| direct += 1, |_| panic!()).is_err());
+    assert_eq!(direct, 1);
+    drop(peers);
+    until(|| observer.inspect().unwrap().latest > 2);
+    let attached = isds_session::short_operation(
+        source,
+        |_| panic!("unexpected direct access"),
+        |client| client.identity(),
+    )
+    .unwrap();
+    assert_eq!(attached, host.identity());
+    println!("direct calls={direct} attached={attached:?}");
+    host.shutdown().unwrap();
+    assert_eq!(fs::read_dir(".").unwrap().count(), 0);
 }
 
 #[test]
@@ -207,6 +263,16 @@ fn exact_identity_and_guarded_changes() {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&discovery, fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(invoke("capture", 1)["code"], "session_conflict");
+    let help = Command::new(env!("CARGO_BIN_EXE_isds"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    assert!(
+        String::from_utf8(help.stdout)
+            .unwrap()
+            .contains("--capture-id")
+    );
     invoke("replay --input original --measure", 0);
     invoke("settings", 0);
     assert_eq!(fs::read(discovery).unwrap(), b"foreign");

@@ -36,6 +36,46 @@ fn offline(line: &str, status: u8) -> Value {
 }
 
 #[test]
+fn shared_raw_metadata_and_rejection_codes_survive_reporting() {
+    let frame = operation::convert(raw(CaptureSettings::default()), u64::MAX).unwrap();
+    let context = Context::inspect(&args("capture --json"));
+    let v = check(
+        Response {
+            context,
+            result: Ok(Output::Capture(
+                frame,
+                Some(operation::Selection::Shared { revision: u64::MAX }),
+            )),
+        },
+        0,
+    );
+    let r = &v["result"];
+    assert_eq!(r["revision"], "18446744073709551615");
+    assert_eq!(r["capture_id"]["session"], "18446744073709551615");
+    assert_eq!(r["within"], "unknown");
+    assert_eq!(r["channels"][0]["unit"], "adc_code");
+    assert_eq!(r.get("applied"), Some(&Value::Null));
+    use isds_session::Rejection::*;
+    for (reason, code) in [
+        (StaleRevision, "stale_revision"),
+        (StaleControl, "stale_control"),
+        (Pending, "settings_pending"),
+        (Failed, "session_failed"),
+        (Unavailable, "capture_unavailable"),
+    ] {
+        let e = check(
+            Response {
+                context,
+                result: Err(isds_session::SharedError::Rejected(reason).into()),
+            },
+            1,
+        );
+        assert_eq!(e["error"]["code"], code);
+        println!("shared refusal {e}");
+    }
+}
+
+#[test]
 fn invalid_syntax_never_dispatches_even_with_json_last() {
     for line in [
         "configure --simulate --json",

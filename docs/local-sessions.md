@@ -5,6 +5,8 @@ No service, network listener or AI credentials are required.
 Use `start_shared` for acquisition and control, or the lower-level `start_or_attach` for ownership and status alone.
 Both APIs use the same election and connection limits.
 Clients own analysis, display settings and any explicit disk recording.
+The [CLI](../README.md#read-and-change-a-shared-session) hosts acquisition for `record`, joins existing sessions and uses `short_operation` for ordinary standalone reads.
+`inspect`, `configure` and exact CLI capture IDs use attach-only access.
 
 ## Shared acquisition
 

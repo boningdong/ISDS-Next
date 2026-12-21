@@ -85,11 +85,7 @@ fn device(
 }
 
 pub fn convert(raw: RawCapture, session: u64) -> Result<Frame, Failure> {
-    convert_numbered(raw, session, 1)
-}
-
-pub fn convert_numbered(raw: RawCapture, session: u64, number: u64) -> Result<Frame, Failure> {
-    raw.into_frame(session, number)
+    raw.into_frame(session, 1)
         .map_err(|err| Failure::new("invalid_frame", format!("check raw capture: {err:?}")))
 }
 
@@ -129,8 +125,7 @@ impl Request {
 }
 
 fn simulated(request: &Request) -> Result<Output, Failure> {
-    let mut source = Simulator::new(session_id()?);
-    let capabilities = source.capabilities();
+    let capabilities = Simulator::profile();
     if request.command == Command::Identify {
         return Ok(Output::Identity(Identity {
             model: Some("Simulator".into()),
@@ -151,7 +146,7 @@ fn simulated(request: &Request) -> Result<Output, Failure> {
             samples_per_channel: settings.samples_per_channel,
         }));
     }
-    let frame = acquire(&mut source, settings)?;
+    let frame = acquire(&mut Simulator::new(session_id()?), settings)?;
     if request.command == Command::Measure {
         measure(frame, channel, None)
     } else {

@@ -1,11 +1,13 @@
 use crate::arguments::{Backend, Request};
 use crate::failure::Failure;
-use crate::operation::{Output, convert_numbered, session_id};
-use isds_acquisition::{Frame, Settings, Simulator, Source};
-use isds_device::{CaptureOwner, CaptureSettings, Error, RawCapture};
+use crate::operation::Output;
+use isds_acquisition::{Frame, Settings, Simulator};
 use isds_recording::Destination;
+use isds_session::{Fault, Rejection, Role, SharedClient, SharedError, start_shared};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
+mod shutdown;
 #[cfg(test)]
 mod tests;
 
@@ -14,122 +16,51 @@ pub struct Summary {
     pub frames: u64,
     pub reason: &'static str,
     pub settings: Settings,
+    pub mixed: bool,
     pub channels: Vec<u8>,
 }
 
+struct Interval {
+    reason: &'static str,
+    first: Settings,
+    mixed: bool,
+    channels: Vec<u8>,
+}
+
 pub fn execute(request: Request, backend: Backend) -> Result<Output, Failure> {
-    record(request, backend, crate::interrupt::install()?, || {
-        let mut owner = CaptureOwner::acquire()?;
-        Ok(move |settings| owner.capture(settings))
-    })
-}
-
-fn record<C>(
-    request: Request,
-    backend: Backend,
-    stop: &AtomicBool,
-    acquire: impl FnOnce() -> Result<C, Error>,
-) -> Result<Output, Failure>
-where
-    C: FnMut(CaptureSettings) -> Result<RawCapture, Error>,
-{
-    let session = session_id()?;
-    match backend {
-        Backend::Device => {
-            let preset = CaptureSettings::default();
-            let settings = request.device_settings(&preset)?;
-            save(request, settings, preset.channels.clone(), |run| {
-                let mut capture = acquire()?;
-                run.collect(stop, |number| {
-                    convert_numbered(capture(preset.clone())?, session, number)
-                })
-            })
-        }
-        Backend::Simulated => simulated(request, stop, &mut Simulator::new(session)),
-        Backend::Replay => Err(Failure::usage()),
-    }
-}
-
-fn simulated(
-    request: Request,
-    stop: &AtomicBool,
-    source: &mut impl Source,
-) -> Result<Output, Failure> {
-    let settings = request.simulator_settings();
-    let caps = source.capabilities();
-    caps.validate(settings)?;
-    save(request, settings, caps.channels.to_vec(), |run| {
-        source.start(settings)?;
-        let result = run.collect(stop, |_| source.pull().map_err(Failure::from));
-        match (result, source.stop()) {
-            (Err(primary), Err(cleanup)) => Err(primary.with_cleanup(cleanup.into())),
-            (_, Err(e)) => Err(e.into()),
-            (result, _) => result,
+    let stop = crate::interrupt::install()?;
+    save(request, backend, |request, initial, destination| {
+        let (host, mut client) = start_shared(backend.live()?, initial, Role::Observer)?;
+        let result = record(request, &mut client, host.is_some(), stop, destination);
+        match host {
+            Some(owner) => shutdown::combine(result, owner.shutdown()),
+            None => result,
         }
     })
-}
-
-struct Run<'a> {
-    destination: &'a mut Destination,
-    limit: Option<u64>,
-}
-
-impl Run<'_> {
-    fn collect(
-        &mut self,
-        stop: &AtomicBool,
-        pull: impl FnMut(u64) -> Result<Frame, Failure>,
-    ) -> Result<&'static str, Failure> {
-        collect(self.limit, stop, pull, |frame| {
-            self.destination.append(frame).map_err(Failure::from)
-        })
-    }
-}
-
-fn collect(
-    limit: Option<u64>,
-    stop: &AtomicBool,
-    mut pull: impl FnMut(u64) -> Result<Frame, Failure>,
-    mut append: impl FnMut(&Frame) -> Result<(), Failure>,
-) -> Result<&'static str, Failure> {
-    let mut completed = 0u64;
-    loop {
-        if Some(completed) == limit {
-            return Ok("limit");
-        }
-        if stop.load(Ordering::Relaxed) {
-            return if completed == 0 {
-                Err(Failure::new("interrupted", "stopped before first frame"))
-            } else {
-                Ok("user")
-            };
-        }
-        let number = completed
-            .checked_add(1)
-            .ok_or_else(|| Failure::new("recording_limit", "frame counter exhausted"))?;
-        let frame = pull(number)?;
-        append(&frame)?;
-        completed = number;
-    }
 }
 
 fn save(
-    request: Request,
-    settings: Settings,
-    channels: Vec<u8>,
-    capture: impl FnOnce(&mut Run<'_>) -> Result<&'static str, Failure>,
+    mut request: Request,
+    backend: Backend,
+    capture: impl FnOnce(&Request, Settings, &mut Destination) -> Result<Interval, Failure>,
 ) -> Result<Output, Failure> {
-    let path = request.output.ok_or_else(Failure::usage)?;
+    let initial = match backend {
+        Backend::Device => request.device_settings(&isds_device::CaptureSettings::default())?,
+        Backend::Simulated => {
+            let settings = request.simulator_settings();
+            Simulator::profile().validate(settings)?;
+            settings
+        }
+        Backend::Replay => return Err(Failure::usage()),
+    };
+    let path = request.output.take().ok_or_else(Failure::usage)?;
     let mut destination = Destination::begin(&path)?;
-    let reason = match capture(&mut Run {
-        destination: &mut destination,
-        limit: request.frames,
-    }) {
-        Ok(reason) => reason,
+    let interval = match capture(&request, initial, &mut destination) {
+        Ok(interval) => interval,
         Err(primary) => {
             return Err(match destination.abort() {
                 Ok(()) => primary,
-                Err(e) => primary.with_cleanup(e.into()),
+                Err(e) => primary.with_cleanup(Failure::from(e).stage("abort")),
             });
         }
     };
@@ -137,8 +68,103 @@ fn save(
     Ok(Output::Recorded(Summary {
         path,
         frames,
-        reason,
-        settings,
-        channels,
+        reason: interval.reason,
+        settings: interval.first,
+        mixed: interval.mixed,
+        channels: interval.channels,
     }))
+}
+
+fn record(
+    request: &Request,
+    client: &mut SharedClient,
+    owner: bool,
+    stop: &AtomicBool,
+    destination: &mut Destination,
+) -> Result<Interval, Failure> {
+    let state = client.inspect()?;
+    healthy(state.fault)?;
+    if !owner {
+        request.check_settings(state.settings())?;
+    }
+    let before = if owner { 0 } else { state.latest };
+    let id = client.identity();
+    let interval = collect(
+        request,
+        before,
+        stop,
+        |number| {
+            client
+                .exact(id.capture_id(number))
+                .map(|capture| capture.frame)
+        },
+        |frame| Ok(destination.append(frame)?),
+        Duration::from_secs(15),
+    )?;
+    if !owner {
+        healthy(client.inspect()?.fault)?;
+    }
+    Ok(interval)
+}
+
+fn healthy(fault: Fault) -> Result<(), Failure> {
+    if fault == Fault::Running {
+        Ok(())
+    } else {
+        Err(Failure::new(
+            "session_failed",
+            format!("acquisition stopped: {fault:?}"),
+        ))
+    }
+}
+
+fn collect(
+    request: &Request,
+    before: u64,
+    stop: &AtomicBool,
+    mut exact: impl FnMut(u64) -> Result<Frame, SharedError>,
+    mut append: impl FnMut(&Frame) -> Result<(), Failure>,
+    timeout: Duration,
+) -> Result<Interval, Failure> {
+    let mut number = before;
+    let mut interval: Option<Interval> = None;
+    let mut progress = Instant::now();
+    loop {
+        if request.frames == Some(number - before) || stop.load(Ordering::Relaxed) {
+            return interval
+                .ok_or_else(|| Failure::new("interrupted", "stopped before first frame"));
+        }
+        let next = number
+            .checked_add(1)
+            .ok_or_else(|| Failure::new("recording_limit", "capture number exhausted"))?;
+        if progress.elapsed() >= timeout {
+            return Err(Failure::new(
+                "session_timeout",
+                format!("no recording progress waiting for capture {next}"),
+            ));
+        }
+        let frame = match exact(next) {
+            Ok(frame) => frame,
+            Err(SharedError::Rejected(Rejection::Unavailable)) => {
+                std::thread::sleep(Duration::from_millis(4));
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let settings = frame.metadata().requested;
+        request.check_settings(settings)?;
+        append(&frame)?;
+        number = next;
+        progress = Instant::now();
+        let summary = interval.get_or_insert_with(|| Interval {
+            reason: "user",
+            first: settings,
+            mixed: false,
+            channels: frame.channels().iter().map(|ch| ch.id).collect(),
+        });
+        summary.mixed |= summary.first != settings;
+        if request.frames == Some(number - before) {
+            summary.reason = "limit";
+        }
+    }
 }

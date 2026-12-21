@@ -17,6 +17,8 @@ Usage: isds COMMAND [--simulate] [--json] [OPTIONS]
             --device opens hardware. Shutdown can time out; physical tests suspended.
             Offline playback starts paused. ? for keys, q to quit.
   record    Save all frames to a new file: --output PATH [--frames N]
+            Host a session or attach at the next frame. Supplied flags must
+            match throughout; missing frames abort the recording.
             Positive u64 frame limit or Ctrl-C to finish; without a limit disk can fill.
   replay    Offline: --input PATH [--frame N] [--measure [--channel ID]]
             Frame positions start at 1 (default); measure defaults to the first channel.

@@ -12,6 +12,14 @@ pub struct Simulator {
 }
 
 impl Simulator {
+    pub fn profile() -> Capabilities<'static> {
+        Capabilities {
+            channels: &[1, 2],
+            rates_hz: &[1_000_000, 4_000_000, 8_000_000, 16_000_000, 48_000_000],
+            max_samples_per_channel: 65_536,
+        }
+    }
+
     /// Give each independent source instance a unique session identifier.
     pub fn new(session: u64) -> Self {
         Self {
@@ -25,11 +33,7 @@ impl Simulator {
 
 impl Source for Simulator {
     fn capabilities(&self) -> Capabilities<'_> {
-        Capabilities {
-            channels: &[1, 2],
-            rates_hz: &[1_000_000, 4_000_000, 8_000_000, 16_000_000, 48_000_000],
-            max_samples_per_channel: 65_536,
-        }
+        Self::profile()
     }
 
     fn start(&mut self, settings: Settings) -> Result<(), SourceError> {

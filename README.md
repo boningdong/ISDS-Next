@@ -37,7 +37,8 @@ Supplied sampling flags must match that frame's requested settings.
 Failed attachment never opens another source.
 `settings` remains a local preview, and interactive `scope` still runs separately.
 
-With a simulator host running, use these commands:
+Start `./target/debug/isds record --simulate --output shared.isds` in one terminal with a new destination.
+In another terminal use these commands, then press Ctrl-C in the first terminal to finish:
 
 ```sh
 ./target/debug/isds inspect --simulate --json
@@ -327,16 +328,22 @@ For example, record three frames of both simulated channels:
 
 `--frames` accepts a positive unsigned 64-bit decimal count.
 Omit it to run until Ctrl-C or failure, potentially filling the disk.
-The simulator runs as fast as acquisition and storage allow; each default simulated frame uses about 256 KiB.
-Every pull is written before the next one, independent of display refresh.
-Slow writes delay acquisition.
+The first recorder hosts [paced acquisition](docs/local-sessions.md#shared-acquisition) and saves from capture 1.
+An attached recorder starts immediately after the latest number at its initial inspection.
+Each default simulated frame uses about 256 KiB.
+Recorders request consecutive IDs independently of display refresh.
+Slow storage can let the writer fall behind the bounded history: eviction (`capture_expired`) or 15 seconds without a new frame (`session_timeout`, plus an outstanding exchange) aborts the save.
+Explicit sampling flags constrain every stored request and the accepted settings on attachment.
+Conflicts abort the save with `settings_conflict`; omit flags to follow changes without mutating the session.
 The interactive scope also records on explicit request.
 
-Ctrl-C requests a graceful stop after any current pull and write.
+Ctrl-C requests a graceful stop after any current read and write.
 Completing the frame limit takes precedence over a simultaneous stop request.
 Stopping before the first frame returns `interrupted`.
+Stopping an attached recorder leaves the host running.
+Stopping the host ends the session; attached recorders still reading fail without switching sources.
 Allow time for source shutdown, file synchronization and final publication.
-Without `--simulate`, the device owner holds the exclusive lock across repeated standalone captures, reopening the port for each.
+Without `--simulate`, the device host holds the exclusive lock across repeated captures, reopening the port for each.
 Repeated physical capture, applied settings and continuity remain unverified.
 The first acquisition or shutdown failure ends the run without publishing it.
 
@@ -383,7 +390,8 @@ Undetermined command or source is null; `-h` and `--help` return `result.usage` 
   Attached device sessions expose capture limits only; `model` and `advertised_hz` are null.
 - Settings returns `channel_ids` and `requested` with `rate_hz` and `samples_per_channel`.
 - Record returns `path`, `format_version` (1), `frames` (actual count as a decimal string), `stop_reason` (`limit` or `user`), `channel_ids` and `requested`.
-  Frame numbers start at one in a fresh session.
+  `requested` describes the first stored frame; `mixed_settings: true` appears if later requests differ.
+  Frame numbers start at one in a fresh session and can be higher on attachment.
 - Capture and measure include `capture_id` (`origin`, random session and sequential number as decimal strings in `session` and `number`), `requested`, `applied`, `first_index`, `host_elapsed_us`, `preceding` and `within`.
   Standalone reads start at `"1"`; attached reads include the frame's settings `revision`.
   Unknown settings, index or host duration are null.
@@ -615,7 +623,7 @@ For physical identification, close other scope applications and connect one scop
 ./target/debug/isds identify
 ```
 
-Identification takes an exclusive lock on `~/.isds.lock` before USB discovery.
+Standalone identification takes an exclusive lock on `~/.isds.lock` before USB discovery.
 The empty lock file stays in place between runs.
 The command checks the handshake and descriptor, releases the interface and prints the model, channels and advertised rates in samples per second.
 It sends no acquisition or settings commands.

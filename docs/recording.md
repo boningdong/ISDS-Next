@@ -75,7 +75,11 @@ For example, `.isds-0123456789abcdef.partial` returns `FileError::InvalidPath`, 
 Validation precedes file creation.
 The writer creates a private random sibling in that reserved namespace exclusively and refuses existing destinations, including symlinks.
 Call `append` for each frame.
-Standalone `isds record` requires successful acquisition and shutdown before `finish`.
+[`isds record`](../README.md#record-explicitly) appends consecutive exact captures from the shared host.
+An attached recorder checks session health before `finish`; an owning recorder requires successful acquisition and shutdown.
+Transport, worker and endpoint errors all prevent publication, including a device failure discovered during shutdown.
+The CLI reports secondary errors in `cleanup`, with `phases` identifying their stage.
+Frame IDs and per-frame requests survive replay; the live session's revision counter is not stored.
 In `isds scope --simulate`, explicit Stop detaches a healthy, nonempty recording between pulls and calls `finish` while live acquisition continues.
 Normal quit with an active recording requires successful stream shutdown before `finish`.
 Interruption observed before finish aborts the open scope recording; entering finish starts publication but only the hard link commits it.

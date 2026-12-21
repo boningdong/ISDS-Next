@@ -75,8 +75,14 @@ fn payload(output: &Output) -> io::Result<Payload<'_>> {
             return Err(io::Error::other("scope requires an interactive terminal"));
         }
         Output::Help => json!({"usage": HELP}),
-        Output::Recorded(s) => json!({"path":s.path,"format_version":isds_recording::VERSION,
-            "frames":s.frames.to_string(),"stop_reason":s.reason,"requested":settings(s.settings),"channel_ids":s.channels}),
+        Output::Recorded(s) => {
+            let mut fields = json!({"path":s.path,"format_version":isds_recording::VERSION,
+                "frames":s.frames.to_string(),"stop_reason":s.reason,"requested":settings(s.settings),"channel_ids":s.channels});
+            if s.mixed {
+                fields["mixed_settings"] = json!(true);
+            }
+            fields
+        }
         Output::Identity(scope) => json!({
             "model":scope.model, "channel_ids":scope.channels, "advertised_hz":scope.advertised_hz,
             "capture_rates_hz":scope.capture_rates_hz, "min_samples":scope.min_samples, "max_samples":scope.max_samples
