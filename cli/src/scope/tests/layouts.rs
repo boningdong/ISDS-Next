@@ -28,6 +28,41 @@ pub(super) fn click(v: &mut View, input: &mut Input, a: Action) -> (usize, usize
 }
 
 #[test]
+fn minimum_scale_fits_between_both_strip_buttons_without_becoming_clickable() {
+    let mut v = View::default();
+    v.accept(fixture()).unwrap();
+    for c in " 1_2_C".chars() {
+        key(&mut v, KeyCode::Char(c));
+    }
+    for layout in [Layout::Top, Layout::OnPlot] {
+        v.layout = layout;
+        for overlay in [false, true] {
+            v.overlay = overlay;
+            for width in [80, 81, 107, 108, 109, 120, 512, u16::MAX] {
+                let s = display::render(&v, (width, 24), None);
+                let row: String = s.cells[3 * s.w..4 * s.w].iter().map(|c| c.ch).collect();
+                assert_eq!(
+                    row.matches("0.5 V/div").count(),
+                    2,
+                    "{layout:?} {overlay} {width}: {row}"
+                );
+                for (i, (byte, _)) in row.match_indices("0.5 V/div").enumerate() {
+                    let x = row[..byte].chars().count();
+                    for col in x..x + 9 {
+                        assert_eq!(s.targets.at(col, 3), None);
+                    }
+                    for (start, step) in [(x - 3, -1), (x + 9, 1)] {
+                        for col in start..start + 3 {
+                            assert_eq!(s.targets.at(col, 3), Some(Action::Scale(i, step)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn layout_changes_preserve_history_pending_controls_and_sample_selection() {
     let mut v = View::default();
     let mut sim = Simulator::new(42);

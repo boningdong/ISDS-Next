@@ -160,7 +160,8 @@ fn strip(s: &mut Screen, v: &View, i: usize, x: usize, width: usize) {
         &format!("{mark} CH{}  Scale       Position", i + 1),
     );
     s.button(x + 1, 3, color, " − ", Action::Scale(i, -1));
-    s.text(x + 5, 3, color, &format!("{} V/div", lane.volts()));
+    let scale = format!("{} V/div", lane.volts());
+    s.text(x + 4, 3, color, &format!("{scale:^9}"));
     s.button(x + 13, 3, color, " + ", Action::Scale(i, 1));
     s.button(x + 17, 3, color, " ↓ ", Action::Move(i, -1));
     s.text(x + 21, 3, color, &format!("{:+.2} div", lane.position()));
