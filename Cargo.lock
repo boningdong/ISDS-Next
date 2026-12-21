@@ -75,6 +75,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "isds-recording"
+version = "0.1.0"
+dependencies = [
+ "isds-acquisition",
+ "isds-device",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"

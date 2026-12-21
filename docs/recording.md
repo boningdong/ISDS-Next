@@ -1,0 +1,53 @@
+# ISDS recording format v1
+
+Use `isds_recording::Writer::begin` with a new output stream, `append(&frame)` once per source pull, then `finish` to write the end marker and flush.
+Append before publishing to a replaceable display slot.
+After an error discard the stream; dropping the writer does not finish it.
+The encoder reuses one payload buffer and synchronous writes can delay further acquisition.
+
+`Reader::open` accepts a binary `Read` input.
+`next_frame` returns original `isds_acquisition::Frame` values in order.
+Treat them as provisional until `Ok(None)` verifies the end count and EOF.
+Call `validate` to drain the stream and check the total before accepting it.
+For output that requires prior validation, validate and reopen an unchanged file.
+The reader holds one encoded payload plus the frame being decoded; callers control retention.
+
+## Framing
+
+Integers are unsigned little-endian; tags are single bytes and fields have no padding.
+Start with the eight bytes `ISDSREC\n` (LF), then u16 version 1.
+Reject other versions as `UnsupportedVersion` before interpreting records.
+Incompatible changes require another version; no earlier binary version exists.
+
+Each record contains a kind tag, u32 payload byte count (at most 16 MiB), payload and u32 CRC-32/ISO-HDLC over the tag, length bytes and payload.
+Use reflected polynomial `0xedb88320`, initial state and final xor `0xffffffff` (check value `0xcbf43926` for ASCII `123456789`).
+This detects accidental damage and provides no authentication.
+
+Write one or more frames (kind 1), then exactly one end record (kind 2, payload u64 frame count) and EOF.
+The stop reason belongs to the command result.
+Premature EOF is `Incomplete`; bad checksums, illegal fields or sequence, mismatched count and trailing bytes are `Invalid`.
+Oversized values return `Limit`, underlying I/O errors return `Io`, and further operations after failure return `Failed`.
+
+## Frame payload in order
+
+An optional field starts with 0 for absent or 1 followed by the value.
+A string is a u32 byte count (0–4096) followed by UTF-8.
+A sampling setting is u32 rate in Sa/s (positive) then u32 samples per channel (1–65536).
+An input setting contains two strings: gain and coupling.
+
+1. Origin (0 simulated, 1 device), u64 session, u64 capture number.
+   Keep origin and session fixed and advance the number by one without wrapping, starting at any number.
+2. Requested sampling setting, optional applied sampling setting.
+3. Optional u64 first index in the time segment, optional host duration (u64 seconds, u32 nanoseconds below one billion).
+   Host duration measures work and cannot confirm the sample clock.
+4. Preceding boundary (0 first, 1 continuous, 2 discontinuity, 3 unknown).
+5. Within-frame continuity (0 continuous, 1 unknown, 2 breaks).
+   Only 2 carries a u32 count then that many u32 first indices after gaps, nonempty and strictly increasing in `1..N` excluding N.
+6. u32 channel count (1–255), then each channel in original order: unique nonzero u8 ID, label string, optional requested input setting, optional applied input setting, unit tag and N samples.
+   Unit 0 stores unsigned ADC codes (u8); 1 stores finite volts (little-endian IEEE-754 binary64).
+
+N comes from the applied setting when present, otherwise the requested setting.
+An absent applied setting remains unconfirmed.
+The last index when known must fit u64.
+No unused payload bytes are permitted.
+See [independent test vectors](../recording/tests/v1.rs).
