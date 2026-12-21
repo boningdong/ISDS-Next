@@ -2,7 +2,7 @@ use super::{cells::*, input::Action, view::Tab};
 use crossterm::event::KeyCode;
 
 pub struct Palette {
-    pub recording: bool,
+    recording: bool,
     tab: Tab,
     query: String,
     selected: usize,
@@ -62,7 +62,16 @@ impl Palette {
         })
     }
 
-    pub fn action(&self, held: bool, index: usize) -> Option<Action> {
+    pub fn opened_while_recording(&self) -> bool {
+        self.recording
+    }
+
+    pub fn action(&self, held: bool, recording: bool, index: usize) -> Option<Action> {
+        // Never reinterpret a painted Stop or its row index after the worker
+        // aborts a recording. Text remains in this palette until Esc.
+        if self.recording != recording {
+            return None;
+        }
         self.matches(held).nth(index).map(|(_, _, a)| a)
     }
     pub fn selection(&self, held: bool) -> usize {
@@ -90,7 +99,7 @@ impl Palette {
         }
     }
 
-    pub fn draw(&self, s: &mut Screen, held: bool) {
+    pub fn draw(&self, s: &mut Screen, held: bool, recording: bool) {
         let x = (s.w - 52) / 2;
         let y = (s.h - 15) / 2;
         s.targets = Default::default();
@@ -101,6 +110,21 @@ impl Palette {
         }
         s.text(x + 2, y + 1, TRACE[1], "ISDS Next / Commands");
         s.text(x + 2, y + 2, TEXT, &format!(": {}▏", self.query));
+        if self.recording != recording {
+            s.text(
+                x + 2,
+                y + 4,
+                super::library::RED,
+                "Recording failed. Commands disabled.",
+            );
+            s.text(
+                x + 2,
+                y + 6,
+                TEXT,
+                "Esc to close, then see Recordings for details.",
+            );
+            return;
+        }
         let selected_index = self.selection(held);
         let mut count = 0;
         for (i, (key, name, _)) in self.matches(held).enumerate() {

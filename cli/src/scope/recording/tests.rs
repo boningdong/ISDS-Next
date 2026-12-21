@@ -36,6 +36,70 @@ impl Drop for Directory {
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
+#[test]
+fn append_failure_keeps_search_modal_and_invalidates_painted_stop() {
+    use crate::scope::{
+        display,
+        input::{Action, Input},
+        view::Tab,
+    };
+    use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    for tab in [Tab::Scope, Tab::Spectrum, Tab::Recordings] {
+        let dir = Directory::new();
+        let recorder = Recorder::default();
+        let mut view = View::default();
+        view.tab = tab;
+        let original = view.config;
+        dir.arm(&recorder, &mut view.library, 1);
+        let mut script = Script::new(std::convert::identity);
+        script.corrupt = Some(|m| m.id.number += 1);
+        let mut source = recorder.wrap(script);
+        source.start(SETTINGS).unwrap();
+        for _ in 0..3 {
+            source.pull().unwrap();
+        }
+        for c in ":stop reco".chars() {
+            assert!(!view.key(KeyCode::Char(c).into()));
+        }
+        let mut input = Input::default();
+        input.targets = display::render(&view, (120, 30), None).targets;
+        assert_eq!(input.targets.at(36, 11), Some(Action::Choose(0)));
+        source.pull().unwrap();
+        view.library.check(&recorder);
+        assert_eq!(dir.0.read_dir().unwrap().count(), 0);
+        let click = Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 36,
+            row: 11,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(!input.event(&mut view, click));
+        assert!(!view.key(KeyCode::Enter.into()));
+        for c in "rdingqvg".chars() {
+            assert!(!view.key(KeyCode::Char(c).into()));
+        }
+        input.event(&mut view, Event::Resize(79, 23));
+        input.event(&mut view, Event::Resize(120, 30));
+        let screen = display::render(&view, (120, 30), None);
+        let text: String = screen.cells.iter().map(|c| c.ch).collect();
+        assert!(text.contains(": stop recordingqvg") && text.contains("Recording failed"));
+        assert_eq!(screen.targets.at(36, 11), None);
+        input.targets = screen.targets;
+        assert!(!input.event(&mut view, click));
+        assert!(!view.key(KeyCode::Enter.into()));
+        assert!(view.palette.is_some() && !view.library.requested && !view.library.recording());
+        assert_eq!((view.config, view.tab), (original, tab));
+        assert_eq!(
+            view.library.failure.as_ref().unwrap().code,
+            "recording_invalid"
+        );
+        view.key(KeyCode::Esc.into());
+        assert!(view.palette.is_none() && !view.library.requested);
+        view.key(KeyCode::Char('r').into());
+        assert!(view.library.requested);
+    }
+}
+
 type PullGate = (mpsc::Sender<()>, mpsc::Receiver<Result<(), SourceError>>);
 
 struct Script {

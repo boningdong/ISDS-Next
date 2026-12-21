@@ -22,6 +22,33 @@ fn type_keys(view: &mut View, seq: &str) {
 }
 
 #[test]
+fn recording_errors_keep_help_and_trigger_edit_in_focus() {
+    for mode in ["?", "e1"] {
+        let mut v = View::default();
+        let initial = v.config;
+        v.library.active = Some((capture(1), Instant::now()));
+        type_keys(&mut v, mode);
+        if v.help {
+            assert!(text(&display::render(&v, (80, 24), None)).contains("Esc Close help, then R"));
+        }
+        v.library.active = None;
+        v.library.failure = Some(Failure::new("recording_io", "file too large"));
+        let screen = display::render(&v, (80, 24), None);
+        assert!(text(&screen).contains("Recording error"));
+        type_keys(&mut v, "rgv");
+        if mode == "?" {
+            assert!(v.help);
+        } else {
+            assert_eq!(v.edit.as_deref(), Some("1rgv"));
+        }
+        assert_eq!((v.config, v.tab), (initial, Tab::Scope));
+        assert!(!v.library.requested && v.library.failure.is_some());
+        key(&mut v, KeyCode::Esc);
+        assert!(v.edit.is_none() && !v.help);
+    }
+}
+
+#[test]
 fn all_tabs_share_one_intent_and_lock_rate_in_every_input_path() {
     for tab in [Tab::Scope, Tab::Spectrum, Tab::Recordings] {
         for active in [false, true] {

@@ -9,7 +9,18 @@ use isds_acquisition::trigger::Mode;
 pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
     let mut s = Screen::new(size);
     if !s.usable() {
-        if v.library.recording() {
+        if v.palette.is_some() {
+            s.text(
+                0,
+                s.h / 2,
+                library::RED,
+                if v.library.recording() {
+                    "Esc Close search, then R Stop   Resize to 80×24"
+                } else {
+                    "Esc Close search   Recording failed   Resize to 80×24"
+                },
+            );
+        } else if v.library.recording() {
             s.text(
                 0,
                 s.h / 2,
@@ -60,7 +71,7 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
     s.text(source, 0, VIOLET, "Simulated");
     let right = library::button(&mut s, &v.library);
     if v.help {
-        help(&mut s, v.tab);
+        help(&mut s, v);
         return s;
     }
     if v.tab != Tab::Recordings {
@@ -100,7 +111,7 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
         Tab::Scope => scope(&mut s, v),
     }
     if let Some(palette) = &v.palette {
-        palette.draw(&mut s, v.held);
+        palette.draw(&mut s, v.held, v.library.recording());
     }
     s
 }
@@ -290,6 +301,15 @@ fn below(s: &mut Screen, v: &View, status: &str, bottom: usize) {
 }
 fn footer(s: &mut Screen, v: &View) {
     let (w, h) = (s.w, s.h);
+    if v.library.failure.is_some() && (v.edit.is_some() || v.palette.is_some()) {
+        s.text(
+            1,
+            h - 1,
+            library::RED,
+            "Recording error. See Recordings   Esc Close   Ctrl-C Quit",
+        );
+        return;
+    }
     if v.palette.is_some() {
         s.text(
             1,
@@ -524,13 +544,13 @@ fn readout(s: &mut Screen, v: &View, i: usize, width: usize, y: usize) {
     s.text(x, y, TRACE[i], &text);
 }
 
-fn help(s: &mut Screen, tab: Tab) {
+fn help(s: &mut Screen, v: &View) {
     let x = (s.w - 68) / 2;
     let y = (s.h - 22) / 2;
-    let lines: &[&str] = match tab {
+    let lines: &[&str] = match v.tab {
         Tab::Recordings => &[
             "Recordings     V switches to Scope",
-            "R           Record both channels here or stop recording",
+            "Esc then R  Record both channels here or stop recording",
             "↑ ↓         Scroll saved files from this session",
             "Space       Freeze / resume the display only",
             ":           Search commands",
@@ -582,10 +602,19 @@ fn help(s: &mut Screen, tab: Tab) {
     for (row, line) in lines.iter().enumerate() {
         s.text(x, y + row, if row == 0 { TRACE[1] } else { TEXT }, line);
     }
-    s.text(
-        1,
-        s.h - 1,
-        DIM,
-        "Esc Close help   q Quit   R Record both channels in current directory / stop",
-    );
+    if v.library.failure.is_some() {
+        s.text(
+            1,
+            s.h - 1,
+            library::RED,
+            "Recording error. Esc Close help, then see Recordings   q Quit",
+        );
+    } else {
+        s.text(
+            1,
+            s.h - 1,
+            DIM,
+            "Esc Close help, then R Record in current directory / stop   q Quit",
+        );
+    }
 }

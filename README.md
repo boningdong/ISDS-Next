@@ -93,7 +93,10 @@ Click Commands or type `:` to search without leaving the trace.
 Type up to 40 printable ASCII characters, including spaces and `q`; matching ignores case.
 Backspace deletes a character, ↑ and ↓ select a result, and Enter or a click runs it.
 Esc closes the palette without applying a command; Ctrl-C still quits.
-Shrinking below 80×24 dismisses the palette.
+Shrinking below 80×24 dismisses the palette unless opened during recording.
+In that case, Esc closes search even at small sizes.
+If a write fails while searching, the query stays in the palette and commands are disabled until Esc.
+Open Recordings for details or explicitly retry with `R` after closing search.
 
 Click the rate, mode, source or edge to cycle choices, and the minus/plus or arrow buttons to step values.
 Clicking a channel's controls leaves the keyboard target and trigger source alone.

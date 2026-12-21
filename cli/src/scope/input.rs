@@ -20,7 +20,11 @@ pub fn exit_requested(event: &Event) -> bool {
 }
 
 pub fn interrupted(event: &Event) -> bool {
-    matches!(event, Event::Key(key) if key.modifiers.contains(KeyModifiers::CONTROL) && quit(*key, false))
+    matches!(event, Event::Key(key) if key.kind != KeyEventKind::Release && key.modifiers.contains(KeyModifiers::CONTROL) && quit(*key, false))
+}
+
+pub fn escape_pressed(event: &Event) -> bool {
+    matches!(event, Event::Key(key) if key.kind == KeyEventKind::Press && key.code == KeyCode::Esc)
 }
 
 pub fn record_requested(event: &Event) -> bool {
@@ -85,7 +89,7 @@ impl Input {
             Event::Resize(w, h) => {
                 *self = Self::default();
                 if !super::cells::usable((w, h)) {
-                    v.palette = None;
+                    v.shrink();
                 }
             }
             Event::FocusLost => self.drag = None,
@@ -143,6 +147,18 @@ pub fn decimal(text: &str) -> Option<f64> {
         .filter(|v| v.is_finite() && !text.contains(['e', 'E']))
 }
 impl View {
+    pub fn shrink(&mut self) {
+        // A write failure may arrive during a resize. Keep ownership of text
+        // entered into a recording search until the user explicitly leaves it.
+        if !self
+            .palette
+            .as_ref()
+            .is_some_and(|p| p.opened_while_recording())
+        {
+            self.palette = None;
+        }
+    }
+
     fn set_level(&mut self, v: f64) {
         self.config.level_v = (v.clamp(-10., 10.) * 100.).round() / 100.;
     }
@@ -168,7 +184,7 @@ impl View {
                 if let Some(action) = self
                     .palette
                     .as_ref()
-                    .and_then(|p| p.action(self.held, index))
+                    .and_then(|p| p.action(self.held, self.library.recording(), index))
                 {
                     self.palette = None;
                     self.apply(action);

@@ -145,10 +145,6 @@ fn interact(
         let now = Instant::now();
         if now >= next {
             view.library.check(recorder);
-            if view.library.failure.is_some() && view.palette.as_ref().is_some_and(|p| p.recording)
-            {
-                view.palette = None;
-            }
             view.configure(stream, &mut active)?;
             // stop() returns the retained terminal error even after worker exit.
             let Ok(delivery) = stream.take() else { break };
@@ -161,7 +157,7 @@ fn interact(
                 painted_size = Some(size);
             }
             if !cells::usable(size) {
-                view.palette = None;
+                view.shrink();
             }
             let mut screen = display::render(view, size, refresh.fps);
             let live = screen.usable()
@@ -183,7 +179,21 @@ fn interact(
             .wait(next.saturating_duration_since(Instant::now()))
             .map_err(terminal::error)?
         {
+            if view.palette.is_some() {
+                // A stale click or Enter can arrive before the next paint.
+                view.library.check(recorder);
+            }
             if painted_size.is_some_and(|size| !cells::usable(size)) {
+                if view.palette.is_some() {
+                    if input::interrupted(&event) {
+                        view.interrupted = true;
+                        break;
+                    }
+                    if input::escape_pressed(&event) {
+                        view.palette = None;
+                    }
+                    continue;
+                }
                 if input::exit_requested(&event) {
                     view.interrupted = input::interrupted(&event);
                     break;
