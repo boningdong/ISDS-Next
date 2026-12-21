@@ -1,0 +1,8 @@
+[package]
+name = "isds-device"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rusb = "0.9.4"
