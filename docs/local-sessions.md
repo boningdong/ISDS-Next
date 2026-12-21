@@ -63,6 +63,9 @@ Stop the host explicitly to release the reservation before a new start.
 `SharedError::Transport` ends the connection, including `Ending` on orderly shutdown or `Lost` after a crash.
 `LiveHost::shutdown` stops admission and acquisition, drains transport, joins any outstanding source operation, retires the endpoint and releases the guard.
 Check the returned `Report` for the primary failure, device detail, cleanup failure and worker panic.
+If any shutdown stage fails, `ShutdownError` carries `transport` and `endpoint` errors separately.
+Its `worker` field contains the same `Report` on successful join, or the join error if no report was available.
+All stages run before the reservation is released, even when earlier cleanup fails.
 The transport deadline cannot interrupt a synchronous device transfer.
 Dropping the host performs cleanup without reporting errors.
 

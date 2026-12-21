@@ -208,6 +208,10 @@ fn serve(listener: UnixListener, stop: UnixStream, id: Identity, hub: Option<&Hu
         });
         if let Some(end) = drain {
             if peers.is_empty() || Instant::now() >= end {
+                #[cfg(test)]
+                if std::env::var("MODE").as_deref() == Ok("live-transport-conflict") {
+                    return Err(Error::Io);
+                }
                 return Ok(());
             }
         } else if active[count + 1] {

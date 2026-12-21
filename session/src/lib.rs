@@ -9,7 +9,7 @@ mod shared;
 mod wire;
 pub use shared::{
     Capabilities, Capture, Fault, LiveHost, Rejection, Report, Role, SharedClient, SharedError,
-    Snapshot, attach_shared, start_shared,
+    ShutdownError, Snapshot, attach_shared, start_shared,
 };
 
 use endpoint::{Directory, Endpoint, Reservation};

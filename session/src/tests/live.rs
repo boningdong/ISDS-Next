@@ -25,6 +25,9 @@ pub(super) fn run(mode: &str) {
         "live-schema" => schema::server(),
         "live-device" | "live-sim" => acquisition::compete(mode == "live-sim"),
         "live-faults" => acquisition::faults(),
+        "live-conflict" | "live-transport-conflict" => {
+            acquisition::shutdown_conflict(mode == "live-transport-conflict")
+        }
         "live-settings" => simulator_settings(),
         _ => panic!("unknown mode"),
     }

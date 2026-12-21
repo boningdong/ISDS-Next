@@ -3,7 +3,7 @@ pub(crate) mod protocol;
 pub(crate) mod state;
 pub(crate) mod worker;
 
-use crate::{Endpoint, Identity, Reservation, Result, Server, SessionWinner, Source, elect};
+use crate::{Endpoint, Error, Identity, Reservation, Result, Server, SessionWinner, Source, elect};
 pub use client::{Capture, SharedClient, SharedError};
 use isds_acquisition::{CaptureId, Origin, Settings, Simulator};
 use isds_device::DeviceSource;
@@ -36,16 +36,32 @@ pub struct LiveHost {
     _guard: Guard,
 }
 
+/// All shutdown stages have run. A joined worker's report remains available
+/// even when the transport or discovery cleanup failed.
+#[derive(Debug)]
+pub struct ShutdownError {
+    pub transport: Option<Error>,
+    pub worker: Result<Report>,
+    pub endpoint: Option<Error>,
+}
+
 impl LiveHost {
     pub fn identity(&self) -> Identity {
         self.endpoint.identity()
     }
 
-    pub fn shutdown(mut self) -> Result<Report> {
-        self.server.stop()?;
-        let report = self.worker.finish()?;
-        self.endpoint.retire()?;
-        Ok(report)
+    pub fn shutdown(mut self) -> std::result::Result<Report, ShutdownError> {
+        let transport = self.server.stop().err();
+        let worker = self.worker.finish();
+        let endpoint = self.endpoint.retire().err();
+        match (transport, worker, endpoint) {
+            (None, Ok(report), None) => Ok(report),
+            (transport, worker, endpoint) => Err(ShutdownError {
+                transport,
+                worker,
+                endpoint,
+            }),
+        }
     }
 }
 

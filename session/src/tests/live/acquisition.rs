@@ -558,3 +558,71 @@ fn device_failures_release_the_guard_for_explicit_restart() {
     home.vacant();
     home.probe();
 }
+
+pub(super) fn shutdown_conflict(transport_error: bool) {
+    use isds_device::{CaptureFailure, Error as D};
+    let (failure, expected) = if transport_error {
+        (
+            D::Cleanup(Box::new(D::Disconnected), Box::new(D::Timeout)),
+            Fault::Disconnected,
+        )
+    } else {
+        (D::Timeout, Fault::Timeout)
+    };
+    let (host, mut client) = start_with(Source::Device, PRESET, Role::Operator, |id, _| {
+        device(id, Some(failure))
+    })
+    .unwrap();
+    until(|| client.inspect().unwrap().fault == expected);
+    event("fault observed");
+    command();
+    let errors = host.unwrap().shutdown().unwrap_err();
+    event(&format!("shutdown {errors:?}"));
+    assert!(client.wait_for_end(WATCH).unwrap());
+    assert_eq!(errors.endpoint, Some(Error::Conflict));
+    assert_eq!(errors.transport, transport_error.then_some(Error::Io));
+    let report = errors.worker.unwrap();
+    assert!(!report.panicked);
+    if transport_error {
+        assert_eq!(report.failure, Some(SourceError::CaptureFailed));
+        assert!(
+            matches!(report.detail, Some(CaptureFailure::Device(D::Cleanup(primary, cleanup)))
+            if *primary == D::Disconnected && *cleanup == D::Timeout)
+        );
+    } else {
+        assert_eq!(report.failure, Some(SourceError::Timeout));
+        assert!(matches!(
+            report.detail,
+            Some(CaptureFailure::Device(D::Timeout))
+        ));
+    }
+    event("guard released");
+    command();
+}
+
+#[test]
+fn explicit_shutdown_retains_capture_and_cleanup_failures_and_releases_ownership() {
+    for mode in ["live-conflict", "live-transport-conflict"] {
+        let home = Home::new();
+        let mut owner = home.run(mode, "");
+        for label in ["election", "bind", "publish", "fault observed"] {
+            owner.expect(label);
+        }
+        let mut contender = home.run("direct", "");
+        contender.expect("Busy");
+        contender.done();
+        let record = home.dir().join("device");
+        fs::write(&record, b"foreign discovery data").unwrap();
+        let before = metadata(&record);
+        owner.go();
+        assert!(owner.next().starts_with("shutdown ShutdownError"));
+        owner.expect("guard released");
+        assert_eq!(metadata(&record), before);
+        assert_eq!(fs::read(&record).unwrap(), b"foreign discovery data");
+        assert_eq!(fs::read_dir(home.dir()).unwrap().count(), 1);
+        // Keep the former owner alive so process exit cannot release a leaked guard.
+        home.probe();
+        owner.go();
+        owner.done();
+    }
+}
