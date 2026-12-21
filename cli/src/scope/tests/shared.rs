@@ -4,6 +4,10 @@ use isds_session::{Role, attach_shared, fixture as sessions};
 pub(super) static RUNNING: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn isolated(name: &str) -> bool {
+    isolated_case(name, "")
+}
+
+pub(super) fn isolated_case(name: &str, case: &str) -> bool {
     let test = format!("scope::tests::{name}");
     if std::env::var("ISDS_SCOPE_CHILD").as_deref() == Ok(&test) {
         return true;
@@ -16,6 +20,7 @@ pub(super) fn isolated(name: &str) -> bool {
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", &test, "--nocapture"])
         .env("ISDS_SCOPE_CHILD", &test)
+        .env("ISDS_PTY_CASE", case)
         .env("HOME", &home)
         .current_dir(&home)
         .status()

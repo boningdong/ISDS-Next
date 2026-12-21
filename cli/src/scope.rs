@@ -133,29 +133,36 @@ impl Refresh {
     }
 }
 
+#[derive(Default)]
+struct Interaction {
+    input: input::Input,
+    painted_size: Option<(u16, u16)>,
+    warned: bool,
+}
+
 fn interact(
     mut live: Option<&mut session::Live>,
     console: &mut impl Console,
     stop: &'static AtomicBool,
     view: &mut View,
 ) -> Result<(), Failure> {
-    let mut input = input::Input::default();
-    let mut painted_size = None;
+    let mut ui = Interaction::default();
     let mut next = Instant::now();
     let mut refresh = Refresh::new(next);
-    let mut warned = false;
     while !stop.load(Ordering::Relaxed) {
         let busy = view.advance_playback()?;
         let now = Instant::now();
         if now >= next {
+            // Publish writer completion only with the next paint. Until then
+            // Stop still targets the old worker and Reclaim keeps its grant.
             view.library.check();
             if let Some(session) = live.as_deref_mut() {
                 session.refresh(view)?;
             }
             let size = console.size().map_err(terminal::error)?;
-            if painted_size != Some(size) {
-                input = input::Input::default();
-                painted_size = Some(size);
+            if ui.painted_size != Some(size) {
+                ui.input = input::Input::default();
+                ui.painted_size = Some(size);
             }
             if !cells::usable(size) {
                 view.shrink();
@@ -173,9 +180,9 @@ fn interact(
                 && !view.confirming
                 && view.tab != view::Tab::Recordings
                 && view.snapshot().is_some();
-            input.targets = std::mem::take(&mut screen.targets);
+            ui.input.targets = std::mem::take(&mut screen.targets);
             console.draw(screen).map_err(terminal::error)?;
-            warned = view.confirming && size.0 >= 23 && size.1 >= 2;
+            ui.warned = view.confirming && size.0 >= 23 && size.1 >= 2;
             let completed = Instant::now();
             refresh.completed(completed, painting);
             next = completed + PERIOD;
@@ -188,14 +195,26 @@ fn interact(
         let Some(event) = console.wait(timeout).map_err(terminal::error)? else {
             continue;
         };
-        if view.library.check() {
-            input.targets = Default::default();
+        if ui.handle(event, live.as_deref_mut(), view, stop)? {
+            break;
         }
-        if input.reclaim(&event) {
-            if let Some(session) = live.as_deref_mut() {
+    }
+    Ok(())
+}
+
+impl Interaction {
+    fn handle(
+        &mut self,
+        event: crossterm::event::Event,
+        live: Option<&mut session::Live>,
+        view: &mut View,
+        stop: &'static AtomicBool,
+    ) -> Result<bool, Failure> {
+        if self.input.reclaim(&event) {
+            if let Some(session) = live {
                 session.reclaim(view)?;
             }
-            continue;
+            return Ok(false);
         }
         if matches!(event, crossterm::event::Event::Key(_)) {
             view.notice = None;
@@ -204,28 +223,28 @@ fn interact(
             if input::escape_pressed(&event) {
                 view.confirming = false;
                 view.interrupted = false;
-                warned = false;
-            } else if warned && input::confirm(&event) {
-                break;
+                self.warned = false;
+            } else if self.warned && input::confirm(&event) {
+                return Ok(true);
             }
-            continue;
+            return Ok(false);
         }
         let interrupt = input::interrupted(&event);
-        let quit = if painted_size.is_some_and(|size| !cells::usable(size)) {
+        let quit = if self.painted_size.is_some_and(|size| !cells::usable(size)) {
             input::small(view, &event)
         } else {
-            input.event(view, event)
+            self.input.event(view, event)
         };
         if quit {
             view.interrupted = interrupt;
             if !view.owner {
-                break;
+                return Ok(true);
             }
             view.confirming = true;
-            warned = false;
+            self.warned = false;
         }
         if std::mem::take(&mut view.library.requested)
-            && let Some(session) = live.as_deref()
+            && let Some(session) = live
             && let Some(state) = &view.session
             && view.player.is_none()
         {
@@ -236,8 +255,8 @@ fn interact(
                 stop,
             );
         }
+        Ok(false)
     }
-    Ok(())
 }
 
 #[cfg(test)]

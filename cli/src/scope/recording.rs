@@ -233,12 +233,14 @@ impl Library {
         self.worker.as_ref()?.output.latest.lock().unwrap().take()
     }
 
-    pub fn check(&mut self) -> bool {
-        if self
-            .worker
+    pub fn finished(&self) -> bool {
+        self.worker
             .as_ref()
             .is_some_and(|w| w.handle.as_ref().unwrap().is_finished())
-        {
+    }
+
+    pub fn check(&mut self) -> bool {
+        if self.finished() {
             self.failure = self.complete().err();
             return true;
         }

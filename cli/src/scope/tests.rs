@@ -12,6 +12,7 @@ mod pty;
 mod recordings;
 mod shared;
 mod tabs;
+mod transitions;
 
 fn fixture() -> Frame {
     let mut sim = Simulator::new(5);
