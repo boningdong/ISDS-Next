@@ -3,6 +3,8 @@
 ISDS Next aims to bring the InstruStar ISDS205C USB oscilloscope to macOS, with a shared Rust engine for terminal and Android applications.
 The `isds` CLI identifies sources, previews settings, captures and measures a single frame and explicitly records successive frames from a simulator or the ISDS205C(1.1) with descriptor revision `0x08`.
 It also replays and measures recorded frames offline.
+The [local session library](docs/local-sessions.md) provides ownership and status IPC for desktop applications.
+The CLI still operates standalone.
 
 The ISDS205C is the only initial hardware target.
 Each model will have a profile describing its capabilities, and related models can share a protocol driver.
