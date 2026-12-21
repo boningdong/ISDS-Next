@@ -97,6 +97,33 @@ fn verified(path: &str) -> Vec<Frame> {
     frames
 }
 
+// SIGINT stops at this writer's last append. Other clients and the acquisition
+// worker can be ahead, so check the sole remaining staging file before signaling.
+fn wait_for_owner_append(expected: &Frame) {
+    let staging: Vec<_> = fs::read_dir(".")
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "partial"))
+        .collect();
+    assert_eq!(staging.len(), 1);
+    let target = expected.metadata().id;
+    until(|| {
+        let mut reader = Reader::open(fs::File::open(&staging[0]).unwrap()).unwrap();
+        loop {
+            match reader.next_frame() {
+                Ok(Some(frame)) if frame.metadata().id == target => {
+                    assert_eq!(&frame, expected);
+                    println!("owner staged {target:?} {:?}", frame.metadata().requested);
+                    return true;
+                }
+                Ok(Some(_)) => continue,
+                Err(isds_recording::Error::Incomplete) => return false,
+                other => panic!("owner staging ended before {target:?}: {other:?}"),
+            }
+        }
+    });
+}
+
 #[test]
 fn shared_interval() {
     if isolated("recording::shared_interval") {
@@ -142,9 +169,15 @@ fn shared_interval() {
     .unwrap();
     assert_eq!(pinned.finish(1)["code"], "settings_conflict");
     assert!(!Path::new("pinned").exists());
+    let second = verified("second");
+    let changed = second.last().unwrap();
+    assert_eq!(changed.metadata().requested, new);
+    wait_for_owner_append(changed);
     owner.signal("-INT");
     assert_eq!(owner.finish(0)["mixed_settings"], true);
-    let second = verified("second");
+    let main = verified("main");
+    assert_ne!(main[0].metadata().requested, new);
+    assert!(main.contains(changed));
     assert_eq!(second.len(), 12);
     assert!(second[0].metadata().id.number > 1);
     assert!(second.contains(&original.frame));
@@ -168,24 +201,7 @@ fn owner_and_attacher_save_matching_frames() {
     invoke("configure --rate 4000000 --samples 1600", 0);
     assert_eq!(second.finish(0)["mixed_settings"], true);
     let attached = verified("second");
-    // SIGINT stops at the owner's last append. Acquisition can be well ahead
-    // of that writer, so wait for the overlapping interval in its staging file.
-    let last = attached.last().unwrap().metadata().id.number;
-    let staging = fs::read_dir(".")
-        .unwrap()
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|path| path.extension().is_some_and(|ext| ext == "partial"))
-        .unwrap();
-    until(|| {
-        let mut reader = Reader::open(fs::File::open(&staging).unwrap()).unwrap();
-        while let Ok(Some(frame)) = reader.next_frame() {
-            if frame.metadata().id.number == last {
-                return true;
-            }
-        }
-        false
-    });
+    wait_for_owner_append(attached.last().unwrap());
     owner.signal("-INT");
     let summary = owner.finish(0);
     assert_eq!(summary["mixed_settings"], true);
