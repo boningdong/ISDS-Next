@@ -20,6 +20,20 @@ const MAX_PAYLOAD: usize = 16 * 1024 * 1024;
 const MAX_TEXT: usize = 4096;
 const MAX_SAMPLES: usize = 65536;
 
+/// Decode exactly one frame from a bounded, complete v1 envelope.
+/// Check both nested lengths before the streaming reader allocates its scratch buffer.
+pub fn single_frame(bytes: &[u8]) -> Result<Frame> {
+    let records = bytes.get(MAGIC.len() + 2..).ok_or(Error::Incomplete)?;
+    let end = record::after(records, FRAME)?;
+    if !record::after(end, END)?.is_empty() {
+        return Err(Error::Invalid);
+    }
+    let mut reader = Reader::open(bytes)?;
+    let frame = reader.next_frame()?.ok_or(Error::Invalid)?;
+    reader.validate()?;
+    Ok(frame)
+}
+
 #[derive(Debug)]
 pub enum Error {
     UnsupportedVersion(u16),

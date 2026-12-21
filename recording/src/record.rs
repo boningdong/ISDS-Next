@@ -42,9 +42,7 @@ pub fn exact(input: &mut impl Read, bytes: &mut [u8]) -> Result<()> {
     })
 }
 
-pub fn read(input: &mut impl Read, body: &mut Vec<u8>) -> Result<u8> {
-    let mut header = [0; 5];
-    exact(input, &mut header)?;
+fn fields(header: [u8; 5]) -> Result<(u8, usize)> {
     let [kind, a, b, c, d] = header;
     let length = u32::from_le_bytes([a, b, c, d]) as usize;
     if length > MAX_PAYLOAD {
@@ -53,6 +51,24 @@ pub fn read(input: &mut impl Read, body: &mut Vec<u8>) -> Result<u8> {
     if kind != FRAME && !(kind == END && length == 8) {
         return Err(Error::Invalid);
     }
+    Ok((kind, length))
+}
+
+pub fn after(bytes: &[u8], expected: u8) -> Result<&[u8]> {
+    let (header, rest) = bytes.split_first_chunk::<5>().ok_or(Error::Incomplete)?;
+    let (kind, length) = fields(*header)?;
+    if kind != expected {
+        return Err(Error::Invalid);
+    }
+    rest.get(length..)
+        .and_then(|tail| tail.get(4..))
+        .ok_or(Error::Incomplete)
+}
+
+pub fn read(input: &mut impl Read, body: &mut Vec<u8>) -> Result<u8> {
+    let mut header = [0; 5];
+    exact(input, &mut header)?;
+    let (kind, length) = fields(header)?;
     body.resize(length, 0);
     exact(input, body)?;
     let mut stored = [0; 4];
