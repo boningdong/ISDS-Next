@@ -1,6 +1,7 @@
 mod cells;
 mod display;
 mod input;
+mod palette;
 mod plot;
 mod terminal;
 mod view;
@@ -143,6 +144,9 @@ fn interact(
                 input = input::Input::default();
                 painted_size = Some(size);
             }
+            if !cells::usable(size) {
+                view.palette = None;
+            }
             let mut screen = display::render(&view, size, refresh.fps);
             let live = screen.usable()
                 && !view.held
@@ -161,9 +165,16 @@ fn interact(
         if let Some(event) = console
             .wait(next.saturating_duration_since(Instant::now()))
             .map_err(terminal::error)?
-            && input.event(&mut view, event)
         {
-            break;
+            if painted_size.is_some_and(|size| !cells::usable(size)) {
+                if input::exit_requested(&event) {
+                    break;
+                }
+                continue;
+            }
+            if input.event(&mut view, event) {
+                break;
+            }
         }
     }
     Ok(())

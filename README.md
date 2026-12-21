@@ -67,7 +67,14 @@ The display uses at most 512 columns by 256 rows and inherits your terminal font
 | `C` / Tab / Esc | Toggle cursors, switch A/B, or hide cursors.                  |
 | Shift `←` / `→` | Move the active cursor by 1% of the visible span.             |
 | `?` / Esc       | Open help / close help.                                       |
+| `:`             | Search Scope commands by shortcut or name.                    |
 | `q` or Ctrl-C   | Quit, including from help and the resize prompt.              |
+
+Click Commands or type `:` to search without leaving the trace.
+Type up to 40 printable ASCII characters, including spaces and `q`; matching ignores case.
+Backspace deletes a character, ↑ and ↓ select a result, and Enter or a click runs it.
+Esc closes the palette without applying a command; Ctrl-C still quits.
+Shrinking below 80×24 dismisses the palette.
 
 Click the rate, mode, source or edge to cycle choices, and the minus/plus or arrow buttons to step values.
 Clicking a channel's controls leaves the keyboard target and trigger source alone.

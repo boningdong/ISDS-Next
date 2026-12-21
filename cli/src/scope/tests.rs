@@ -4,6 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use isds_acquisition::{Continuity, Frame, Samples};
 mod controls;
 mod layouts;
+mod palette;
 mod pty;
 
 fn fixture() -> Frame {

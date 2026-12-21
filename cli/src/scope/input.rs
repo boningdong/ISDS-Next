@@ -4,9 +4,29 @@ use crossterm::event::{
 };
 use isds_acquisition::trigger::{Edge, Mode};
 
+fn quit(key: KeyEvent, searching: bool) -> bool {
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        return key.code == KeyCode::Char('c');
+    }
+    !searching
+        && key.code == KeyCode::Char('q')
+        && !key
+            .modifiers
+            .intersects(KeyModifiers::ALT | KeyModifiers::SUPER)
+}
+
+pub fn exit_requested(event: &Event) -> bool {
+    matches!(event,Event::Key(key) if key.kind!=KeyEventKind::Release && quit(*key,false))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    Commands,
+    Choose(usize),
+    Cursors,
+    Target(usize),
     Layout(Layout),
+    Cycle,
     Overlay,
     Rate,
     Time(i8),
@@ -48,7 +68,12 @@ impl Input {
     pub fn event(&mut self, v: &mut View, event: Event) -> bool {
         use MouseEventKind::*;
         match event {
-            Event::Resize(..) => *self = Self::default(),
+            Event::Resize(w, h) => {
+                *self = Self::default();
+                if !super::cells::usable((w, h)) {
+                    v.palette = None;
+                }
+            }
             Event::FocusLost => self.drag = None,
             Event::Key(key) if key.kind != KeyEventKind::Release => {
                 self.drag = None;
@@ -109,7 +134,21 @@ impl View {
     }
     fn apply(&mut self, a: Action) {
         match a {
+            Action::Commands => self.palette = Some(Default::default()),
+            Action::Choose(index) => {
+                if let Some(action) = self
+                    .palette
+                    .as_ref()
+                    .and_then(|p| p.action(self.held, index))
+                {
+                    self.palette = None;
+                    self.apply(action);
+                }
+            }
+            Action::Target(i) => self.target = i,
+            Action::Cursors => self.cursors.visible = !self.cursors.visible,
             Action::Layout(layout) => self.layout = layout,
+            Action::Cycle => self.layout = self.layout.next(),
             Action::Overlay => self.overlay = !self.overlay,
             Action::Rate => {
                 let current = self
@@ -151,17 +190,25 @@ impl View {
     }
     pub fn key(&mut self, key: KeyEvent) -> bool {
         use KeyCode::*;
-        if key.modifiers.contains(KeyModifiers::CONTROL) {
-            return key.code == Char('c');
+        if quit(key, self.palette.is_some()) {
+            return true;
         }
         if key
             .modifiers
-            .intersects(KeyModifiers::ALT | KeyModifiers::SUPER)
+            .intersects(KeyModifiers::ALT | KeyModifiers::SUPER | KeyModifiers::CONTROL)
         {
             return false;
         }
-        if key.code == Char('q') {
-            return true;
+        if let Some(palette) = &mut self.palette {
+            match key.code {
+                Esc => self.palette = None,
+                Enter => {
+                    let index = palette.selection(self.held);
+                    self.apply(Action::Choose(index));
+                }
+                code => palette.key(code, self.held),
+            }
+            return false;
         }
         if let Some(text) = &mut self.edit {
             match key.code {
@@ -189,18 +236,19 @@ impl View {
             Char('?') => self.help = !self.help,
             Esc if self.help => self.help = false,
             _ if self.help => {}
-            Char('l' | 'L') => self.apply(Action::Layout(self.layout.next())),
+            Char(':') => self.apply(Action::Commands),
+            Char('l' | 'L') => self.apply(Action::Cycle),
             Char('m' | 'M') => self.apply(Action::Overlay),
             Esc => self.cursors.visible = false,
-            Char('c' | 'C') => self.cursors.visible = !self.cursors.visible,
+            Char('c' | 'C') => self.apply(Action::Cursors),
             Tab if self.cursors.visible => self.cursors.active ^= 1,
             Left | Right if shift && self.cursors.visible => self
                 .cursors
                 .move_active(if key.code == Left { -1 } else { 1 }),
             PageUp => self.browse(-1),
             PageDown => self.browse(1),
-            Char('1') => self.target = 0,
-            Char('2') => self.target = 1,
+            Char('1') => self.apply(Action::Target(0)),
+            Char('2') => self.apply(Action::Target(1)),
             Up => self.apply(Action::Move(i, 1)),
             Down => self.apply(Action::Move(i, -1)),
             Char('=' | '+' | '-' | '_') => {

@@ -7,6 +7,10 @@ pub const GRID: Ink = 0x344858;
 pub const TRACE: [Ink; 2] = [0xffcb6a, 0x65e0e9];
 pub const VIOLET: Ink = 0xc4afff;
 
+pub fn usable((width, height): (u16, u16)) -> bool {
+    width >= 80 && height >= 24
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Cell {
     pub ch: char,
@@ -41,7 +45,7 @@ impl Screen {
         }
     }
     pub fn usable(&self) -> bool {
-        self.w >= 80 && self.h >= 24
+        usable((self.w as u16, self.h as u16))
     }
     pub fn button(&mut self, x: usize, y: usize, fg: Ink, text: &str, a: super::input::Action) {
         let n = text.chars().count();

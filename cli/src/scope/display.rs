@@ -107,6 +107,9 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
     } else {
         below(&mut s, v, status, bottom)
     }
+    if let Some(palette) = &v.palette {
+        palette.draw(&mut s, v.held);
+    }
     s
 }
 
@@ -228,6 +231,15 @@ fn below(s: &mut Screen, v: &View, status: &str, bottom: usize) {
 }
 fn footer(s: &mut Screen, v: &View) {
     let (w, h) = (s.w, s.h);
+    if v.palette.is_some() {
+        s.text(
+            1,
+            h - 1,
+            DIM,
+            "Type to search   Backspace Delete   Esc Close   Ctrl-C Quit",
+        );
+        return;
+    }
     if let Some(edit) = &v.edit {
         s.text(
             1,
@@ -249,10 +261,11 @@ fn footer(s: &mut Screen, v: &View) {
         TRACE[v.target],
         &format!("1 2 CH{}", v.target + 1),
     );
-    s.text(25, h - 1, TEXT, "↑↓ Pos  = - Time/div  + _ V/div  C A/B");
+    s.text(25, h - 1, TEXT, "↑↓ Pos  =- Time  +_ V/div");
     if w >= 108 {
-        s.text(64, h - 1, VIOLET, "←→ Time  [ ] Level  f Rate")
+        s.text(54, h - 1, VIOLET, "C Cursors  [ ] Level")
     }
+    s.button(w - 28, h - 1, TEXT, ": Commands", Action::Commands);
     s.text(w - 15, h - 1, DIM, "? Help  q Quit");
 }
 
@@ -439,7 +452,7 @@ fn help(s: &mut Screen) {
         "PgUp PgDn   Inspect older / newer captures; Space returns live",
         "C  Tab      Toggle cursors / switch A and B; Esc hides cursors",
         "Shift ← →   Move active cursor by 1% of span; — means unavailable",
-        "q  Ctrl-C   Quit",
+        ":           Search commands; Esc closes, q types, Ctrl-C quits",
         "Drag ▼ horizontally or T vertically. Click % to center.",
         "While frozen, rate and trigger changes wait for resume or arm.",
         "Shown: retained capture settings. Blank span: no samples.",

@@ -146,6 +146,7 @@ impl Layout {
 }
 
 pub struct View {
+    pub palette: Option<super::palette::Palette>,
     pub layout: Layout,
     pub overlay: bool,
     pub cursors: Cursors,
@@ -172,6 +173,7 @@ impl View {
     }
     pub fn new(rates: &[u32]) -> Self {
         Self {
+            palette: None,
             layout: Layout::Sidebar,
             overlay: false,
             cursors: Cursors {
