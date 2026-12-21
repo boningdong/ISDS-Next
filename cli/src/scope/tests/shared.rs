@@ -1,5 +1,7 @@
 use super::*;
-use isds_session::{Role, attach_shared, fixture as sessions};
+use isds_acquisition::{Capabilities, SourceError};
+use isds_session::{Rejection, Role, SharedError, attach_shared, fixture as sessions};
+use std::sync::mpsc;
 
 pub(super) static RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -92,19 +94,63 @@ fn frozen_draft_and_palette_do_not_survive_a_control_change() {
     host.unwrap().shutdown().unwrap();
 }
 
+// Hold publication at the start, the in-flight rate change and the end of
+// the interval. The real worker still validates and publishes every frame.
+struct GatedSimulator {
+    sim: Simulator,
+    held: mpsc::Sender<u64>,
+    resume: mpsc::Receiver<()>,
+}
+
+const LAST: u64 = 7;
+const WATCH: Duration = Duration::from_secs(5);
+
+impl Source for GatedSimulator {
+    fn capabilities(&self) -> Capabilities<'_> {
+        self.sim.capabilities()
+    }
+    fn start(&mut self, settings: Settings) -> Result<(), SourceError> {
+        self.sim.start(settings)
+    }
+    fn configure(&mut self, settings: Settings) -> Result<(), SourceError> {
+        self.sim.configure(settings)
+    }
+    fn pull(&mut self) -> Result<Frame, SourceError> {
+        let frame = self.sim.pull()?;
+        let number = frame.metadata().id.number;
+        if number <= 2 || number == LAST + 1 {
+            self.held.send(number).unwrap();
+            self.resume.recv_timeout(WATCH).unwrap();
+        }
+        Ok(frame)
+    }
+    fn stop(&mut self) -> Result<(), SourceError> {
+        self.sim.stop()
+    }
+}
+
 #[test]
 fn record_across_settings_while_the_display_waits() {
     if !isolated("shared::record_across_settings_while_the_display_waits") {
         return;
     }
-    let (host, client) =
-        sessions::simulated(SETTINGS, CHANNELS, |id| Box::new(Simulator::new(id))).unwrap();
+    let (held, blocked) = mpsc::channel();
+    let (resume, permits) = mpsc::channel();
+    let (host, client) = sessions::simulated(SETTINGS, CHANNELS, |id| {
+        Box::new(GatedSimulator {
+            sim: Simulator::new(id),
+            held,
+            resume: permits,
+        })
+    })
+    .unwrap();
+    assert_eq!(blocked.recv_timeout(WATCH).unwrap(), 1);
     let id = client.identity();
     let mut live = session::Live::new(client);
     let mut v = View::default();
     v.config.level_v = 10.;
     v.config.mode = isds_acquisition::trigger::Mode::Normal;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + WATCH;
     let first_path = format!("capture-{:016x}-01.isds", id.instance);
     std::fs::write(&first_path, b"keep").unwrap();
     v.library.toggle(id, SETTINGS.rate_hz, false, &RUNNING);
@@ -115,6 +161,12 @@ fn record_across_settings_while_the_display_waits() {
     assert_eq!(v.library.failure.as_ref().unwrap().code, "recording_exists");
     assert_eq!(std::fs::read(first_path).unwrap(), b"keep");
     v.library.toggle(id, SETTINGS.rate_hz, false, &RUNNING);
+    while !v.library.observing() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    resume.send(()).unwrap();
+    assert_eq!(blocked.recv_timeout(WATCH).unwrap(), 2);
     while !v.waiting {
         live.refresh(&mut v).unwrap();
         assert!(Instant::now() < deadline);
@@ -128,11 +180,11 @@ fn record_across_settings_while_the_display_waits() {
         samples_per_channel: 801,
     };
     let change = other.configure(&basis, second).unwrap();
+    assert_eq!(change.latest, 1);
     // No display polls during these pulls. The recording must still include every ID.
-    while other.inspect().unwrap().latest < change.latest + 5 {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    resume.send(()).unwrap();
+    assert_eq!(blocked.recv_timeout(WATCH).unwrap(), LAST + 1);
+    assert_eq!(other.inspect().unwrap().latest, LAST);
     v.library.toggle(id, SETTINGS.rate_hz, false, &RUNNING);
     assert!(v.library.stopping);
     while !v.library.check() {
@@ -141,24 +193,52 @@ fn record_across_settings_while_the_display_waits() {
     }
     assert!(v.library.failure.is_none());
     let saved = &v.library.saved[0];
-    assert!(saved.mixed_rate && saved.frames >= 6);
+    assert!(saved.mixed_rate);
+    assert_eq!(saved.frames, LAST);
+    // Pin the complete interval with one exact read per ID before resuming.
+    let expected: Vec<_> = (1..=LAST)
+        .map(|number| {
+            let capture = other.exact(id.capture_id(number)).unwrap();
+            let (revision, settings) = if number <= 2 {
+                (1, SETTINGS)
+            } else {
+                (change.revision, second)
+            };
+            assert_eq!(capture.revision, revision);
+            assert_eq!(capture.frame.metadata().requested, settings);
+            capture.frame
+        })
+        .collect();
+    resume.send(()).unwrap();
+    // Force real count-based eviction before the first offline decode.
+    let retained = loop {
+        let state = other.inspect().unwrap();
+        if state.latest >= LAST + 32 {
+            break state;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(retained.oldest, retained.latest - 31);
+    assert!(matches!(
+        other.exact(id.capture_id(LAST)),
+        Err(SharedError::Rejected(Rejection::Expired))
+    ));
+    eprintln!(
+        "pinned 1..={LAST}; retained {}..={}; last recorded ID expired before decode",
+        retained.oldest, retained.latest
+    );
     let mut reader =
         isds_recording::Reader::open(std::fs::File::open(&saved.capture.path).unwrap()).unwrap();
-    let mut count = 0;
-    let mut last = None;
-    while let Some(frame) = reader.next_frame().unwrap() {
-        let meta = frame.metadata();
-        if let Some(number) = last {
-            assert_eq!(meta.id.number, number + 1)
-        } else {
-            assert_eq!(meta.requested, SETTINGS)
-        }
-        assert_eq!(other.exact(meta.id).unwrap().frame, frame);
-        count += 1;
-        last = Some(meta.id.number);
+    for (number, original) in (1..=LAST).zip(expected) {
+        let frame = reader
+            .next_frame()
+            .unwrap()
+            .expect("missing recorded frame");
+        assert_eq!(frame.metadata().id, id.capture_id(number));
+        assert_eq!(frame, original);
     }
-    assert_eq!(count, saved.frames);
-    assert!(last.unwrap() >= change.latest + 5);
+    assert!(reader.next_frame().unwrap().is_none());
     host.unwrap().shutdown().unwrap();
 }
 

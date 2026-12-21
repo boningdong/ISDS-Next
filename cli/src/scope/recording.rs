@@ -60,6 +60,8 @@ enum End {
 struct Output {
     latest: Mutex<Option<isds_session::Capture>>,
     cancel: AtomicBool,
+    #[cfg(test)]
+    observing: AtomicBool,
 }
 
 struct Worker {
@@ -105,7 +107,10 @@ impl Interval {
         let mut progress = Instant::now();
         let mut boundary = None;
         #[cfg(test)]
-        eprintln!("record after {number}");
+        {
+            eprintln!("record after {number}");
+            output.observing.store(true, Ordering::Release);
+        }
         loop {
             if output.cancel.load(Ordering::Acquire) || interrupt.load(Ordering::Relaxed) {
                 return Err(incomplete("interrupted"));
@@ -225,6 +230,16 @@ impl Drop for Worker {
 }
 
 impl Library {
+    #[cfg(test)]
+    pub fn observing(&self) -> bool {
+        self.worker
+            .as_ref()
+            .unwrap()
+            .output
+            .observing
+            .load(Ordering::Acquire)
+    }
+
     pub fn completion_message(&self) -> &'static str {
         if self
             .saved
