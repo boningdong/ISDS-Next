@@ -97,31 +97,53 @@ fn verified(path: &str) -> Vec<Frame> {
     frames
 }
 
-// SIGINT stops at this writer's last append. Other clients and the acquisition
-// worker can be ahead, so check the sole remaining staging file before signaling.
-fn wait_for_owner_append(expected: &Frame) {
+// Keep a single cursor on the owner's file. A temporary EOF during an append
+// must not force repeated decoding of the full prefix while the writer catches up.
+struct Staging {
+    file: fs::File,
+    deadline: Instant,
+}
+
+impl Read for Staging {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            let n = self.file.read(bytes)?;
+            if n != 0 || bytes.is_empty() || Instant::now() >= self.deadline {
+                return Ok(n);
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+fn owner_file() -> fs::File {
+    progress(1);
     let staging: Vec<_> = fs::read_dir(".")
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "partial"))
         .collect();
     assert_eq!(staging.len(), 1);
+    fs::File::open(&staging[0]).unwrap()
+}
+
+// SIGINT stops at this writer's last append, independently of other clients.
+fn wait_for_owner_append(file: fs::File, expected: &Frame) {
     let target = expected.metadata().id;
-    until(|| {
-        let mut reader = Reader::open(fs::File::open(&staging[0]).unwrap()).unwrap();
-        loop {
-            match reader.next_frame() {
-                Ok(Some(frame)) if frame.metadata().id == target => {
-                    assert_eq!(&frame, expected);
-                    println!("owner staged {target:?} {:?}", frame.metadata().requested);
-                    return true;
-                }
-                Ok(Some(_)) => continue,
-                Err(isds_recording::Error::Incomplete) => return false,
-                other => panic!("owner staging ended before {target:?}: {other:?}"),
-            }
+    let mut reader = Reader::open(Staging {
+        file,
+        deadline: Instant::now() + Duration::from_secs(5),
+    })
+    .unwrap();
+    for number in 1..=target.number {
+        let frame = reader.next_frame().unwrap().unwrap();
+        assert_eq!(frame.metadata().id.session, target.session);
+        assert_eq!(frame.metadata().id.number, number);
+        if number == target.number {
+            assert_eq!(&frame, expected);
+            println!("owner staged {target:?} {:?}", frame.metadata().requested);
         }
-    });
+    }
 }
 
 #[test]
@@ -130,7 +152,7 @@ fn shared_interval() {
         return;
     }
     let owner = Recorder::start("record --output main");
-    progress(1);
+    let staging = owner_file();
     let mut ai = attach_shared(Source::Simulator, Role::Ai).unwrap();
     let _frozen = attach_shared(Source::Simulator, Role::Observer).unwrap();
     invoke("configure --samples 1600", 0);
@@ -172,7 +194,7 @@ fn shared_interval() {
     let second = verified("second");
     let changed = second.last().unwrap();
     assert_eq!(changed.metadata().requested, new);
-    wait_for_owner_append(changed);
+    wait_for_owner_append(staging, changed);
     owner.signal("-INT");
     assert_eq!(owner.finish(0)["mixed_settings"], true);
     let main = verified("main");
@@ -193,7 +215,7 @@ fn owner_and_attacher_save_matching_frames() {
         return;
     }
     let owner = Recorder::start("record --output main");
-    progress(1);
+    let staging = owner_file();
     let mut observer = attach_shared(Source::Simulator, Role::Observer).unwrap();
     let second = Recorder::start("record --output second --frames 15");
     progress(2);
@@ -201,7 +223,7 @@ fn owner_and_attacher_save_matching_frames() {
     invoke("configure --rate 4000000 --samples 1600", 0);
     assert_eq!(second.finish(0)["mixed_settings"], true);
     let attached = verified("second");
-    wait_for_owner_append(attached.last().unwrap());
+    wait_for_owner_append(staging, attached.last().unwrap());
     owner.signal("-INT");
     let summary = owner.finish(0);
     assert_eq!(summary["mixed_settings"], true);
