@@ -14,10 +14,12 @@ mod arithmetic;
 mod cursor;
 mod pulse;
 mod selection;
+mod spectrum;
 pub use arithmetic::{DerivedTrace, DerivedUnit, Operation, channel_math};
 pub use cursor::{CursorDifference, Reciprocal, cursor_difference};
 pub use pulse::{Pulse, PulseUnavailable};
 pub use selection::{AnalysisError, Input};
+pub use spectrum::{Spectrum, SpectrumBin, SpectrumError, spectrum};
 
 use isds_acquisition::{CaptureId, Continuity, Frame, Samples};
 use std::ops::Range;

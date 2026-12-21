@@ -154,6 +154,26 @@ The result preserves each input's clipping evidence, the capture ID, applied rat
 Subtraction and division use the left input first.
 Either sign of zero in the divisor or a nonfinite result rejects the whole trace and identifies the first offending frame-local index.
 
+### Frequency spectrum
+
+Pass the original frame, one `Input` and a half-open sample range to [`isds_analysis::spectrum`](analysis/src/spectrum.rs).
+Use at least two voltage samples with confirmed applied timing and no internal gaps or unknown continuity.
+Known clipping rejects the request; check the returned input for unknown clipping.
+The result identifies the capture, channel, interval and applied rate independently of display width or zoom.
+
+The rectangular window gives each of the N selected samples equal weight, with no padding or mean removal.
+Bin k runs from 0 through floor(N/2) at k × rate / N Hz.
+For the unnormalized FFT X, DC and even-length Nyquist have magnitude |X[k]| / N volts; other bins have peak amplitude 2 × |X[k]| / N volts.
+An off-bin tone spreads across bins, so the strongest bin can underestimate its amplitude.
+The strongest non-DC component need not be the fundamental.
+
+`peak_dbv` uses 20 log10(peak amplitude / 1 V peak), so a centered 1 V peak sine reads 0 dBV.
+Zero magnitude gives `None`; positive values retain their logarithm without a display floor.
+Clients can omit DC when plotting.
+An unrepresentable peak returns `SpectrumError::NumericOverflow` for the whole interval.
+Synthetic checks verify the computation only; physical accuracy remains unverified.
+Run `cargo fetch --locked` once to download missing dependencies including RustFFT, then `cargo test --offline --locked -p isds-analysis --test spectrum`.
+
 ## Identify on Apple Silicon macOS
 
 Use a normal user account with Xcode Command Line Tools, Rust 1.89 or later, `pkg-config` and libusb 1.0 (tested with 1.0.30).
