@@ -8,6 +8,7 @@ enum Step {
     Samples(Vec<u8>),
     Failure(Error),
     ShortWrite,
+    WriteTimeout([u8; 8]),
 }
 
 use Step::*;
@@ -157,6 +158,10 @@ impl protocol::Transport for Script {
                 Ok(bytes.len())
             }
             ShortWrite => Ok(bytes.len() - 1),
+            WriteTimeout(expected) => {
+                assert_eq!(bytes, expected);
+                Err(Error::Timeout)
+            }
             _ => panic!("unexpected control write"),
         }
     }
@@ -443,8 +448,11 @@ fn provisional_status_is_rejected_on_every_other_setup_and_stop_command() {
 fn trace_requires_explicit_opt_in() {
     assert!(!usb::trace_enabled(None));
     assert!(!usb::trace_enabled(Some("0".as_ref())));
+    assert!(!usb::trace_enabled(Some("true".as_ref())));
     assert!(usb::trace_enabled(Some("1".as_ref())));
 }
+
+mod shutdown;
 
 #[test]
 fn partial_data_fails_even_when_drain_and_next_capture_succeed() {

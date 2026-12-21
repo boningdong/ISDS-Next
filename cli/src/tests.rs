@@ -190,6 +190,24 @@ fn alternate_capture_channels_drive_columns_and_broken_output_fails() {
 }
 
 #[test]
+fn failed_stops_emit_both_errors_without_csv() {
+    let failure = Error::Cleanup(
+        Box::new(Error::Phase("CH2 off", Box::new(Error::Timeout))),
+        Box::new(Error::Phase("CH1 off", Box::new(Error::Timeout))),
+    );
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    assert_eq!(
+        report(invoke_capture(Err(failure)), &mut out, &mut err),
+        ExitCode::FAILURE
+    );
+    assert!(out.is_empty());
+    let message = String::from_utf8(err).unwrap();
+    assert!(message.starts_with("isds: CH2 off: transfer timed out"));
+    assert!(message.contains("; cleanup: CH1 off: transfer timed out"));
+}
+
+#[test]
 fn capture_errors_only_reach_stderr() {
     let invalid = run(
         &["capture".into(), "extra".into()],
