@@ -3,6 +3,9 @@ use isds_device::protocol::{self, Transport};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+mod recovery;
+mod structured;
+
 // Synthetic 205C(1.1) layout from the Apple Silicon experiment. Unused bytes
 // contain no unit data. The tail marker catches accidental raw output.
 fn descriptor() -> Vec<u8> {
@@ -100,7 +103,7 @@ fn invoke(identify: impl FnOnce() -> Result<Capabilities, Error>, status: ExitCo
     }
 }
 
-fn invoke_capture(result: Result<RawCapture, Error>) -> Result<Output, String> {
+fn invoke_capture(result: Result<RawCapture, Error>) -> Response {
     run(
         &["capture".into()],
         || panic!("unexpected identify"),
@@ -176,7 +179,7 @@ fn alternate_capture_channels_drive_columns_and_broken_output_fails() {
     );
     assert_eq!(
         report(invoke_capture(Ok(frame())), &mut [0u8; 4][..], &mut err),
-        ExitCode::FAILURE
+        ExitCode::from(4)
     );
     assert!(
         String::from_utf8(err)
@@ -192,8 +195,8 @@ fn capture_errors_only_reach_stderr() {
         || panic!(),
         |_| panic!(),
     );
+    assert_eq!(report(invalid, Vec::new(), Vec::new()), ExitCode::from(2));
     for result in [
-        invalid,
         invoke_capture(Err(Error::Busy)),
         invoke_capture(Err(Error::Missing)),
         invoke_capture(Err(Error::WrongMode)),

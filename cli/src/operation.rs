@@ -1,0 +1,152 @@
+use crate::arguments::{Backend, Command, Request};
+use crate::failure::Failure;
+use isds_acquisition::{Frame, Settings, Simulator, Source};
+use isds_analysis::{Clipping, Measurement};
+use isds_device::{Capabilities, CaptureSettings, Error, RawCapture};
+
+pub struct Identity {
+    pub model: String,
+    pub channels: Vec<u8>,
+    pub advertised_hz: Vec<u32>,
+    pub capture_rates_hz: Vec<u32>,
+    pub min_samples: usize,
+    pub max_samples: usize,
+}
+
+pub enum Output {
+    Help,
+    Identity(Identity),
+    Preview(CaptureSettings),
+    Raw(RawCapture),
+    Capture(Frame),
+    Measured(Frame, Measurement),
+}
+
+pub fn execute(
+    request: Request,
+    backend: Option<Backend>,
+    identify: impl FnOnce() -> Result<Capabilities, Error>,
+    capture: impl FnOnce(CaptureSettings) -> Result<RawCapture, Error>,
+) -> Result<Output, Failure> {
+    match backend {
+        None => Ok(Output::Help),
+        Some(Backend::Device) => device(request, identify, capture),
+        Some(Backend::Simulated) => simulated(request),
+    }
+}
+
+fn device(
+    request: Request,
+    identify: impl FnOnce() -> Result<Capabilities, Error>,
+    capture: impl FnOnce(CaptureSettings) -> Result<RawCapture, Error>,
+) -> Result<Output, Failure> {
+    let preset = CaptureSettings::default();
+    if request.command == Command::Identify {
+        let scope = identify()?;
+        let supported = scope.validate(&preset.channels, preset.rate_hz).is_ok();
+        return Ok(Output::Identity(Identity {
+            model: scope.model,
+            channels: (1..=scope.channels).collect(),
+            advertised_hz: scope.advertised_hz,
+            capture_rates_hz: supported.then_some(preset.rate_hz).into_iter().collect(),
+            min_samples: preset.samples_per_channel,
+            max_samples: preset.samples_per_channel,
+        }));
+    }
+    let settings = request.settings(preset.rate_hz, preset.samples_per_channel);
+    if settings.rate_hz != preset.rate_hz
+        || settings.samples_per_channel != preset.samples_per_channel
+    {
+        return Err(Failure::unsupported());
+    }
+    let channel = request.selected(&preset.channels)?;
+    match request.command {
+        Command::Settings => Ok(Output::Preview(preset)),
+        Command::Measure => {
+            let session = session_id()?;
+            let frame = convert(capture(preset)?, session)?;
+            measure(frame, channel)
+        }
+        Command::Capture => Ok(Output::Raw(capture(preset)?)),
+        _ => Err(Failure::usage()),
+    }
+}
+
+pub fn convert(raw: RawCapture, session: u64) -> Result<Frame, Failure> {
+    raw.into_frame(session, 1)
+        .map_err(|err| Failure::new("invalid_frame", format!("check raw capture: {err:?}")))
+}
+
+pub fn session_id() -> Result<u64, Failure> {
+    getrandom::u64()
+        .map_err(|_| Failure::new("source_failed", "cannot allocate a random session ID"))
+}
+
+impl Request {
+    fn settings(&self, rate: u32, samples: usize) -> Settings {
+        Settings {
+            rate_hz: self.rate.unwrap_or(rate),
+            samples_per_channel: self.samples.unwrap_or(samples),
+        }
+    }
+
+    fn selected(&self, channels: &[u8]) -> Result<u8, Failure> {
+        self.channel
+            .or_else(|| channels.first().copied())
+            .filter(|id| channels.contains(id))
+            .ok_or_else(Failure::unsupported)
+    }
+}
+
+fn simulated(request: Request) -> Result<Output, Failure> {
+    let mut source = Simulator::new(session_id()?);
+    let capabilities = source.capabilities();
+    if request.command == Command::Identify {
+        return Ok(Output::Identity(Identity {
+            model: "Simulator".into(),
+            channels: capabilities.channels.to_vec(),
+            advertised_hz: capabilities.rates_hz.to_vec(),
+            capture_rates_hz: capabilities.rates_hz.to_vec(),
+            min_samples: 1,
+            max_samples: capabilities.max_samples_per_channel,
+        }));
+    }
+    let settings = request.settings(1_000_000, 16_384);
+    capabilities.validate(settings)?;
+    let channel = request.selected(capabilities.channels)?;
+    if request.command == Command::Settings {
+        return Ok(Output::Preview(CaptureSettings {
+            channels: capabilities.channels.to_vec(),
+            rate_hz: settings.rate_hz,
+            samples_per_channel: settings.samples_per_channel,
+        }));
+    }
+    let frame = acquire(&mut source, settings)?;
+    if request.command == Command::Measure {
+        measure(frame, channel)
+    } else {
+        Ok(Output::Capture(frame))
+    }
+}
+
+pub fn acquire(source: &mut impl Source, settings: Settings) -> Result<Frame, Failure> {
+    source.start(settings)?;
+    match (source.pull(), source.stop()) {
+        (Ok(frame), Ok(())) => Ok(frame),
+        (Err(primary), Err(cleanup)) => Err(Failure::from(primary).with_cleanup(cleanup.into())),
+        (Err(err), _) | (_, Err(err)) => Err(err.into()),
+    }
+}
+
+pub fn measure(frame: Frame, channel: u8) -> Result<Output, Failure> {
+    let meta = frame.metadata();
+    let count = meta.applied.unwrap_or(meta.requested).samples_per_channel;
+    let measurement = isds_analysis::measure(&frame, channel, 0..count, Clipping::Unknown)
+        .map_err(|err| {
+            Failure::new(
+                "measurement_failed",
+                format!("cannot measure selected interval: {err:?}"),
+            )
+        })?;
+    Ok(Output::Measured(frame, measurement))
+}

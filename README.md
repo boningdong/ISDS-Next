@@ -1,11 +1,79 @@
 # ISDS Next
 
 ISDS Next aims to bring the InstruStar ISDS205C USB oscilloscope to macOS, with a shared Rust engine for terminal and Android applications.
-The `isds` CLI supports identification and single raw capture on the ISDS205C(1.1) with descriptor revision `0x08`.
+The `isds` CLI identifies sources, previews settings, captures and measures a single frame from a simulator or the ISDS205C(1.1) with descriptor revision `0x08`.
 
 The ISDS205C is the only initial hardware target.
 Each model will have a profile describing its capabilities, and related models can share a protocol driver.
 The aim is to add future oscilloscopes, including other brands, without rewriting the analysis engine or interfaces.
+
+## Run the standalone CLI offline
+
+Follow the [macOS build instructions](#identify-on-apple-silicon-macos), then run these commands from the workspace root.
+Keep `--simulate` for offline use: omitting it selects the device and never falls back to simulation.
+
+```sh
+./target/debug/isds --help
+./target/debug/isds identify --simulate --json
+./target/debug/isds settings --simulate --rate 4000000 --samples 800 --json
+./target/debug/isds capture --simulate --rate 4000000 --samples 800 --json
+./target/debug/isds measure --simulate --samples 1600 --channel 1 --json
+```
+
+Omit `--json` for human-readable output and indexed CSV capture.
+The last command measures four periods of the [simulated PWM input](#simulate-a-frame-offline): expect 2,500 Hz, duty 0.4 and 3.3 V peak-to-peak.
+Every capture or measurement acquires a **new** frame, then releases the source before printing.
+Neither command records to disk.
+
+Use `isds COMMAND` followed by separate options, each at most once.
+`identify` reports the source and advertised rates; use JSON for the driver's capture limits.
+`settings` validates and previews a request without opening hardware or changing subsequent commands.
+Pass `--rate HZ` and `--samples COUNT` directly to `settings`, `capture` or `measure`.
+Both channels share the rate (default 1,000,000 Sa/s) and length (default 16,384 samples per channel).
+Only the defaults are available for [physical capture](#capture-a-raw-frame); actual device compatibility is checked during acquisition.
+`measure` takes an optional `--channel ID` (default first) and [analyzes the full interval](#measure-a-frame-offline).
+Physical measurements are statistics in ADC codes with unverified clock, continuity, gain and coupling.
+Use unsigned decimal integers (32-bit rate, platform-sized count, 8-bit channel).
+
+### JSON version 1
+
+An exact `--json` token requests one newline-terminated object on stdout, including on argument errors.
+Diagnostics and optional USB traces use stderr.
+Each object has `version` (1), `command` (`identify`, `settings`, `capture`, `measure` or `help`), `source` (`simulated` or `device`), `ok` (boolean) and either `result` or `error`.
+Undetermined command or source is null; `-h` and `--help` return `result.usage` with null source.
+
+- Identification returns `model`, `channel_ids`, `advertised_hz`, `capture_rates_hz`, `min_samples` and `max_samples` per channel.
+- Settings returns `channel_ids` and `requested` with `rate_hz` and `samples_per_channel`.
+- Capture and measure include `capture_id` (`origin`, random session and sequential number as decimal strings in `session` and `number`), `requested`, `applied`, `first_index`, `host_elapsed_us`, `preceding` and `within`.
+  Each invocation starts a new session with number `"1"`.
+  Unknown settings, index or host duration are null.
+  Host time measures acquisition work, never the sample interval.
+  `preceding` is `first`, `continuous`, `discontinuity` or `unknown`; `within` is `continuous`, `unknown` or an object with `breaks` listing first indices after gaps.
+- Capture includes `channels`, each with `id`, `label`, `unit` (`V` or `adc_code`), input `requested` and `applied` (`gain` and `coupling`, or null when absent), and `samples` in acquisition order.
+- Measure returns the selected `channel` without samples and a `measurement` object.
+  `interval` is `[start,end)` in frame-local sample indices.
+  `statistics` contains `unit`, `mean`, `peak_to_peak` and `rms` including DC.
+  `quality` reports `clipping` (`unknown`, `clear` or `clipped`), `rail_hit`, `continuity_unknown` and `clock_unconfirmed`.
+  `pulse` contains `frequency_hz`, `period_seconds`, `high_seconds` and fractional `duty`, or `unavailable` with `raw_codes`, `unknown_continuity`, `unconfirmed_clock`, `insufficient_samples`, `flat` or `insufficient_edges`.
+  A missing pulse still permits successful statistics.
+
+### Errors and exit status
+
+`error.code` identifies the primary cause and `error.message` gives human guidance.
+Optional `phases` lists operation context from outermost to innermost and `cleanup` lists secondary error objects.
+Use the code for scripts; messages may change.
+Plain command failures print only on stderr.
+
+| Exit | Meaning                   | Codes                                                                                       |
+| ---- | ------------------------- | ------------------------------------------------------------------------------------------- |
+| 0    | Success                   | No error                                                                                    |
+| 1    | Discovery or ownership    | `ownership_failed`, `device_busy`, `device_missing`, `wrong_mode`, `multiple_devices`         |
+| 1    | Transport                 | `usb_failed`, `timeout`, `short_transfer`, `interrupted`, `disconnected`                       |
+| 1    | Compatibility or protocol | `invalid_echo`, `unsupported_revision`, `invalid_layout`, `unsupported_gain`, `invalid_ack`    |
+| 1    | Processing                | `source_failed`, `invalid_frame`, `measurement_failed`                                        |
+| 2    | Syntax or integer overflow | `invalid_arguments`                                                                          |
+| 3    | Unsupported choice        | `unsupported_settings`                                                                      |
+| 4    | Write or flush failed     | `output_failed` on stderr when possible; discard stdout even if it appears complete           |
 
 ## Simulate a frame offline
 
@@ -205,7 +273,7 @@ If identification times out, stop and check the scope before further use.
 ## Capture a raw frame
 
 Use the same build, Logic switch and exclusive access requirements as identification.
-The command uses the same lock and handshake and accepts no extra arguments.
+The command uses the same lock and handshake and accepts the [standalone options](#run-the-standalone-cli-offline).
 
 ```sh
 ./target/debug/isds capture
@@ -257,7 +325,6 @@ Voltage accuracy and sample continuity still need verification against a known s
 
 ## Planned interfaces
 
-- `isds`: command-line capture and measurements with structured output for scripts.
 - Interactive terminal: live waveforms, triggering, cursors, recording and playback.
 - Android: standalone operation through USB host mode, with layouts for phones and foldables.
 - Automation: shared access to the current session, with one controller at a time.
