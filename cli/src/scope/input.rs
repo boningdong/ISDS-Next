@@ -35,6 +35,7 @@ pub fn record_requested(event: &Event) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    Play(bool),
     Open(u64),
     Seek { left: usize, last: usize },
     Return,
@@ -199,6 +200,13 @@ impl View {
         match a {
             Action::Open(number) => self.open_saved(number),
             Action::Return => self.return_live(),
+            Action::Play(playing) => {
+                if let Some(p) = &mut self.player
+                    && playing != p.transport.playing()
+                {
+                    p.transport.toggle(std::time::Instant::now());
+                }
+            }
             Action::Hold if self.player.is_some() => {
                 if let Some(p) = &mut self.player {
                     p.transport.toggle(std::time::Instant::now())

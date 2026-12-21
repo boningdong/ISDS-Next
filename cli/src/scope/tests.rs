@@ -5,6 +5,7 @@ use isds_acquisition::{Continuity, Frame, Samples};
 mod controls;
 mod layouts;
 mod palette;
+mod playback;
 mod pty;
 mod recordings;
 mod tabs;

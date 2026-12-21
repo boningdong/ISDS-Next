@@ -4,6 +4,7 @@ use crossterm::event::KeyCode;
 pub struct Palette {
     pub replay: bool,
     pub failed: bool,
+    ready: bool,
     offline: bool,
     playing: bool,
     recording: bool,
@@ -21,6 +22,7 @@ impl Palette {
             replay: view.player.is_some(),
             playing: view.player.as_ref().is_some_and(|p| p.transport.playing()),
             failed: false,
+            ready: view.snapshot().is_some(),
             query: String::new(),
             selected: 0,
         }
@@ -37,7 +39,11 @@ impl Palette {
                 } else {
                     "Freeze"
                 },
-                Action::Hold,
+                if self.replay {
+                    Action::Play(!self.playing)
+                } else {
+                    Action::Hold
+                },
             ),
             ("V", "Next view", Action::NextView),
             ("R", "Return to live", Action::Return),
@@ -66,6 +72,7 @@ impl Palette {
         .filter(|(_, _, action)| match action {
             Action::Span(_) => self.tab == Tab::Spectrum,
             Action::Hold | Action::NextView => true,
+            Action::Play(_) => self.ready,
             Action::Return => self.replay && !self.offline,
             Action::Record => !self.replay,
             Action::Edge | Action::Level(_) => !self.replay && self.tab == Tab::Scope,

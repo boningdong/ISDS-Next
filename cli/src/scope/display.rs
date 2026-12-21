@@ -86,7 +86,7 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
                 } else {
                     " Space Play "
                 },
-                Action::Hold,
+                Action::Play(!p.transport.playing()),
             );
         }
         w
@@ -492,7 +492,7 @@ fn footer(s: &mut Screen, v: &View) {
     } else if let Some((capture, _)) = &v.library.active {
         s.text(15, h - 1, library::RED, &capture.path);
     } else if v.tab == Tab::Recordings {
-        s.text(16, h - 1, TEXT, "↑↓ Select   Enter Replay   R Record");
+        s.text(16, h - 1, TEXT, "↑↓ Select  Enter Replay  R Record");
     } else {
         s.text(
             16,

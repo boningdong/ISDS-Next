@@ -134,8 +134,10 @@ impl View {
             .file_name()
             .unwrap_or_default()
             .to_string_lossy()
-            .escape_default()
-            .to_string();
+            .chars()
+            .take(512)
+            .flat_map(char::escape_default)
+            .collect();
         let mut player = Player::new(path, name, self.percent);
         if let Some(error) = player.error.take() {
             return Err(error);
