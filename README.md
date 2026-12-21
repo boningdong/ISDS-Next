@@ -118,6 +118,23 @@ The example checks delivered IDs, indices, skipped frames, continuity and counts
 Compare achieved rates per channel with the requested sample spacing separately.
 No display, recording or USB access is involved.
 
+## Measure a frame offline
+
+Use [`isds_analysis::measure`](analysis/src/lib.rs) with the original frame, channel ID, half-open sample range and clipping evidence for that selection.
+Run the simulator example and synthetic checks with `cargo test --offline --locked -p isds-analysis`.
+Keep the selected range independent of the display width.
+Mean, peak-to-peak and RMS (including DC) use every selected sample in volts or raw ADC codes.
+Known clipping or a gap inside the interval rejects the request.
+Pass `Clipping::Unknown` when evidence is absent; endpoint ADC codes warn of possible saturation.
+
+Pulse measurements require volts, confirmed timing and a continuous interval.
+For clean signals, samples at or above the midpoint of the selected extrema count as high.
+Each rising edge starts a cycle that ends on the next rising edge; partial cycles contribute only to amplitude statistics.
+Period and high time are averages in seconds, frequency in Hz is the reciprocal of mean period, and duty is the fraction of total complete-cycle time spent high.
+Edges use sample indices without interpolation or noise filtering, so noisy traces may yield extra crossings.
+Check `quality` and the separate `pulse` result before displaying measurements.
+Synthetic tests establish numerical behavior only; physical accuracy remains unverified.
+
 ## Identify on Apple Silicon macOS
 
 Use a normal user account with Xcode Command Line Tools, Rust 1.89 or later, `pkg-config` and libusb 1.0 (tested with 1.0.30).

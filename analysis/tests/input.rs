@@ -83,6 +83,7 @@ fn only_breaks_strictly_inside_the_interval_block_statistics() {
     }
     let m = measure(&frame, 1, 1..7, Clipping::Clear).unwrap();
     assert_eq!(m.statistics.mean, 0.5);
+    assert_eq!(m.pulse.unwrap().frequency_hz, 500_000.);
     assert!(!m.quality.continuity_unknown);
 }
 
@@ -97,6 +98,7 @@ fn raw_statistics_preserve_codes_and_independent_quality_flags() {
     )
     .unwrap();
     let m = measure(&frame, 1, 1..3, Clipping::Unknown).unwrap();
+    assert_eq!(m.pulse, Err(PulseUnavailable::RawCodes));
     assert_eq!(
         m.quality,
         Quality {
@@ -122,6 +124,47 @@ fn raw_statistics_preserve_codes_and_independent_quality_flags() {
                 .quality
                 .rail_hit
         );
+    }
+}
+
+#[test]
+fn only_confirmed_continuous_voltage_samples_support_timing() {
+    let mut meta = metadata(4);
+    meta.requested.rate_hz = 5_000_000;
+    let pulse = |meta, samples| {
+        let frame = Frame::new(meta, vec![channel(1, samples)]).unwrap();
+        measure(&frame, 1, 0..4, Clipping::Unknown).unwrap().pulse
+    };
+    let values = Samples::Volts(vec![0., 1., 0., 1.]);
+    assert_eq!(
+        pulse(meta.clone(), values.clone()).unwrap().frequency_hz,
+        500_000.
+    );
+    assert_eq!(
+        pulse(meta.clone(), Samples::AdcCodes(vec![1, 2, 1, 2])),
+        Err(PulseUnavailable::RawCodes)
+    );
+    meta.within = Continuity::Unknown;
+    assert_eq!(
+        pulse(meta.clone(), values.clone()),
+        Err(PulseUnavailable::UnknownContinuity)
+    );
+    meta.within = Continuity::Continuous;
+    meta.applied = None;
+    assert_eq!(pulse(meta, values), Err(PulseUnavailable::UnconfirmedClock));
+}
+
+#[test]
+fn distinguishes_one_sample_constant_and_unfinished_cycle() {
+    let frame = volts(vec![0., 0., 1., 0.]);
+    for (end, reason) in [
+        (1, PulseUnavailable::InsufficientSamples),
+        (2, PulseUnavailable::Flat),
+        (4, PulseUnavailable::InsufficientEdges),
+    ] {
+        let m = measure(&frame, 1, 0..end, Clipping::Clear).unwrap();
+        assert_eq!(m.pulse, Err(reason));
+        assert_eq!(m.statistics.mean, if end == 4 { 0.25 } else { 0. });
     }
 }
 

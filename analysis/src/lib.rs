@@ -1,4 +1,18 @@
 //! Measurements on one selected interval of an original acquisition frame.
+//!
+//! ```
+//! use isds_acquisition::{Settings, Simulator, Source};
+//! use isds_analysis::{measure, Clipping};
+//! let mut source = Simulator::new(1);
+//! source.start(Settings { rate_hz: 1_000_000, samples_per_channel: 1600 }).unwrap();
+//! let frame = source.pull().unwrap();
+//! let result = measure(&frame, 1, 0..1200, Clipping::Clear).unwrap();
+//! assert_eq!(result.statistics.peak_to_peak, 3.3);
+//! assert_eq!(result.pulse.unwrap().duty, 0.4);
+//! ```
+mod pulse;
+pub use pulse::{Pulse, PulseUnavailable};
+
 use isds_acquisition::{CaptureId, Continuity, Frame, Samples};
 use std::ops::Range;
 
@@ -51,6 +65,8 @@ pub struct Measurement {
     pub interval: Range<usize>,
     pub quality: Quality,
     pub statistics: Statistics,
+    /// Statistics remain available even if timing or complete cycles are missing.
+    pub pulse: Result<Pulse, PulseUnavailable>,
 }
 
 /// Select by channel ID and half-open, frame-local sample indices.
@@ -91,13 +107,26 @@ pub fn measure(
     if clipping == Clipping::Clipped {
         return Err(MeasurementError::Clipped);
     }
-    let (statistics, rail_hit) = match samples {
+    let (statistics, rail_hit, pulse) = match samples {
         Samples::AdcCodes(codes) => {
             let selected = &codes[interval.clone()];
             let rails = selected.iter().any(|&code| code == 0 || code == u8::MAX);
-            (statistics(selected, Unit::AdcCodes)?, rails)
+            let (stats, _) = statistics(selected, Unit::AdcCodes)?;
+            (stats, rails, Err(PulseUnavailable::RawCodes))
         }
-        Samples::Volts(volts) => (statistics(&volts[interval.clone()], Unit::Volts)?, false),
+        Samples::Volts(volts) => {
+            let selected = &volts[interval.clone()];
+            let (stats, midpoint) = statistics(selected, Unit::Volts)?;
+            let pulse = if metadata.within == Continuity::Unknown {
+                Err(PulseUnavailable::UnknownContinuity)
+            } else if let Some((_, rate)) = frame.elapsed_seconds(interval.start, interval.end - 1)
+            {
+                pulse::measure(selected, midpoint, rate)
+            } else {
+                Err(PulseUnavailable::UnconfirmedClock)
+            };
+            (stats, false, pulse)
+        }
     };
     Ok(Measurement {
         capture: metadata.id,
@@ -110,13 +139,14 @@ pub fn measure(
             clock_unconfirmed: metadata.applied.is_none(),
         },
         statistics,
+        pulse,
     })
 }
 
 fn statistics<T: Copy + Into<f64>>(
     values: &[T],
     unit: Unit,
-) -> Result<Statistics, MeasurementError> {
+) -> Result<(Statistics, Option<f64>), MeasurementError> {
     let mut min = f64::INFINITY;
     let mut max = f64::NEG_INFINITY;
     for &value in values {
@@ -139,10 +169,11 @@ fn statistics<T: Copy + Into<f64>>(
         squares += x * x;
     }
     let count = values.len() as f64;
-    Ok(Statistics {
+    let stats = Statistics {
         unit,
         mean: (sum / count) * scale,
         peak_to_peak,
         rms: (squares / count).sqrt() * scale,
-    })
+    };
+    Ok((stats, (min != max).then(|| min.midpoint(max))))
 }
