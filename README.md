@@ -57,6 +57,8 @@ The display uses at most 512 columns by 256 rows and inherits your terminal font
 | `a`             | Arm Single again.                                             |
 | Space           | Freeze the display or resume at the latest capture.           |
 | PgUp / PgDn     | Inspect older / newer captures in memory.                     |
+| `C` / Tab / Esc | Toggle cursors, switch A/B, or hide cursors.                  |
+| Shift `←` / `→` | Move the active cursor by 1% of the visible span.             |
 | `?` / Esc       | Open help / close help.                                       |
 | `q` or Ctrl-C   | Quit, including from help and the resize prompt.              |
 
@@ -93,6 +95,14 @@ Duty is the fraction above the measured midpoint over complete cycles, including
 A dash indicates unavailable pulse data; clipping is unverified.
 For comparison run `./target/debug/isds measure --simulate --samples 16000 --channel 2 --json`.
 
+Press `C` to show A and B at 30% and 50% of the plot.
+The solid guide and first letter of the cursor row identify the active cursor.
+Zoom in with `-` or out with `=` (50–1000 µs/div); both cursors keep their percentages.
+Δt measures absolute separation between the nearest original samples on the selected channel, even when both guides share a terminal cell.
+1/Δt is reciprocal separation, independent of the signal frequency.
+Coincident samples give zero time and no reciprocal; a cursor in a blank margin makes both values unavailable (`—`).
+Shift arrows require a terminal that reports the modifier; ordinary arrows move time zero.
+
 The [stream](#stream-the-latest-frame) keeps running during freeze.
 The scope takes the newest available frame and skips older ones, without joining frames.
 History keeps the last 32 accepted captures in RAM, evicting the oldest first.
@@ -111,7 +121,7 @@ Forced termination or loss of the terminal can prevent restoration.
 For terminal integration tests, `cargo test --release --locked -p isds --bin isds --no-run` prints the test executable path.
 Run that executable with `--ignored --exact scope::tests::pty::exercise --nocapture` on a disposable pseudo-terminal, with stderr captured separately.
 Set `ISDS_PTY_CASE` to `setup`, `mouse_setup`, `mouse_cleanup`, `start`, `configure`, `read`, `draw`, `unwind`, `disconnect`, `held`, `stop` or `cost`.
-For `held` send Space once the first frame appears, before the injected disconnect at pull 40.
+For `held` send `C` and Page Up after several paints, before the injected disconnect at pull 40; verify History and the cursor row appear before failure.
 For `stop` or `mouse_cleanup` send `q` after startup; for `configure` send `f`.
 The mouse cases simulate a writer failure after enabling mouse reports or during their removal; check the remaining cleanup attempts separately.
 For `cost` use 120×30, send Space at 5 and 10 seconds and `q` at 30 seconds; the test delays draws by 100 ms from seconds 15 to 25.
@@ -503,7 +513,7 @@ Voltage accuracy and sample continuity still need verification against a known s
 
 ## Planned interfaces
 
-- Interactive terminal: device input, adjustable triggering, cursors, recording and playback.
+- Interactive terminal: device input, recording and playback.
 - Android: standalone operation through USB host mode, with layouts for phones and foldables.
 - Automation: shared access to the current session, with one controller at a time.
 

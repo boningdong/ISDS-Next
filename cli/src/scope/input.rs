@@ -185,8 +185,14 @@ impl View {
         let i = self.target;
         match key.code {
             Char('?') => self.help = !self.help,
-            Esc => self.help = false,
+            Esc if self.help => self.help = false,
             _ if self.help => {}
+            Esc => self.cursors.visible = false,
+            Char('c' | 'C') => self.cursors.visible = !self.cursors.visible,
+            Tab if self.cursors.visible => self.cursors.active ^= 1,
+            Left | Right if shift && self.cursors.visible => self
+                .cursors
+                .move_active(if key.code == Left { -1 } else { 1 }),
             PageUp => self.browse(-1),
             PageDown => self.browse(1),
             Char('1') => self.target = 0,

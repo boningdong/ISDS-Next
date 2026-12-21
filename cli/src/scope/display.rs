@@ -45,10 +45,14 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
     footer(&mut s, v);
     let wide = w >= 108;
     let (width, bottom) = if wide { (w - 38, h - 1) } else { (w, h - 10) };
+    let plot_bottom = bottom - usize::from(v.cursors.visible);
     if let Some(snap) = v.snapshot() {
-        plot::draw(&mut s, v, snap, width, bottom);
+        plot::draw(&mut s, v, snap, width, plot_bottom);
     } else {
-        s.text(2, 3, DIM, "Waiting for the first capture")
+        s.text(2, 3, DIM, "Waiting for the first capture");
+        if v.cursors.visible {
+            plot::cursor_bar(&mut s, v, plot_bottom, None);
+        }
     }
     let status = if v.held && v.pending() {
         "Pending"
@@ -150,7 +154,7 @@ fn footer(s: &mut Screen, v: &View) {
         TRACE[v.target],
         &format!("1 2 CH{}", v.target + 1),
     );
-    s.text(25, h - 1, TEXT, "↑↓ Position  = - Time/div  + _ V/div");
+    s.text(25, h - 1, TEXT, "↑↓ Pos  = - Time/div  + _ V/div  C A/B");
     if w >= 108 {
         s.text(64, h - 1, VIOLET, "←→ Time  [ ] Level  f Rate")
     }
@@ -283,7 +287,7 @@ fn channel(s: &mut Screen, v: &View, i: usize, x: usize, y: usize, roomy: bool) 
 
 fn help(s: &mut Screen) {
     let x = (s.w - 68) / 2;
-    let y = (s.h - 20) / 2;
+    let y = (s.h - 22) / 2;
     for (row, line) in [
         "Scope keys",
         "",
@@ -298,6 +302,8 @@ fn help(s: &mut Screen) {
         "a           Arm Single again",
         "Space       Freeze / resume display; simulation continues",
         "PgUp PgDn   Inspect older / newer captures; Space returns live",
+        "C  Tab      Toggle cursors / switch A and B; Esc hides cursors",
+        "Shift ← →   Move active cursor by 1% of span; — means unavailable",
         "q  Ctrl-C   Quit",
         "Drag ▼ horizontally or T vertically. Click % to center.",
         "While frozen, rate and trigger changes wait for resume or arm.",

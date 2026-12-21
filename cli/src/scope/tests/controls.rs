@@ -376,6 +376,19 @@ fn every_rate_and_span_keeps_both_lanes_on_the_same_partial_window() {
                 let n = span * rate as usize;
                 let before = n * percent as usize / 100;
                 let zero = v.snapshot().unwrap().event.unwrap().index;
+                let snap = v.snapshot().unwrap();
+                let diff = plot::window(&v, snap).difference(&v, snap);
+                let a = zero as isize + (3 * n / 10) as isize - before as isize;
+                let b = a + (n / 5) as isize;
+                if a >= 0 && b < 16000 {
+                    let d = diff.unwrap();
+                    assert_eq!(
+                        (d.a, d.b, d.capture),
+                        (a as usize, b as usize, snap.frame.metadata().id)
+                    );
+                } else {
+                    assert!(diff.is_none());
+                }
                 let partial = before > zero || n - before >= 16000 - zero;
                 assert_eq!(text(&s).contains("partial"), partial);
                 for x in 0..67 {
@@ -390,4 +403,125 @@ fn every_rate_and_span_keeps_both_lanes_on_the_same_partial_window() {
         }
         chars(&mut v, "f")
     }
+}
+
+#[test]
+fn cursor_keys_select_original_samples_even_when_guides_share_a_cell() {
+    let mut v = View::default();
+    chars(&mut v, "C");
+    let screen = |v: &View| text(&display::render(v, (108, 24), None));
+    assert!(screen(&v).contains("Δt —"));
+    v.accept(steps(1, &[8000])).unwrap();
+    let difference = |v: &View| {
+        let snap = v.snapshot().unwrap();
+        plot::window(v, snap).difference(v, snap).unwrap()
+    };
+    let shift = |v: &mut View, code| assert!(!v.key(KeyEvent::new(code, KeyModifiers::SHIFT)));
+    let d = difference(&v);
+    assert_eq!((d.a, d.b, d.input.channel), (7600, 8000, 1));
+    assert!(screen(&v).contains("A  Δt 400 µs   1/Δt 2.500 kHz"));
+    shift(&mut v, KeyCode::Right);
+    assert_eq!(v.percent, 50);
+    assert!(screen(&v).contains("380 µs   1/Δt 2.632 kHz"));
+    chars(&mut v, "2");
+    assert_eq!(difference(&v).input.channel, 2);
+    for _ in 0..19 {
+        shift(&mut v, KeyCode::Right)
+    }
+    assert!(screen(&v).contains("Δt 0 µs   1/Δt —"));
+    assert!(screen(&v).contains("A/B"));
+    key(&mut v, KeyCode::Tab);
+    shift(&mut v, KeyCode::Left);
+    assert!(screen(&v).contains("B  Δt 20 µs"));
+    shift(&mut v, KeyCode::Left);
+    v.cursors.percent = [48, 49];
+    assert!(screen(&v).contains("A/B"));
+    assert!(screen(&v).contains("B  Δt 20 µs"));
+    for (code, stop) in [(KeyCode::Left, 0), (KeyCode::Right, 100)] {
+        for _ in 0..110 {
+            shift(&mut v, code)
+        }
+        assert_eq!(v.cursors.percent, [48, stop]);
+    }
+    key(&mut v, KeyCode::Left);
+    assert_eq!(v.percent, 48);
+    chars(&mut v, "?c");
+    key(&mut v, KeyCode::Esc);
+    assert!(v.cursors.visible);
+    chars(&mut v, "e");
+    key(&mut v, KeyCode::Esc);
+    assert!(v.cursors.visible);
+    key(&mut v, KeyCode::Esc);
+    assert!(!v.cursors.visible);
+}
+
+#[test]
+fn zoom_and_resize_use_selected_capture_and_leave_full_readings_intact() {
+    let mut v = View::default();
+    v.accept(steps(1, &[8000])).unwrap();
+    let baseline = v.snapshot().unwrap().readings.clone();
+    chars(&mut v, "f");
+    let mut sim = Simulator::new(8);
+    sim.start(v.settings).unwrap();
+    v.accept(sim.pull().unwrap()).unwrap();
+    key(&mut v, KeyCode::PageUp);
+    chars(&mut v, "c-2+");
+    for size in [(80, 24), (107, 24), (108, 24), (120, 30)] {
+        let s = display::render(&v, size, None);
+        assert!(text(&s).contains("Δt 200 µs   1/Δt 5.000 kHz"));
+        assert!(text(&s).contains("-500 µs"));
+        let snap = v.snapshot().unwrap();
+        assert_eq!(snap.readings, baseline);
+        let d = plot::window(&v, snap).difference(&v, snap).unwrap();
+        assert_eq!((d.a, d.b, d.rate_hz), (7800, 8000, 1_000_000));
+    }
+    chars(&mut v, "=");
+    assert!(text(&display::render(&v, (80, 24), None)).contains("Δt 400 µs"));
+}
+
+#[test]
+fn cursor_guides_leave_mouse_zoom_and_both_trigger_drags_available() {
+    use MouseEventKind::{Down, Drag, Up};
+    for (size, zoom) in [((80, 24), (17, 14)), ((120, 30), (100, 2))] {
+        let mut v = View::default();
+        v.accept(fixture()).unwrap();
+        chars(&mut v, "c ");
+        let mut input = Input::default();
+        let left = MouseButton::Left;
+        for (marker, destination) in [('−', zoom), ('▼', (10, 1)), ('T', (0, 0))] {
+            let s = display::render(&v, size, None);
+            let (x, y) = if marker == '−' {
+                zoom
+            } else {
+                let i = s.cells.iter().position(|c| c.ch == marker).unwrap();
+                ((i % s.w) as u16, (i / s.w) as u16)
+            };
+            input.targets = s.targets;
+            input.event(&mut v, pointer(Down(left), x, y));
+            input.event(&mut v, pointer(Drag(left), destination.0, destination.1));
+            input.event(&mut v, pointer(Up(left), destination.0, destination.1));
+        }
+        assert_eq!((v.time_us(), v.percent, v.config.level_v), (100, 0, 3.5));
+        assert_eq!(v.cursors.percent, [30, 50]);
+    }
+}
+
+#[test]
+fn blank_slots_are_unavailable_even_when_coincident_and_recover_on_free_run() {
+    let mut v = View::default();
+    chars(&mut v, "c");
+    for (n, edge, p) in [(1, 3, 0), (2, 15999, 100)] {
+        v.accept(steps(n, &[edge])).unwrap();
+        for pair in [[p, 50], [p, p]] {
+            v.cursors.percent = pair;
+            assert!(text(&display::render(&v, (80, 24), None)).contains("Δt —   1/Δt —"));
+        }
+    }
+    v.accept(steps(3, &[])).unwrap();
+    let snap = v.snapshot().unwrap();
+    let d = plot::window(&v, snap).difference(&v, snap).unwrap();
+    assert_eq!((d.a, d.b), (9000, 9000));
+    v.target = 2;
+    let snap = v.snapshot().unwrap();
+    assert!(plot::window(&v, snap).difference(&v, snap).is_none());
 }

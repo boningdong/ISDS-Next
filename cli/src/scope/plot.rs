@@ -4,15 +4,36 @@ use super::{
     view::{Lane, Snapshot, View},
 };
 use isds_acquisition::{Samples, trigger::Position};
+use isds_analysis::{Clipping, CursorDifference, Input, Reciprocal, cursor_difference};
+use std::ops::Range;
 
 const LEFT: usize = 10;
 
-pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, width: usize, bottom: usize) {
-    let cols = width - LEFT - 5;
+pub(super) struct Window {
+    indices: Range<usize>,
+    offset: usize,
+    intervals: usize,
+}
+
+impl Window {
+    fn sample(&self, percent: u8) -> Option<usize> {
+        let slot = (self.intervals * usize::from(percent) + 50) / 100;
+        let relative = slot.checked_sub(self.offset)?;
+        (relative < self.indices.len()).then_some(self.indices.start + relative)
+    }
+
+    pub(super) fn difference(&self, view: &View, snap: &Snapshot) -> Option<CursorDifference> {
+        let [a, b] = view.cursors.percent.map(|p| self.sample(p));
+        let input = Input {
+            channel: view.target as u8 + 1,
+            clipping: Clipping::Unknown,
+        };
+        cursor_difference(&snap.frame, input, a?, b?).ok()
+    }
+}
+
+pub(super) fn window(view: &View, snap: &Snapshot) -> Window {
     let percent = usize::from(view.percent);
-    let mid = LEFT + ((cols - 1) * percent + 50) / 100;
-    let rows = bottom - 3;
-    let split = rows / 2;
     let span = view.time_us() * 10;
     let rate = snap.settings.rate_hz as usize;
     let intervals = (span as u64 * rate as u64 / 1_000_000) as usize;
@@ -30,6 +51,68 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, width: usize, bottom: 
         let end = (zero + intervals - slot + 1).min(snap.settings.samples_per_channel);
         (zero.saturating_sub(slot)..end, slot.saturating_sub(zero))
     };
+    Window {
+        indices,
+        offset,
+        intervals,
+    }
+}
+
+pub fn cursor_bar(s: &mut Screen, view: &View, y: usize, difference: Option<CursorDifference>) {
+    let active = ["A", "B"][view.cursors.active];
+    let value = match difference {
+        Some(d) => {
+            let reciprocal = match d.reciprocal {
+                Reciprocal::Hertz(hz) => format!("{:.3} kHz", hz / 1000.),
+                Reciprocal::Coincident => "—".to_owned(),
+            };
+            format!("{:.0} µs   1/Δt {reciprocal}", d.separation_seconds * 1e6)
+        }
+        None => "—   1/Δt —".to_owned(),
+    };
+    s.text(1, y, VIOLET, &format!("{active}  Δt {value}"));
+    s.text(36, y, DIM, "Tab switch  Shift ←→ move");
+}
+
+fn guides(s: &mut Screen, view: &View, cols: usize, bottom: usize) {
+    let positions = view
+        .cursors
+        .percent
+        .map(|p| LEFT + ((cols - 1) * usize::from(p) + 50) / 100);
+    for (i, x) in positions.into_iter().enumerate() {
+        let active = i == view.cursors.active;
+        let ink = if active { TEXT } else { DIM };
+        s.put(x, 2, ink, ['A', 'B'][i]);
+        for y in 3..bottom - 1 {
+            let cell = &mut s.cells[y * s.w + x];
+            if !TRACE.contains(&cell.fg) && cell.ch != '│' {
+                cell.ch = if active { '│' } else { '┆' };
+                cell.fg = ink;
+            }
+        }
+    }
+    if positions[0] == positions[1] {
+        s.text(positions[0] - 1, 2, TEXT, "A/B");
+    }
+}
+
+pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, width: usize, bottom: usize) {
+    let cols = width - LEFT - 5;
+    let percent = usize::from(view.percent);
+    let mid = LEFT + ((cols - 1) * percent + 50) / 100;
+    let start = 2 + usize::from(view.cursors.visible);
+    let rows = bottom - start - 1;
+    let split = rows / 2;
+    let span = view.time_us() * 10;
+    let window = window(view, snap);
+    if view.cursors.visible {
+        cursor_bar(s, view, bottom, window.difference(view, snap));
+    }
+    let Window {
+        indices,
+        offset,
+        intervals,
+    } = window;
     let partial = if indices.len() < intervals + 1 {
         " · partial"
     } else {
@@ -60,7 +143,7 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, width: usize, bottom: 
     }
     for (i, color) in TRACE.into_iter().enumerate() {
         let lane = &view.lanes[i];
-        let top = if i == 0 { 2 } else { 2 + split };
+        let top = if i == 0 { start } else { start + split };
         let height = if i == 0 { split } else { rows - split };
         for row in 0..height {
             for n in 0..=10 {
@@ -129,6 +212,9 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, width: usize, bottom: 
                 );
             }
         }
+    }
+    if view.cursors.visible {
+        guides(s, view, cols, bottom);
     }
 }
 

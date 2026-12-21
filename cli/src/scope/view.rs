@@ -112,7 +112,21 @@ impl Lane {
     }
 }
 
+pub struct Cursors {
+    pub visible: bool,
+    pub active: usize,
+    pub percent: [u8; 2],
+}
+
+impl Cursors {
+    pub fn move_active(&mut self, step: i8) {
+        let p = &mut self.percent[self.active];
+        *p = p.saturating_add_signed(step).min(100);
+    }
+}
+
 pub struct View {
+    pub cursors: Cursors,
     history: VecDeque<Snapshot>,
     selected: usize,
     pub target: usize,
@@ -133,6 +147,11 @@ pub struct View {
 impl View {
     pub fn new(rates: &[u32]) -> Self {
         Self {
+            cursors: Cursors {
+                visible: false,
+                active: 0,
+                percent: [30, 50],
+            },
             history: VecDeque::with_capacity(HISTORY_LIMIT),
             selected: 0,
             target: 0,
