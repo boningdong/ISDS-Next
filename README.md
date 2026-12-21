@@ -52,6 +52,31 @@ For the two-channel simulator this costs up to 2 MiB of sample payload at 65,536
 Budget separately for source storage and frames kept by the caller.
 The slot favors fresh data and cannot provide lossless recording.
 
+### Trigger on delivered samples
+
+Create one [`trigger::Trigger`](acquisition/src/trigger.rs) per ordered input.
+Call `inspect(&delivery)` once for each `Ok(Some(delivery))` from `take`.
+For offline pulls, wrap each complete frame in a `Delivery` and report any skipped frames.
+An empty poll has no effect.
+Continue checking the stream while frozen: propagate terminal errors, inspect cleanup diagnostics and replace the failed source and stream as described above.
+Call `reset_adjacency()` on failure or restart to discard partial crossings while preserving the Single latch.
+
+Select a channel by ID and specify level and nonnegative hysteresis in volts.
+For rising edges, a sample strictly below the level by at least the hysteresis primes the detector.
+The first subsequent sample strictly above the level confirms the edge; falling reverses the comparisons.
+Touching the level leaves the detector unchanged.
+`Triggered` identifies the first confirmed edge in the delivery.
+Auto returns `FreeRun` on a miss, while Normal and armed Single return `Waiting` so the caller can keep its previous display.
+Single starts armed and returns `Frozen` with the original capture ID after its first hit.
+Keep the original frame and event in the caller until `arm_single()` or a mode change.
+Changing detection settings clears partial crossings; identical and rejected settings leave state intact.
+
+Only consecutive, unskipped frames with matching settings, confirmed adjacent indices, known timing and continuous interiors share partial crossings.
+Internal gaps start new spans and prevent carry into or out of that frame.
+Missing channels, ADC codes on the selected channel and unknown interior continuity return errors and clear partial crossings.
+Unknown sampling rate permits local indices only.
+The detector cannot recover edges in missed deliveries or establish voltage calibration.
+
 ### Measure a slow reader offline
 
 Build the [stream soak example](acquisition/examples/stream_soak.rs) and run two short trials and a ten-minute trial on the same awake Mac:

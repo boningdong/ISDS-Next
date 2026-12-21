@@ -3,6 +3,7 @@ mod frame;
 mod simulator;
 mod source;
 mod stream;
+pub mod trigger;
 
 pub use frame::*;
 pub use simulator::Simulator;
