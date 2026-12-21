@@ -164,7 +164,12 @@ async def grants(binary, home, tui, a, b):
         if delay < 30:
             assert snap["controller"] == active["peer"]
             await call(a, "claim", basis(snap), "control_denied")
-            await call(a, "configure", change(snap, 123), "unsupported_settings")
+            rejected = await call(
+                a, "configure", change(snap, 123), "unsupported_settings"
+            )
+            message = rejected["error"]["message"]
+            assert "capabilities" in message and "session" in message, message
+            assert "identify" not in message and "--device" not in message
     assert snap["controller"] == "0"
     await call(a, "configure", change(active), "stale_control")
     operator = await operator_change(binary, home, "--samples", "16000")

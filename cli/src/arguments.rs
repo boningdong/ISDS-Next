@@ -124,7 +124,7 @@ impl Context {
         {
             return Err(Failure::new(
                 "invalid_arguments",
-                "choose one MCP source: --simulate or --device",
+                "choose exactly one MCP source and no other flags; use mcp --simulate for offline work",
             ));
         }
         if command == Command::Scope
@@ -133,7 +133,7 @@ impl Context {
         {
             return Err(Failure::new(
                 "invalid_arguments",
-                "choose one scope source: --simulate, --input PATH or --device",
+                "choose exactly one scope source; use --simulate or --input PATH for offline work",
             ));
         }
         let mut request = Request {

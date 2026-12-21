@@ -75,6 +75,16 @@ fn one_shot_capture_and_measurement_have_distinct_sessions() {
 }
 
 #[test]
+fn unsupported_settings_keep_guidance_on_the_simulated_source() {
+    let reply = invoke(&["measure", "--channel", "99"], 3);
+    let error = &reply["error"];
+    assert_eq!(error["code"], "unsupported_settings");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("capabilities"), "{message}");
+    assert!(!message.contains("identify") && !message.contains("--device"));
+}
+
+#[test]
 fn channel_two_short_input_and_rejected_requests() {
     let v = invoke(&["measure", "--channel", "2", "--samples", "1"], 0);
     assert_eq!(v["result"]["channel"]["id"], 2);

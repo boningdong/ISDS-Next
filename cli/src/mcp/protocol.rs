@@ -1,4 +1,4 @@
-use super::{SharedClient, tools};
+use super::{Failure, SharedClient, tools};
 use serde_json::{Value, json};
 
 #[derive(Default, PartialEq)]
@@ -81,7 +81,12 @@ impl Protocol {
                 }
                 let (value, failed) = match tools::call(name, args, client, owner) {
                     Ok(result) => (result, false),
-                    Err(e) => (json!({"error":e}), true),
+                    Err(mut error) => {
+                        if error.code == Failure::UNSUPPORTED_SETTINGS {
+                            error.message = "call the capabilities tool for this session's channels, rates and sample limits".into();
+                        }
+                        (json!({"error":error}), true)
+                    }
                 };
                 let mut reply =
                     json!({"content":[{"type":"text","text":value.to_string()}],"isError":failed});

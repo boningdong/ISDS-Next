@@ -69,6 +69,10 @@ class Pipe:
         assert reply["isError"] == bool(error), data.get("error")
         if error:
             assert data["error"]["code"] == error, data
+            if error == "unsupported_settings":
+                message = data["error"]["message"]
+                assert "capabilities" in message and "session" in message, message
+                assert "identify" not in message and "--device" not in message
         return data
 
     def exit(self, code=0, marker=b""):
@@ -155,6 +159,7 @@ def invalid(binary, home):
         )
         print(flags, p.returncode, p.stderr)
         assert p.returncode == 2 and not p.stdout and p.stderr
+        assert b"--simulate" in p.stderr and b"--device" not in p.stderr
 
 
 if __name__ == "__main__":

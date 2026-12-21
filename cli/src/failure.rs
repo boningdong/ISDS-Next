@@ -13,6 +13,8 @@ pub struct Failure {
 }
 
 impl Failure {
+    pub const UNSUPPORTED_SETTINGS: &'static str = "unsupported_settings";
+
     pub fn stage(mut self, stage: &'static str) -> Self {
         self.phases.insert(0, stage);
         self.message = format!("{stage}: {}", self.message);
@@ -36,15 +38,15 @@ impl Failure {
 
     pub fn unsupported() -> Self {
         Self::new(
-            "unsupported_settings",
-            "check channel, rate and sample count with identify --json; frame limit must be positive",
+            Self::UNSUPPORTED_SETTINGS,
+            "check channel, rate and sample count against the current source's capabilities; frame limit must be positive",
         )
     }
 
     pub fn status(&self) -> u8 {
         match self.code {
             "invalid_arguments" => 2,
-            "unsupported_settings" => 3,
+            Self::UNSUPPORTED_SETTINGS => 3,
             _ => 1,
         }
     }
@@ -130,7 +132,7 @@ impl From<Error> for Failure {
             Error::Echo => "invalid_echo",
             Error::Revision => "unsupported_revision",
             Error::Layout => "invalid_layout",
-            Error::Channels | Error::Rate | Error::UnsupportedCapture => "unsupported_settings",
+            Error::Channels | Error::Rate | Error::UnsupportedCapture => Self::UNSUPPORTED_SETTINGS,
             Error::GainLayout => "unsupported_gain",
             Error::Ack => "invalid_ack",
             Error::Interrupted => "interrupted",
