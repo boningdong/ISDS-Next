@@ -128,3 +128,21 @@ PYTHONDONTWRITEBYTECODE=1 uv run cli/tests/mcp/control.py target/release/isds
 The [control test](../cli/tests/mcp/control.py) uses two SDK connections and a 120×30 pseudo-terminal.
 Allow about 35 seconds for conflicts, recording, human reclaim, release, inactivity expiry and disconnect.
 Run Python with assertions enabled.
+
+### Exercise all desktop launch orders
+
+On macOS, after the release build above, run:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 uv run --offline cli/tests/mcp/matrix.py target/release/isds
+```
+
+The [matrix](../cli/tests/mcp/matrix.py) uses the same Python and SDK prerequisites plus pinned `pyte` and `psutil`.
+The offline command requires cached dependencies; omit `--offline` to allow `uv` to fetch missing packages.
+Use an ordinary user account with permission to inspect its child processes.
+Each run creates a disposable private home under `/private/tmp`, starts the simulated scope on a 120×30 pseudo-terminal, records to a temporary clip and opens a local SDK connection.
+Expect six ordered passes and three simultaneous starts, each with one lock and socket owner.
+The scope-first comparison freezes a displayed ID, checks both channels against CLI and SDK reads, reclaims from Help and compares the finalized replay by stored frame position.
+Only the live replies include the settings revision.
+Allow temporary disk space for recording and keep the transcript for any failed ordering.
+These checks establish simulator behavior only.
