@@ -10,6 +10,7 @@ fn path() -> PathBuf {
 
 fn request(path: &std::path::Path) -> Request {
     Request {
+        capture_id: None,
         command: crate::arguments::Command::Record,
         rate: None,
         samples: None,
@@ -146,8 +147,7 @@ fn device_preflight_ownership_and_failure_cleanup() {
         tokens.extend(args.split_whitespace().map(String::from));
         let response = dispatch(
             &tokens,
-            || panic!(),
-            |_| panic!(),
+            |_, _| panic!(),
             |r, b| {
                 record(r, b, &stop, || {
                     calls += 1;

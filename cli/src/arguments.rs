@@ -1,12 +1,18 @@
 use crate::failure::Failure;
+use isds_acquisition::{CaptureId, Origin};
 use serde::Serialize;
 
 pub const HELP: &str = "\
 Usage: isds COMMAND [--simulate] [--json] [OPTIONS]
   identify  Identify the source and list advertised rates (JSON includes capture limits)
   settings  Preview a supported request without opening or changing a device
-  capture   Acquire all channels once (device: raw ADC codes; simulator: volts)
-  measure   Acquire once and measure one channel (--channel ID, default first)
+  inspect   Show an existing session, controller, settings and retained IDs
+  configure Change an existing session: --rate HZ and/or --samples COUNT
+  capture   Read all channels (latest shared frame or a new standalone capture)
+  measure   Measure one channel (--channel ID, default first) from the same sources
+            For capture or measure: --capture-id ORIGIN:SESSION:NUMBER instead of
+            sampling flags. Use simulated with --simulate, otherwise device.
+            Exact reads require the original running session.
   scope     Interactive terminal: isds scope (--simulate | --input PATH | --device)
             --device opens hardware. Shutdown can time out; physical tests suspended.
             Offline playback starts paused. ? for keys, q to quit.
@@ -17,7 +23,8 @@ Usage: isds COMMAND [--simulate] [--json] [OPTIONS]
             No --simulate or live settings. The entire recording is checked first.
   -h, --help  Show this help
 For settings, capture, measure and record: --rate HZ (default 1000000 Sa/s)
-  and --samples COUNT (default 16384 per channel), for this invocation only.
+  and --samples COUNT (default 16384 per channel). Attached reads check supplied
+  fields against the frame without changing settings.
 Except scope, live commands default to the device; close other scope apps before physical use.
 Device timing and scaling are unverified. Use --simulate for simulated input.
 --json writes one v1 result or error. See README for fields and exit codes.";
@@ -27,6 +34,8 @@ Device timing and scaling are unverified. Use --simulate for simulated input.
 pub enum Command {
     Help,
     Identify,
+    Inspect,
+    Configure,
     Settings,
     Capture,
     Measure,
@@ -52,6 +61,7 @@ pub struct Context {
 }
 
 pub struct Request {
+    pub capture_id: Option<CaptureId>,
     pub command: Command,
     pub rate: Option<u32>,
     pub samples: Option<usize>,
@@ -69,6 +79,8 @@ impl Context {
         let command = match args.first().map(String::as_str) {
             Some("-h" | "--help") => Some(Command::Help),
             Some("identify") => Some(Command::Identify),
+            Some("inspect") => Some(Command::Inspect),
+            Some("configure") => Some(Command::Configure),
             Some("settings") => Some(Command::Settings),
             Some("capture") => Some(Command::Capture),
             Some("measure") => Some(Command::Measure),
@@ -109,6 +121,7 @@ impl Context {
             ));
         }
         let mut request = Request {
+            capture_id: None,
             command,
             rate: None,
             samples: None,
@@ -121,7 +134,11 @@ impl Context {
         };
         let configurable = matches!(
             command,
-            Command::Settings | Command::Capture | Command::Measure | Command::Record
+            Command::Settings
+                | Command::Capture
+                | Command::Measure
+                | Command::Record
+                | Command::Configure
         );
         let mut json = false;
         let mut simulated = false;
@@ -136,6 +153,15 @@ impl Context {
                     simulated = true
                 }
                 "--rate" if configurable => number(&mut request.rate, tokens.next())?,
+                "--capture-id"
+                    if matches!(command, Command::Capture | Command::Measure)
+                        && request.capture_id.is_none() =>
+                {
+                    request.capture_id = Some(parse_id(
+                        tokens.next().ok_or_else(Failure::usage)?,
+                        self.source,
+                    )?);
+                }
                 "--samples" if configurable => number(&mut request.samples, tokens.next())?,
                 "--frames" if command == Command::Record => {
                     number(&mut request.frames, tokens.next())?
@@ -161,7 +187,11 @@ impl Context {
                 _ => return Err(Failure::usage()),
             }
         }
-        if command == Command::Record && request.output.is_none() {
+        let sampling = request.rate.is_some() || request.samples.is_some();
+        if (command == Command::Configure && !sampling)
+            || (request.capture_id.is_some() && sampling)
+            || (command == Command::Record && request.output.is_none())
+        {
             return Err(Failure::usage());
         }
         if command == Command::Replay
@@ -174,6 +204,32 @@ impl Context {
         }
         Ok(request)
     }
+}
+
+fn parse_id(value: &str, backend: Option<Backend>) -> Result<CaptureId, Failure> {
+    let mut parts = value.split(':');
+    let origin = match (parts.next(), backend) {
+        (Some("simulated"), Some(Backend::Simulated)) => Origin::Simulated,
+        (Some("device"), Some(Backend::Device)) => Origin::Device,
+        _ => return Err(Failure::usage()),
+    };
+    let mut decimal = || {
+        parts
+            .next()
+            .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|s| s.parse::<u64>().ok())
+            .ok_or_else(Failure::usage)
+    };
+    let session = decimal()?;
+    let number = decimal()?;
+    if number == 0 || parts.next().is_some() {
+        return Err(Failure::usage());
+    }
+    Ok(CaptureId {
+        origin,
+        session,
+        number,
+    })
 }
 
 fn path(token: Option<&String>) -> Result<String, Failure> {

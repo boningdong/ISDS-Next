@@ -115,6 +115,7 @@ dependencies = [
  "isds-analysis",
  "isds-device",
  "isds-recording",
+ "isds-session",
  "libc",
  "serde",
  "serde_json",

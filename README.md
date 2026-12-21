@@ -4,7 +4,7 @@ ISDS Next aims to bring the InstruStar ISDS205C USB oscilloscope to macOS, with 
 The `isds` CLI identifies sources, previews settings, captures and measures a single frame and explicitly records successive frames from a simulator or the ISDS205C(1.1) with descriptor revision `0x08`.
 It also replays and measures recorded frames offline.
 The [local session library](docs/local-sessions.md) shares full-resolution captures, settings and revocable control among local desktop clients.
-The CLI still operates standalone.
+The CLI can attach to a running local session or perform a guarded standalone operation.
 
 The ISDS205C is the only initial hardware target.
 Each model will have a profile describing its capabilities, and related models can share a protocol driver.
@@ -26,8 +26,37 @@ The [replay command](#replay-a-recording-offline) reads only a file and takes no
 
 Omit `--json` for human-readable output and indexed CSV capture.
 The last command measures four periods of the [simulated PWM input](#simulate-a-frame-offline): expect 2,500 Hz, duty 0.4 and 3.3 V peak-to-peak.
-Every capture or measurement acquires a **new** frame, then releases the source before printing.
+With no running session, capture and measure each acquire one new frame and release the source before printing.
 Neither command records to disk.
+
+### Read and change a shared session
+
+Live commands use the [local reservation and runtime directory](docs/local-sessions.md#ownership), including a separate simulator lock.
+When a session owns the source, `identify` reads its capture capabilities and `capture` and `measure` read its latest retained frame.
+Supplied sampling flags must match that frame's requested settings.
+Failed attachment never opens another source.
+`settings` remains a local preview, and interactive `scope` still runs separately.
+
+With a simulator host running, use these commands:
+
+```sh
+./target/debug/isds inspect --simulate --json
+./target/debug/isds configure --simulate --rate 1000000 --samples 1600 --json
+./target/debug/isds capture --simulate --json
+```
+
+`inspect` and `configure` require an existing session.
+Both return `session`, `capabilities`, `controller` (zero when free), control `epoch`, `accepted` settings, `revision`, `pending`, `fault`, `oldest`, `latest`, `latest_revision` and the latest `capture_id` (null before the first frame).
+IDs, counters and revisions are decimal strings.
+`configure` requires at least one sampling flag, keeps omitted fields from one snapshot and sends one operator write.
+Acceptance precedes application: compare the frame's `revision`, `requested` and `applied` before interpreting it.
+If another controller holds permission or the request races another change, inspect again before deciding whether to retry.
+
+For comparison across clients, pass all three fields of a retained `capture_id` to both commands, for example `capture --simulate --capture-id simulated:123:5 --json` and `measure --simulate --capture-id simulated:123:5 --channel 1 --json`.
+Replace `123:5` with the actual session and one-based number, both unsigned decimal 64-bit integers.
+Use origin `device` without `--simulate` for a device session.
+Exact reads require the original session, accept no sampling flags and never substitute a later frame.
+History is bounded; read promptly.
 
 ### Watch the simulated scope
 
@@ -346,16 +375,17 @@ Replay accepts no live settings or recording options and never opens a device or
 
 An exact `--json` token requests one newline-terminated object on stdout, including on argument errors.
 Diagnostics and optional USB traces use stderr.
-Each object has `version` (1), `command` (`identify`, `settings`, `capture`, `measure`, `record`, `replay`, `scope` or `help`), `source` (`simulated`, `device` or `replay`), `ok` (boolean) and either `result` or `error`.
+Each object has `version` (1), `command` (`identify`, `settings`, `inspect`, `configure`, `capture`, `measure`, `record`, `replay`, `scope` or `help`), `source` (`simulated`, `device` or `replay`), `ok` (boolean) and either `result` or `error`.
 `scope --json` returns an argument error before terminal setup.
 Undetermined command or source is null; `-h` and `--help` return `result.usage` with null source.
 
 - Identification returns `model`, `channel_ids`, `advertised_hz`, `capture_rates_hz`, `min_samples` and `max_samples` per channel.
+  Attached device sessions expose capture limits only; `model` and `advertised_hz` are null.
 - Settings returns `channel_ids` and `requested` with `rate_hz` and `samples_per_channel`.
 - Record returns `path`, `format_version` (1), `frames` (actual count as a decimal string), `stop_reason` (`limit` or `user`), `channel_ids` and `requested`.
   Frame numbers start at one in a fresh session.
 - Capture and measure include `capture_id` (`origin`, random session and sequential number as decimal strings in `session` and `number`), `requested`, `applied`, `first_index`, `host_elapsed_us`, `preceding` and `within`.
-  Each invocation starts a new session with number `"1"`.
+  Standalone reads start at `"1"`; attached reads include the frame's settings `revision`.
   Unknown settings, index or host duration are null.
   Host time measures acquisition work, never the sample interval.
   `preceding` is `first`, `continuous`, `discontinuity` or `unknown`; `within` is `continuous`, `unknown` or an object with `breaks` listing first indices after gaps.
@@ -393,6 +423,8 @@ Plain command failures print only on stderr.
 | 4    | Stdout write or flush     | `output_failed` on stderr when possible; discard stdout even if it appears complete           |
 
 Replay shares recording I/O, size limit and invalid data codes.
+Session errors exit 1: `session_busy`, `session_unavailable`, `session_unsafe_path`, `session_conflict`, `session_access`, `session_malformed`, `session_incompatible`, `session_timeout`, `session_lost`, `session_ending`, `session_io`, `session_failed` and `session_exhausted`.
+Read and write conflicts also exit 1: `capture_unavailable`, `capture_expired`, `capture_foreign`, `control_denied`, `stale_control`, `stale_revision`, `settings_pending` and `settings_conflict`.
 Invalid filenames return `invalid_arguments`; zero, a position beyond the end or a missing channel ID returns `unsupported_settings`.
 Damage anywhere in the file takes precedence over a positive position or channel lookup.
 

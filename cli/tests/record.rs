@@ -8,19 +8,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-struct Sandbox(PathBuf);
+mod support;
+struct Sandbox(PathBuf, support::Home);
 
 impl Sandbox {
     fn new() -> Self {
         let path =
             std::env::temp_dir().join(format!("isds-command-{:x}", getrandom::u64().unwrap()));
         fs::create_dir(&path).unwrap();
-        Self(path)
+        Self(path, support::Home::new())
     }
     fn command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_isds"));
         cmd.current_dir(&self.0)
-            .env("HOME", &self.0)
+            .env("HOME", &self.1.0)
             .env("ISDS_USB_TRACE", "1")
             .args(args)
             .arg("--simulate");

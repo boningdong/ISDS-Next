@@ -13,6 +13,11 @@ pub struct Failure {
 }
 
 impl Failure {
+    pub fn stage(mut self, stage: &'static str) -> Self {
+        self.phases.insert(0, stage);
+        self.message = format!("{stage}: {}", self.message);
+        self
+    }
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
@@ -110,12 +115,7 @@ impl From<isds_recording::FileError> for Failure {
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         let code = match error {
-            Error::Phase(phase, cause) => {
-                let mut failure = Self::from(*cause);
-                failure.message = format!("{phase}: {}", failure.message);
-                failure.phases.insert(0, phase);
-                return failure;
-            }
+            Error::Phase(phase, cause) => return Self::from(*cause).stage(phase),
             Error::Cleanup(primary, cleanup) => {
                 return Self::from(*primary).with_cleanup(Self::from(*cleanup));
             }
@@ -137,6 +137,58 @@ impl From<Error> for Failure {
             Error::Disconnected => "disconnected",
         };
         Self::new(code, error.to_string())
+    }
+}
+
+impl From<isds_session::Error> for Failure {
+    fn from(error: isds_session::Error) -> Self {
+        use isds_session::Error::*;
+        let code = match error {
+            Busy => "session_busy",
+            Unavailable => "session_unavailable",
+            UnsafePath => "session_unsafe_path",
+            Conflict => "session_conflict",
+            Access => "session_access",
+            Malformed => "session_malformed",
+            Incompatible => "session_incompatible",
+            Timeout => "session_timeout",
+            Lost => "session_lost",
+            Ending => "session_ending",
+            UnsupportedSettings => return Self::unsupported(),
+            Io => "session_io",
+        };
+        Self::new(
+            code,
+            format!(
+                "{code}: check local session and runtime directory; inspect before retrying a change"
+            ),
+        )
+    }
+}
+
+impl From<isds_session::SharedError> for Failure {
+    fn from(error: isds_session::SharedError) -> Self {
+        use isds_session::{Rejection::*, SharedError};
+        let reason = match error {
+            SharedError::Transport(e) => return e.into(),
+            SharedError::Rejected(reason) => reason,
+        };
+        let code = match reason {
+            Unavailable => "capture_unavailable",
+            Expired => "capture_expired",
+            Foreign => "capture_foreign",
+            Denied => "control_denied",
+            StaleControl => "stale_control",
+            StaleRevision => "stale_revision",
+            Pending => "settings_pending",
+            UnsupportedSettings => return Self::unsupported(),
+            Failed => "session_failed",
+            Exhausted => "session_exhausted",
+        };
+        Self::new(
+            code,
+            format!("{code}: inspect the session for control, settings and retained IDs"),
+        )
     }
 }
 

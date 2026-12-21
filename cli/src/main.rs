@@ -2,6 +2,7 @@ mod arguments;
 mod failure;
 mod interrupt;
 mod json;
+mod live;
 mod operation;
 mod record;
 mod replay;
@@ -10,7 +11,9 @@ mod text;
 
 use arguments::{Backend, Context};
 use failure::Failure;
-use isds_device::{Capabilities, CaptureSettings, Error, RawCapture};
+use isds_device::Error;
+#[cfg(test)]
+use isds_device::{Capabilities, CaptureSettings, RawCapture};
 use operation::Output;
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -28,8 +31,7 @@ fn run(
 ) -> Response {
     dispatch(
         args,
-        identify,
-        capture,
+        |request, source| operation::execute(&request, source, identify, capture),
         |_, _| panic!("unexpected recording"),
         || panic!("unexpected device owner"),
     )
@@ -37,8 +39,7 @@ fn run(
 
 fn dispatch(
     args: &[String],
-    identify: impl FnOnce() -> Result<Capabilities, Error>,
-    capture: impl FnOnce(CaptureSettings) -> Result<RawCapture, Error>,
+    operation: impl FnOnce(arguments::Request, Option<Backend>) -> Result<Output, Failure>,
     record: impl FnOnce(arguments::Request, Backend) -> Result<Output, Failure>,
     owner: impl FnOnce() -> Result<scope::Capture, Error>,
 ) -> Response {
@@ -50,7 +51,7 @@ fn dispatch(
                 scope::execute(source, request.input, owner)
             }
             (arguments::Command::Record, Some(source)) => record(request, source),
-            _ => operation::execute(request, context.source, identify, capture),
+            _ => operation(request, context.source),
         })
         .and_then(|output| match output {
             Output::Raw(raw) if context.json => {
@@ -97,16 +98,10 @@ fn main() -> ExitCode {
         .map(|arg| arg.into_string().unwrap_or_default())
         .collect::<Vec<_>>();
     report(
-        dispatch(
-            &args,
-            isds_device::identify,
-            isds_device::capture,
-            record::execute,
-            || {
-                let mut owner = isds_device::CaptureOwner::acquire()?;
-                Ok(Box::new(move |settings| owner.capture(settings)))
-            },
-        ),
+        dispatch(&args, live::execute, record::execute, || {
+            let mut owner = isds_device::CaptureOwner::acquire()?;
+            Ok(Box::new(move |settings| owner.capture(settings)))
+        }),
         std::io::stdout().lock(),
         std::io::stderr(),
     )

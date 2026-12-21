@@ -6,22 +6,29 @@ use isds_analysis::{Clipping, Measurement};
 use isds_device::{Capabilities, CaptureSettings, Error, RawCapture};
 
 pub struct Identity {
-    pub model: String,
+    pub model: Option<String>,
     pub channels: Vec<u8>,
-    pub advertised_hz: Vec<u32>,
+    pub advertised_hz: Option<Vec<u32>>,
     pub capture_rates_hz: Vec<u32>,
     pub min_samples: usize,
     pub max_samples: usize,
 }
 
+#[derive(Clone, Copy)]
+pub enum Selection {
+    Replay(Position),
+    Shared { revision: u64 },
+}
+
 pub enum Output {
+    Session(isds_session::Snapshot, isds_session::Identity),
     Interactive,
     Help,
     Identity(Identity),
     Preview(CaptureSettings),
     Raw(RawCapture),
-    Capture(Frame, Option<Position>),
-    Measured(Frame, Measurement, Option<Position>),
+    Capture(Frame, Option<Selection>),
+    Measured(Frame, Measurement, Option<Selection>),
     Recorded(crate::record::Summary),
 }
 
@@ -32,7 +39,7 @@ impl Output {
 }
 
 pub fn execute(
-    request: Request,
+    request: &Request,
     backend: Option<Backend>,
     identify: impl FnOnce() -> Result<Capabilities, Error>,
     capture: impl FnOnce(CaptureSettings) -> Result<RawCapture, Error>,
@@ -46,7 +53,7 @@ pub fn execute(
 }
 
 fn device(
-    request: Request,
+    request: &Request,
     identify: impl FnOnce() -> Result<Capabilities, Error>,
     capture: impl FnOnce(CaptureSettings) -> Result<RawCapture, Error>,
 ) -> Result<Output, Failure> {
@@ -55,9 +62,9 @@ fn device(
         let scope = identify()?;
         let supported = scope.validate(&preset.channels, preset.rate_hz).is_ok();
         return Ok(Output::Identity(Identity {
-            model: scope.model,
+            model: Some(scope.model),
             channels: (1..=scope.channels).collect(),
-            advertised_hz: scope.advertised_hz,
+            advertised_hz: Some(scope.advertised_hz),
             capture_rates_hz: supported.then_some(preset.rate_hz).into_iter().collect(),
             min_samples: preset.samples_per_channel,
             max_samples: preset.samples_per_channel,
@@ -106,14 +113,14 @@ impl Request {
         self.settings(1_000_000, 16_384)
     }
 
-    fn settings(&self, rate: u32, samples: usize) -> Settings {
+    pub fn settings(&self, rate: u32, samples: usize) -> Settings {
         Settings {
             rate_hz: self.rate.unwrap_or(rate),
             samples_per_channel: self.samples.unwrap_or(samples),
         }
     }
 
-    fn selected(&self, channels: &[u8]) -> Result<u8, Failure> {
+    pub fn selected(&self, channels: &[u8]) -> Result<u8, Failure> {
         self.channel
             .or_else(|| channels.first().copied())
             .filter(|id| channels.contains(id))
@@ -121,14 +128,14 @@ impl Request {
     }
 }
 
-fn simulated(request: Request) -> Result<Output, Failure> {
+fn simulated(request: &Request) -> Result<Output, Failure> {
     let mut source = Simulator::new(session_id()?);
     let capabilities = source.capabilities();
     if request.command == Command::Identify {
         return Ok(Output::Identity(Identity {
-            model: "Simulator".into(),
+            model: Some("Simulator".into()),
             channels: capabilities.channels.to_vec(),
-            advertised_hz: capabilities.rates_hz.to_vec(),
+            advertised_hz: Some(capabilities.rates_hz.to_vec()),
             capture_rates_hz: capabilities.rates_hz.to_vec(),
             min_samples: 1,
             max_samples: capabilities.max_samples_per_channel,
@@ -161,7 +168,7 @@ pub fn acquire(source: &mut impl Source, settings: Settings) -> Result<Frame, Fa
     }
 }
 
-pub fn measure(frame: Frame, channel: u8, position: Option<Position>) -> Result<Output, Failure> {
+pub fn measure(frame: Frame, channel: u8, position: Option<Selection>) -> Result<Output, Failure> {
     let meta = frame.metadata();
     let count = meta.applied.unwrap_or(meta.requested).samples_per_channel;
     let measurement = isds_analysis::measure(&frame, channel, 0..count, Clipping::Unknown)

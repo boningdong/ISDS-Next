@@ -1,7 +1,8 @@
 use serde_json::Value;
 use std::{collections::BTreeMap, ffi::OsString, fs, path::PathBuf, process::Command};
 
-struct Sandbox(PathBuf);
+mod support;
+struct Sandbox(PathBuf, support::Home);
 
 impl Sandbox {
     fn new() -> Self {
@@ -9,7 +10,7 @@ impl Sandbox {
             std::env::temp_dir().join(format!("isds-offline-{:x}", getrandom::u64().unwrap()));
         fs::create_dir(&dir).unwrap();
         fs::write(dir.join("sentinel"), b"preserve").unwrap();
-        Self(dir)
+        Self(dir, support::Home::new())
     }
 
     fn snapshot(&self) -> BTreeMap<OsString, Vec<u8>> {
@@ -26,7 +27,7 @@ impl Sandbox {
     fn command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_isds"));
         cmd.current_dir(&self.0)
-            .env("HOME", &self.0)
+            .env("HOME", &self.1.0)
             .env("ISDS_USB_TRACE", "1")
             .args(args);
         if args[0] != "replay" {

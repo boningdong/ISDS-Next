@@ -258,8 +258,7 @@ fn device_dispatch(case: &str) {
     };
     let response = crate::dispatch(
         &tokens,
-        || panic!(),
-        |_| panic!(),
+        |_, _| panic!(),
         |_, _| panic!(),
         || {
             opens += 1;

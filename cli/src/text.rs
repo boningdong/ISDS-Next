@@ -1,6 +1,6 @@
 use crate::arguments::HELP;
 use crate::json::{pulse_reason, unit};
-use crate::operation::Output;
+use crate::operation::{Output, Selection};
 use isds_acquisition::{Frame, Origin, Samples};
 use isds_device::RawCapture;
 use std::io::{self, Write};
@@ -8,6 +8,25 @@ use std::io::{self, Write};
 pub fn write(output: Output, out: &mut impl Write, simulated: bool) -> io::Result<()> {
     let source = if simulated { "simulated" } else { "device" };
     match output {
+        Output::Session(s, id) => writeln!(
+            out,
+            "{source} session={} controller={} epoch={} fault={:?}\naccepted {} Sa/s {} samples/channel revision={} pending={}\nchannels={:?} rates_sa_s={:?} samples={}..={}\noldest={} latest={} latest_revision={}",
+            id.instance,
+            s.controller,
+            s.epoch,
+            s.fault,
+            s.rate_hz,
+            s.samples_per_channel,
+            s.revision,
+            s.pending,
+            s.capabilities.channels,
+            s.capabilities.rates_hz,
+            s.capabilities.min_samples,
+            s.capabilities.max_samples,
+            s.oldest,
+            s.latest,
+            s.latest_revision
+        ),
         Output::Interactive => Ok(()),
         Output::Identity(scope) => {
             let channels = scope
@@ -16,8 +35,14 @@ pub fn write(output: Output, out: &mut impl Write, simulated: bool) -> io::Resul
                 .map(|n| format!("CH{n}"))
                 .collect::<Vec<_>>()
                 .join(", ");
-            let rates = scope
-                .advertised_hz
+            let Some(advertised) = scope.advertised_hz else {
+                return writeln!(
+                    out,
+                    "Model and advertised rates unavailable from session\nChannels: {channels}\nCapture rates (Sa/s): {:?}, samples/channel {}..={}",
+                    scope.capture_rates_hz, scope.min_samples, scope.max_samples
+                );
+            };
+            let rates = advertised
                 .iter()
                 .map(|hz| hz.to_string())
                 .collect::<Vec<_>>()
@@ -25,7 +50,7 @@ pub fn write(output: Output, out: &mut impl Write, simulated: bool) -> io::Resul
             writeln!(
                 out,
                 "Model: {}\nChannels: {channels}\nAdvertised sample rates (Sa/s): {rates}",
-                scope.model
+                scope.model.as_deref().unwrap_or("unknown")
             )
         }
         Output::Raw(raw) => write_frame(raw, out),
@@ -48,7 +73,7 @@ pub fn write(output: Output, out: &mut impl Write, simulated: bool) -> io::Resul
         ),
         Output::Capture(frame, position) => {
             if let Some(position) = position {
-                replay_header(&frame, position, out)?;
+                header(&frame, position, source, out)?;
             } else {
                 let settings = frame
                     .metadata()
@@ -63,8 +88,10 @@ pub fn write(output: Output, out: &mut impl Write, simulated: bool) -> io::Resul
             csv(&frame, out)
         }
         Output::Measured(frame, m, position) => {
-            let source = if let Some(position) = position {
-                replay_header(&frame, position, out)?;
+            if let Some(position) = position {
+                header(&frame, position, source, out)?;
+            }
+            let source = if matches!(position, Some(Selection::Replay(_))) {
                 "replay"
             } else {
                 source
@@ -103,12 +130,29 @@ pub fn write(output: Output, out: &mut impl Write, simulated: bool) -> io::Resul
     }
 }
 
-fn replay_header(
+fn header(
     frame: &Frame,
-    position: crate::replay::Position,
+    position: Selection,
+    source: &str,
     out: &mut impl Write,
 ) -> io::Result<()> {
     let m = frame.metadata();
+    let position = match position {
+        Selection::Replay(position) => position,
+        Selection::Shared { revision } => {
+            return writeln!(
+                out,
+                "# capture_id={source}:{}:{} revision={revision} requested_rate_sa_s={} samples_per_channel={} applied={:?} preceding={:?} within={:?}",
+                m.id.session,
+                m.id.number,
+                m.requested.rate_hz,
+                m.requested.samples_per_channel,
+                m.applied,
+                m.preceding,
+                m.within
+            );
+        }
+    };
     writeln!(
         out,
         "# replay frame={}/{} origin={:?} session={} capture={} requested_rate_sa_s={} applied_rate_sa_s={} preceding={:?} within={:?}",

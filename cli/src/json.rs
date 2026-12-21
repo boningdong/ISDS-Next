@@ -1,6 +1,6 @@
 use crate::arguments::{Context, HELP};
 use crate::failure::Failure;
-use crate::operation::Output;
+use crate::operation::{Output, Selection};
 use isds_acquisition::{
     Boundary, Channel, Continuity, Frame, InputSettings, Origin, Samples, Settings,
 };
@@ -63,6 +63,14 @@ pub fn write(
 fn payload(output: &Output) -> io::Result<Payload<'_>> {
     let mut channels = None;
     let fields = match output {
+        Output::Session(s, id) => json!({
+            "session":id.instance.to_string(), "capabilities":s.capabilities,
+            "controller":s.controller.to_string(), "epoch":s.epoch.to_string(),
+            "revision":s.revision.to_string(), "accepted":settings(s.settings()),
+            "pending":s.pending, "fault":s.fault, "oldest":s.oldest.to_string(),
+            "latest":s.latest.to_string(), "latest_revision":s.latest_revision.to_string(),
+            "capture_id":(s.latest!=0).then(||capture_id(id.capture_id(s.latest)))
+        }),
         Output::Interactive => {
             return Err(io::Error::other("scope requires an interactive terminal"));
         }
@@ -112,7 +120,15 @@ fn settings(s: Settings) -> Value {
     json!({"rate_hz":s.rate_hz, "samples_per_channel":s.samples_per_channel})
 }
 
-fn metadata(frame: &Frame, position: Option<crate::replay::Position>) -> io::Result<Value> {
+fn capture_id(id: isds_acquisition::CaptureId) -> Value {
+    let origin = match id.origin {
+        Origin::Device => "device",
+        Origin::Simulated => "simulated",
+    };
+    json!({"origin":origin,"session":id.session.to_string(),"number":id.number.to_string()})
+}
+
+fn metadata(frame: &Frame, position: Option<Selection>) -> io::Result<Value> {
     let m = frame.metadata();
     let preceding = match m.preceding {
         Boundary::First => "first",
@@ -125,20 +141,19 @@ fn metadata(frame: &Frame, position: Option<crate::replay::Position>) -> io::Res
         Continuity::Unknown => json!("unknown"),
         Continuity::Breaks(indices) => json!({"breaks":indices}),
     };
-    let origin = match m.id.origin {
-        Origin::Device => "device",
-        Origin::Simulated => "simulated",
-    };
     let host_elapsed_us = m
         .host_elapsed
         .and_then(|t| u64::try_from(t.as_micros()).ok());
     let mut fields = json!({
-        "capture_id":{"origin":origin, "session":m.id.session.to_string(), "number":m.id.number.to_string()},
+        "capture_id":capture_id(m.id),
         "requested":settings(m.requested), "applied":m.applied.map(settings),
         "first_index":m.first_index, "host_elapsed_us":host_elapsed_us,
         "preceding":preceding, "within":within
     });
-    if let Some(position) = position {
+    if let Some(Selection::Shared { revision }) = position {
+        fields["revision"] = json!(revision.to_string());
+    }
+    if let Some(Selection::Replay(position)) = position {
         fields["frame"] = json!(position.ordinal.to_string());
         fields["frames"] = json!(position.total.to_string());
         fields["format_version"] = json!(isds_recording::VERSION);

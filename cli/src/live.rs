@@ -1,0 +1,117 @@
+use crate::arguments::{Backend, Command, Request};
+use crate::failure::Failure;
+use crate::operation::{self, Identity, Output, Selection};
+use isds_acquisition::Settings;
+use isds_session::{Role, SharedClient, Source, attach_shared, short_operation};
+
+impl Backend {
+    pub fn live(self) -> Result<Source, Failure> {
+        match self {
+            Self::Simulated => Ok(Source::Simulator),
+            Self::Device => Ok(Source::Device),
+            Self::Replay => Err(Failure::usage()),
+        }
+    }
+}
+
+impl Request {
+    pub fn check_settings(&self, actual: Settings) -> Result<(), Failure> {
+        if self.settings(actual.rate_hz, actual.samples_per_channel) != actual {
+            return Err(Failure::new(
+                "settings_conflict",
+                "sampling flags differ from shared settings; inspect the session or omit the flags",
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub fn execute(request: Request, backend: Option<Backend>) -> Result<Output, Failure> {
+    if matches!(
+        request.command,
+        Command::Help | Command::Settings | Command::Replay
+    ) {
+        return operation::execute(
+            &request,
+            backend,
+            || Err(isds_device::Error::Ownership),
+            |_| Err(isds_device::Error::Ownership),
+        );
+    }
+    let source = backend.ok_or_else(Failure::usage)?.live()?;
+    if request.command == Command::Configure {
+        let mut client = attach_shared(source, Role::Operator)?;
+        let basis = client.inspect()?;
+        let settings = request.settings(basis.rate_hz, basis.samples_per_channel);
+        let accepted = client.configure(&basis, settings)?;
+        return Ok(Output::Session(accepted, client.identity()));
+    }
+    if request.command == Command::Inspect || request.capture_id.is_some() {
+        return read(&request, attach_shared(source, Role::Observer)?);
+    }
+    short_operation(
+        source,
+        |access| {
+            // Either callback can borrow the same guard, but only one can be called.
+            let access = std::cell::RefCell::new(access);
+            operation::execute(
+                &request,
+                backend,
+                || {
+                    access
+                        .borrow_mut()
+                        .as_mut()
+                        .ok_or(isds_device::Error::Ownership)?
+                        .identify()
+                },
+                |settings| {
+                    access
+                        .borrow_mut()
+                        .as_mut()
+                        .ok_or(isds_device::Error::Ownership)?
+                        .capture(settings)
+                },
+            )
+        },
+        |client| read(&request, client),
+    )?
+}
+
+fn read(request: &Request, mut client: SharedClient) -> Result<Output, Failure> {
+    let id = client.identity();
+    if request.command == Command::Inspect {
+        return Ok(Output::Session(client.inspect()?, id));
+    }
+    if request.command == Command::Identify {
+        let caps = client.inspect()?.capabilities;
+        let simulated = id.source == Source::Simulator;
+        return Ok(Output::Identity(Identity {
+            model: simulated.then(|| "Simulator".into()),
+            channels: caps.channels,
+            advertised_hz: simulated.then(|| caps.rates_hz.clone()),
+            capture_rates_hz: caps.rates_hz,
+            min_samples: caps.min_samples,
+            max_samples: caps.max_samples,
+        }));
+    }
+    let capture = match request.capture_id {
+        Some(target) => client.exact(target)?,
+        None => client.latest()?,
+    };
+    let frame = capture.frame;
+    request.check_settings(frame.metadata().requested)?;
+    let selection = Some(Selection::Shared {
+        revision: capture.revision,
+    });
+    if request.command == Command::Measure {
+        let channel = frame
+            .channels()
+            .iter()
+            .find(|ch| request.channel.is_none_or(|id| id == ch.id))
+            .ok_or_else(Failure::unsupported)?
+            .id;
+        operation::measure(frame, channel, selection)
+    } else {
+        Ok(Output::Capture(frame, selection))
+    }
+}

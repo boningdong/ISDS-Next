@@ -38,6 +38,15 @@ fn offline(line: &str, status: u8) -> Value {
 #[test]
 fn invalid_syntax_never_dispatches_even_with_json_last() {
     for line in [
+        "configure --simulate --json",
+        "inspect --rate 1000000 --json",
+        "capture --capture-id simulated:1:1 --json",
+        "measure --simulate --capture-id device:1:1 --json",
+        "capture --simulate --capture-id simulated:1:0 --json",
+        "capture --simulate --capture-id simulated:1:18446744073709551616 --json",
+        "capture --simulate --capture-id simulated:1:1 --rate 1000000 --json",
+        "measure --simulate --capture-id simulated:+1:1 --json",
+        "measure --simulate --capture-id simulated:1 --json",
         "--json",
         "unknown --json",
         "capture --json --rate",
