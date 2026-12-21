@@ -38,14 +38,16 @@ fn competing_caller_never_reaches_usb_and_failure_releases_lock() {
     File::create_new(&lock).unwrap();
     let events = RefCell::new(Vec::new());
     let attempt = || {
-        with_owner(&lock, || {
+        CaptureOwner::at(&lock).map(|_owner| {
             events.borrow_mut().push("open");
-            Ok(())
         })
     };
-    let result = with_owner(&lock, || {
+    let result = CaptureOwner::at(&lock).and_then(|_owner| {
         events.borrow_mut().push("first open");
-        assert_eq!(attempt(), Err(Error::Busy));
+        for _ in 0..3 {
+            usb::claimed(StalledPort, |_| Ok(()), |_| Ok(()))?;
+            assert_eq!(attempt(), Err(Error::Busy));
+        }
         usb::claimed(
             StalledPort,
             |port| protocol::identify(port, protocol::deadline()),

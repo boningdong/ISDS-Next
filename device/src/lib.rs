@@ -123,18 +123,46 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 pub fn identify() -> Result<Capabilities, Error> {
-    exclusive(|| usb::with_port(|port| protocol::identify(port, protocol::deadline())))
+    let _owner = CaptureOwner::acquire()?;
+    usb::with_port(|port| protocol::identify(port, protocol::deadline()))
 }
 
 pub fn capture(settings: CaptureSettings) -> Result<RawCapture, Error> {
-    exclusive(|| usb::with_port(|port| protocol::capture(port, settings)))
+    CaptureOwner::acquire()?.capture(settings)
 }
 
-fn exclusive<T>(operation: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
-    let home = std::env::home_dir()
-        .filter(|path| path.is_absolute())
-        .ok_or(Error::Ownership)?;
-    with_owner(&home.join(".isds.lock"), operation)
+/// Exclusive across pulls. Each capture still opens, shuts down and releases its port.
+/// Drop the owner after the last pull, including on acquisition failure.
+pub struct CaptureOwner {
+    _lock: File,
+}
+
+impl CaptureOwner {
+    pub fn acquire() -> Result<Self, Error> {
+        let home = std::env::home_dir()
+            .filter(|path| path.is_absolute())
+            .ok_or(Error::Ownership)?;
+        Self::at(&home.join(".isds.lock"))
+    }
+
+    pub fn capture(&mut self, settings: CaptureSettings) -> Result<RawCapture, Error> {
+        usb::with_port(|port| protocol::capture(port, settings))
+    }
+
+    fn at(path: &Path) -> Result<Self, Error> {
+        // Keep the inode in place across runs so competing processes lock the same file.
+        let owner = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)
+            .map_err(|_| Error::Ownership)?;
+        owner.try_lock().map_err(|err| match err {
+            std::fs::TryLockError::WouldBlock => Error::Busy,
+            _ => Error::Ownership,
+        })?;
+        Ok(Self { _lock: owner })
+    }
 }
 
 fn finish<T>(result: Result<T, Error>, cleanup: Result<(), Error>) -> Result<T, Error> {
@@ -143,21 +171,6 @@ fn finish<T>(result: Result<T, Error>, cleanup: Result<(), Error>) -> Result<T, 
         (Ok(_), Err(error)) => Err(error),
         (Err(primary), Err(error)) => Err(Error::Cleanup(Box::new(primary), Box::new(error))),
     }
-}
-
-fn with_owner<T>(path: &Path, operation: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
-    // Keep the inode in place across runs so competing processes lock the same file.
-    let owner: File = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path)
-        .map_err(|_| Error::Ownership)?;
-    owner.try_lock().map_err(|err| match err {
-        std::fs::TryLockError::WouldBlock => Error::Busy,
-        _ => Error::Ownership,
-    })?;
-    operation()
 }
 
 #[cfg(test)]
