@@ -1,7 +1,8 @@
 //! Opt-in fault injection and timing on a disposable pseudo-terminal.
-use super::super::*;
+use super::*;
 use crossterm::event::Event;
 use isds_acquisition::{Capabilities, Frame, SourceError};
+use isds_session::fixture as sessions;
 use std::io::Write;
 
 struct Probe {
@@ -39,8 +40,9 @@ impl Source for Probe {
         self.sim.pull()
     }
     fn stop(&mut self) -> Result<(), SourceError> {
+        eprintln!("released after {} pulls", self.pulls);
         self.sim.stop()?;
-        if matches!(self.case.as_str(), "stop" | "held") {
+        if matches!(self.case.as_str(), "stop" | "held" | "record_stop_fail") {
             return Err(SourceError::Timeout);
         }
         Ok(())
@@ -54,10 +56,7 @@ fn incompatible_channels_rejected_before_start() {
         sim: Simulator::new(1),
         pulls: 0,
     };
-    assert_eq!(
-        live_view(&source, SETTINGS, false).err().unwrap().code,
-        "unsupported_settings"
-    );
+    assert!(super::super::session::validate_channels(source.capabilities().channels).is_err());
 }
 
 struct Observed<'a, C> {
@@ -125,6 +124,48 @@ impl<W: Write> Write for Setup<W> {
 #[ignore = "requires disposable PTY, ISDS_PTY_CASE and external input; see README"]
 fn exercise() {
     let case = std::env::var("ISDS_PTY_CASE").unwrap();
+    assert!(matches!(
+        case.as_str(),
+        "setup"
+            | "mouse_setup"
+            | "mouse_cleanup"
+            | "start"
+            | "read"
+            | "record_read"
+            | "draw"
+            | "spectrum_draw"
+            | "unwind"
+            | "disconnect"
+            | "held"
+            | "stop"
+            | "configure"
+            | "cost"
+            | "raw_cost"
+            | "raw_read"
+            | "raw_draw"
+            | "raw_quit"
+            | "raw_ctrl"
+            | "raw_sig"
+            | "raw_busy"
+            | "raw_missing"
+            | "raw_file"
+            | "raw_redirect"
+            | "raw_sim"
+            | "raw_record"
+            | "raw_finish"
+            | "raw_abort"
+            | "raw_fail"
+            | "raw_hold_fail"
+            | "raw_replay_fail"
+            | "raw_resize"
+            | "stall"
+            | "append_fail"
+            | "record_stop_fail"
+    ));
+    assert_eq!(
+        std::env::home_dir().unwrap(),
+        std::env::current_dir().unwrap()
+    );
     if case.starts_with("raw_") && !matches!(case.as_str(), "raw_cost" | "raw_draw" | "raw_read") {
         return device_dispatch(&case);
     }
@@ -146,28 +187,19 @@ fn exercise() {
                 start: Instant::now(),
                 draws: vec![],
             };
-            let source = Probe {
-                case: case.clone(),
-                sim: Simulator::new(11),
-                pulls: 0,
-            };
-            let stats = if case.starts_with("raw_") {
-                run_device(
-                    injected(case.clone()),
-                    11,
-                    &mut observed,
-                    &AtomicBool::new(false),
-                )?
+            let pair = if case.starts_with("raw_") {
+                sessions::raw(initial(Origin::Device), injected(case.clone()))?
             } else {
-                run(
-                    source,
-                    11,
-                    &mut observed,
-                    &AtomicBool::new(false),
-                    SETTINGS,
-                    None,
-                )?
+                sessions::simulated(SETTINGS, |id| {
+                    Box::new(Probe {
+                        case: case.clone(),
+                        sim: Simulator::new(id),
+                        pulls: 0,
+                    })
+                })?
             };
+            eprintln!("shared {:?} owner={}", pair.1.identity(), pair.0.is_some());
+            let stats = run(pair, &mut observed, &shared::RUNNING)?;
             assert!(
                 observed
                     .draws
@@ -175,11 +207,7 @@ fn exercise() {
                     .all(|pair| pair[1] - pair[0] >= 33_333)
             );
             eprintln!("{stats:?}\npaint_us={:?}", observed.draws);
-            assert_eq!(
-                stats.produced,
-                stats.taken + stats.overwritten + stats.cleared + u64::from(stats.pending)
-            );
-            assert!(!stats.running);
+            assert_eq!(stats.last, stats.deliveries + stats.skipped);
             Ok(())
         })
     });
@@ -188,7 +216,7 @@ fn exercise() {
         return;
     }
     let result = result.unwrap();
-    if matches!(case.as_str(), "cost" | "raw_cost") {
+    if matches!(case.as_str(), "cost" | "raw_cost" | "stall" | "append_fail") {
         result.unwrap();
         return;
     }
@@ -198,11 +226,12 @@ fn exercise() {
     match case.as_str() {
         "mouse_setup" | "mouse_cleanup" => assert!(error.message.contains("test mouse failure")),
         "configure" => assert!(error.message.contains("rate")),
-        "start" | "stop" => assert_eq!(error.code, "timeout"),
+        "start" => assert_eq!(error.code, "session_io"),
+        "stop" | "record_stop_fail" => assert_eq!(error.code, "timeout"),
         "disconnect" | "held" => {
             assert_eq!(error.code, "disconnected");
             assert_eq!(
-                error.message.contains("cleanup: source timed out"),
+                error.message.contains("cleanup: source stop:"),
                 case == "held"
             );
         }
@@ -227,9 +256,9 @@ impl Drop for Owner {
     }
 }
 
-fn injected(case: String) -> Capture {
+fn injected(case: String) -> impl FnMut(CaptureSettings) -> Result<RawCapture, Error> {
     let mut owner = Owner(0);
-    Box::new(move |settings| {
+    move |settings| {
         owner.pull();
         if case != "raw_cost" {
             eprintln!("pull {}", owner.0);
@@ -246,7 +275,7 @@ fn injected(case: String) -> Capture {
             ));
         }
         Ok(super::device::raw(settings))
-    })
+    }
 }
 
 fn device_dispatch(case: &str) {
@@ -260,13 +289,20 @@ fn device_dispatch(case: &str) {
         &tokens,
         |_, _| panic!(),
         |_, _| panic!(),
-        || {
+        |source, settings| {
+            if case == "raw_sim" {
+                assert_eq!(source, Origin::Simulator);
+                return Ok(sessions::simulated(settings, |id| {
+                    Box::new(Simulator::new(id))
+                })?);
+            }
+            assert_eq!(source, Origin::Device);
             opens += 1;
             eprintln!("open {opens}");
             match case {
-                "raw_busy" => Err(Error::Busy),
-                "raw_missing" => Err(Error::Missing),
-                _ => Ok(injected(case.to_owned())),
+                "raw_busy" => Err(Error::Busy.into()),
+                "raw_missing" => Err(Error::Missing.into()),
+                _ => Ok(sessions::raw(settings, injected(case.to_owned()))?),
             }
         },
     );

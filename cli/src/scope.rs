@@ -6,20 +6,17 @@ mod palette;
 mod playback;
 mod plot;
 mod recording;
+mod session;
 mod spectrum;
+mod status;
 mod terminal;
 mod view;
 
-use crate::{
-    arguments::Backend,
-    failure::Failure,
-    operation::{Output, session_id},
-};
-use isds_acquisition::{Settings, Simulator, Source, Stream, StreamError, StreamStats};
-use isds_device::{CaptureFailure, CaptureSettings, DeviceSource, Error, RawCapture};
+use crate::{arguments::Backend, failure::Failure, operation::Output};
+use isds_acquisition::Settings;
+use isds_session::{LiveHost, SharedClient, Source as Origin};
 use std::io::{self, IsTerminal};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use terminal::Console;
 use view::View;
@@ -29,13 +26,25 @@ const SETTINGS: Settings = Settings {
     samples_per_channel: 16_000,
 };
 const PERIOD: Duration = Duration::from_nanos(33_333_334);
+pub type Session = (Option<LiveHost>, SharedClient);
 
-pub type Capture = Box<dyn FnMut(CaptureSettings) -> Result<RawCapture, Error> + Send>;
+fn initial(source: Origin) -> Settings {
+    match source {
+        Origin::Simulator => SETTINGS,
+        Origin::Device => {
+            let preset = isds_device::CaptureSettings::default();
+            Settings {
+                rate_hz: preset.rate_hz,
+                samples_per_channel: preset.samples_per_channel,
+            }
+        }
+    }
+}
 
 pub fn execute(
     source: Backend,
     input: Option<String>,
-    owner: impl FnOnce() -> Result<Capture, Error>,
+    start: impl FnOnce(Origin, Settings) -> Result<Session, Failure>,
 ) -> Result<Output, Failure> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(Failure::new(
@@ -46,135 +55,48 @@ pub fn execute(
     let stop = crate::interrupt::install()?;
     terminal::with_screen(io::stdout().lock(), |console| {
         if matches!(source, Backend::Replay) {
-            let path = input.ok_or_else(Failure::usage)?;
             let mut view = View::new(&[]);
-            view.open_offline(path)?;
-            return interact(
-                None,
-                console,
-                stop,
-                &mut view,
-                &recording::Recorder::default(),
-                0,
-            );
+            view.open_offline(input.ok_or_else(Failure::usage)?)?;
+            return interact(None, console, stop, &mut view);
         }
-        let session = session_id()?;
-        if matches!(source, Backend::Device) {
-            run_device(owner()?, session, console, stop).map(drop)
-        } else {
-            run(
-                Simulator::new(session),
-                session,
-                console,
-                stop,
-                SETTINGS,
-                None,
-            )
-            .map(drop)
-        }
+        let source = source.live()?;
+        run(start(source, initial(source))?, console, stop).map(drop)
     })?;
     Ok(Output::Interactive)
 }
 
-fn run_device(
-    capture: Capture,
-    session: u64,
-    console: &mut impl Console,
-    stop: &AtomicBool,
-) -> Result<StreamStats, Failure> {
-    let (source, errors) = DeviceSource::new(session, capture);
-    let settings = source.settings();
-    run(source, session, console, stop, settings, Some(errors))
-}
-
-fn capture_error(cause: CaptureFailure) -> Failure {
-    let mut failure = match cause {
-        CaptureFailure::Device(error) => Failure::from(error),
-        CaptureFailure::Invalid(error) => {
-            Failure::new("invalid_frame", format!("check raw capture: {error:?}"))
-        }
-    };
-    failure
-        .message
-        .push_str("; device state uncertain; pause and check the scope before further use");
-    failure
-}
-
-fn stream_error(error: StreamError) -> Failure {
-    match error {
-        StreamError::Source(e) => e.into(),
-        StreamError::WorkerPanicked => Failure::new(
-            "source_failed",
-            "acquisition worker panicked; restart scope",
-        ),
-    }
-}
-
-fn live_view(source: &impl Source, settings: Settings, device: bool) -> Result<View, Failure> {
-    let capabilities = source.capabilities();
-    capabilities.validate(settings)?;
-    if capabilities.channels != [1, 2] {
-        return Err(Failure::unsupported());
-    }
-    let mut view = View::new(capabilities.rates_hz);
-    view.device = device;
-    view.settings = settings;
-    Ok(view)
-}
-
 fn run(
-    source: impl Source + Send + 'static,
-    session: u64,
+    (host, client): Session,
     console: &mut impl Console,
-    stop: &AtomicBool,
-    settings: Settings,
-    errors: Option<Receiver<CaptureFailure>>,
-) -> Result<StreamStats, Failure> {
-    let mut view = live_view(&source, settings, errors.is_some())?;
-    let recorder = recording::Recorder::default();
-    let mut stream = Stream::new(recorder.wrap(source)).map_err(|e| {
-        Failure::new(
-            "source_failed",
-            format!("cannot start acquisition worker: {e}"),
-        )
-    })?;
-    let result = match stream.start(settings) {
-        Err(error) => Err(stream_error(error)),
-        Ok(()) => {
-            let result = interact(
-                Some(&mut stream),
-                console,
-                stop,
-                &mut view,
-                &recorder,
-                session,
-            );
-            let shutdown = stream.stop().map_err(|error| {
-                errors
-                    .as_ref()
-                    .and_then(|rx| rx.try_recv().ok())
-                    .map(capture_error)
-                    .unwrap_or_else(|| stream_error(error))
-            });
-            combine(result, shutdown)
-        }
-    };
-    let stats = stream.stats();
-    drop(stream);
-    let mut result = result;
-    if let Some(error) = stats.cleanup_error {
-        result = combine(result, Err(error.into()));
+    stop: &'static AtomicBool,
+) -> Result<session::Counts, Failure> {
+    let mut live = session::Live::new(client);
+    let mut view = View::new(&[]);
+    view.owner = host.is_some();
+    view.device = live.client.identity().source == Origin::Device;
+    let mut result = interact(Some(&mut live), console, stop, &mut view);
+    let clean = result.is_ok() && !view.interrupted && !stop.load(Ordering::Relaxed);
+    let mut pending = None;
+    match view.library.close(clean) {
+        Ok(file) => pending = file,
+        Err(e) => result = combine(result, Err(e)),
     }
-    if stats.cleanup_panics > 0 {
-        result = combine(
-            result,
-            Err(Failure::new("source_failed", "source cleanup panicked")),
-        );
+    if let Some(host) = host {
+        result = crate::record::shutdown::combine(result, host.shutdown());
+    } else if pending.is_some() {
+        result = combine(result, live.health());
     }
-    let finish = view
-        .library
-        .close(&recorder, result.is_ok() && !view.interrupted, stop);
-    combine(result, finish).map(|_| stats)
+    if let Some(file) = pending {
+        let healthy = result.is_ok() && !stop.load(Ordering::Relaxed);
+        result = combine(result, file.finish(healthy));
+    }
+    if view.device
+        && let Err(e) = &mut result
+    {
+        e.message
+            .push_str("; device state uncertain; pause and check the scope before further use");
+    }
+    result.map(|()| live.counts)
 }
 
 fn combine(primary: Result<(), Failure>, cleanup: Result<(), Failure>) -> Result<(), Failure> {
@@ -190,7 +112,6 @@ struct Refresh {
     painted: u32,
     fps: Option<f64>,
 }
-
 impl Refresh {
     fn new(since: Instant) -> Self {
         Self {
@@ -215,34 +136,23 @@ impl Refresh {
 }
 
 fn interact(
-    mut stream: Option<&mut Stream>,
+    mut live: Option<&mut session::Live>,
     console: &mut impl Console,
-    stop: &AtomicBool,
+    stop: &'static AtomicBool,
     view: &mut View,
-    recorder: &recording::Recorder,
-    session: u64,
 ) -> Result<(), Failure> {
     let mut input = input::Input::default();
-    let mut active = view.settings;
     let mut painted_size = None;
     let mut next = Instant::now();
     let mut refresh = Refresh::new(next);
+    let mut warned = false;
     while !stop.load(Ordering::Relaxed) {
         let busy = view.advance_playback()?;
         let now = Instant::now();
         if now >= next {
-            view.library.check(recorder);
-            if let Some(stream) = stream.as_deref_mut() {
-                if view.player.is_none() {
-                    view.configure(stream, &mut active)?;
-                }
-                // Drain while replaying, without mixing sources in live history.
-                let Ok(delivery) = stream.take() else { break };
-                if let Some(delivery) = delivery
-                    && view.player.is_none()
-                {
-                    view.deliver(delivery)?;
-                }
+            view.library.check();
+            if let Some(session) = live.as_deref_mut() {
+                session.refresh(view)?;
             }
             let size = console.size().map_err(terminal::error)?;
             if painted_size != Some(size) {
@@ -255,64 +165,75 @@ fn interact(
                 library::clamp_scroll(&mut view.library, size);
             }
             let mut screen = display::render(view, size, refresh.fps);
-            let live = screen.usable()
+            let painting = screen.usable()
                 && view.player.is_none()
                 && !view.held
                 && !view.waiting
                 && !view.resuming
                 && !view.pending()
                 && !view.help
+                && !view.confirming
                 && view.tab != view::Tab::Recordings
                 && view.snapshot().is_some();
             input.targets = std::mem::take(&mut screen.targets);
             console.draw(screen).map_err(terminal::error)?;
-            // Slow writes must not earn an immediate catch-up paint.
+            warned = view.confirming && size.0 >= 23 && size.1 >= 2;
             let completed = Instant::now();
-            refresh.completed(completed, live);
+            refresh.completed(completed, painting);
             next = completed + PERIOD;
         }
-        if let Some(event) = console
-            .wait(if busy {
-                // Crossterm can expire a zero timeout before checking the tty.
-                Duration::from_millis(1)
-            } else {
-                next.saturating_duration_since(Instant::now())
-            })
-            .map_err(terminal::error)?
-        {
-            if view.palette.is_some() {
-                // A stale click or Enter can arrive before the next paint.
-                view.library.check(recorder);
+        let timeout = if busy {
+            Duration::from_millis(1)
+        } else {
+            next.saturating_duration_since(Instant::now())
+        };
+        let Some(event) = console.wait(timeout).map_err(terminal::error)? else {
+            continue;
+        };
+        if view.library.check() {
+            input.targets = Default::default();
+        }
+        if input.reclaim(&event) {
+            if let Some(session) = live.as_deref_mut() {
+                session.reclaim(view)?;
             }
-            if painted_size.is_some_and(|size| !cells::usable(size)) {
-                if view.palette.is_some() {
-                    if input::interrupted(&event) {
-                        view.interrupted = true;
-                        break;
-                    }
-                    if input::escape_pressed(&event) {
-                        view.palette = None;
-                    }
-                    continue;
-                }
-                if input::exit_requested(&event) {
-                    view.interrupted = input::interrupted(&event);
-                    break;
-                }
-                if view.library.recording() && input::record_requested(&event) {
-                    view.library.requested = true;
-                }
-            } else if input.event(view, event) {
-                view.interrupted = input::interrupted(&event);
+            continue;
+        }
+        if view.confirming {
+            if input::escape_pressed(&event) {
+                view.confirming = false;
+                view.interrupted = false;
+                warned = false;
+            } else if warned && input::confirm(&event) {
                 break;
             }
-            if std::mem::take(&mut view.library.requested)
-                && stream.is_some()
-                && view.player.is_none()
-            {
-                view.library
-                    .toggle(recorder, session, active, view.settings, stop);
+            continue;
+        }
+        let interrupt = input::interrupted(&event);
+        let quit = if painted_size.is_some_and(|size| !cells::usable(size)) {
+            input::small(view, &event)
+        } else {
+            input.event(view, event)
+        };
+        if quit {
+            view.interrupted = interrupt;
+            if !view.owner {
+                break;
             }
+            view.confirming = true;
+            warned = false;
+        }
+        if std::mem::take(&mut view.library.requested)
+            && let Some(session) = live.as_deref()
+            && let Some(state) = &view.session
+            && view.player.is_none()
+        {
+            view.library.toggle(
+                session.client.identity(),
+                state.rate_hz,
+                state.pending || state.settings() != view.settings,
+                stop,
+            );
         }
     }
     Ok(())

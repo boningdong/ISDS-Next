@@ -6,6 +6,8 @@ pub struct Palette {
     pub failed: bool,
     ready: bool,
     adjustable: bool,
+    rate: bool,
+    stale_rate: bool,
     indexed: bool,
     offline: bool,
     playing: bool,
@@ -26,6 +28,8 @@ impl Palette {
             failed: false,
             ready: view.snapshot().is_some(),
             adjustable: view.adjustable(),
+            rate: view.rate_available(),
+            stale_rate: false,
             indexed: view.indexed(),
             query: String::new(),
             selected: 0,
@@ -80,7 +84,7 @@ impl Palette {
             Action::Return => self.replay && !self.offline,
             Action::Record => !self.replay,
             Action::Edge | Action::Level(_) => self.adjustable && self.tab == Tab::Scope,
-            Action::Rate => self.adjustable && !self.recording && self.tab != Tab::Recordings,
+            Action::Rate => self.rate && self.tab != Tab::Recordings,
             Action::Target(_) => self.tab != Tab::Recordings,
             _ => self.tab == Tab::Scope,
         })
@@ -91,6 +95,10 @@ impl Palette {
         })
     }
 
+    pub fn lock_rate(&mut self) {
+        // Preserve the other row indices even for a queued click.
+        self.stale_rate = true;
+    }
     pub fn opened_while_recording(&self) -> bool {
         self.recording
     }
@@ -101,7 +109,10 @@ impl Palette {
         if self.failed || self.recording != recording {
             return None;
         }
-        self.matches(held).nth(index).map(|(_, _, a)| a)
+        self.matches(held)
+            .nth(index)
+            .map(|(_, _, a)| a)
+            .filter(|a| !self.stale_rate || *a != Action::Rate)
     }
     pub fn selection(&self, held: bool) -> usize {
         self.selected
@@ -165,10 +176,14 @@ impl Palette {
         }
         let selected_index = self.selection(held);
         let mut count = 0;
-        for (i, (key, name, _)) in self.matches(held).enumerate() {
+        for (i, (key, name, action)) in self.matches(held).enumerate() {
             let selected = i == selected_index;
             let mark = if selected { '▸' } else { ' ' };
             let row = y + 4 + i;
+            if action == Action::Rate && self.stale_rate {
+                s.text(x + 2, row, DIM, "Rate locked · reopen Commands");
+                continue;
+            }
             s.button(
                 x + 2,
                 row,

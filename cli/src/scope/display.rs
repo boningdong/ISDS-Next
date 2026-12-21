@@ -8,7 +8,24 @@ use isds_acquisition::trigger::Mode;
 
 pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
     let mut s = Screen::new(size);
-    if !s.usable() {
+    if v.session.is_some() && s.usable() {
+        s.h -= 2;
+        s = body(v, s, fps, true);
+        s.h += 2;
+        s.cells[s.w..].rotate_right(2 * s.w);
+        s.targets.shift_body(2);
+    } else {
+        let usable = s.usable();
+        s = body(v, s, fps, usable);
+    }
+    if let Some(state) = &v.session {
+        super::status::draw(&mut s, v, state);
+    }
+    s
+}
+
+fn body(v: &View, mut s: Screen, fps: Option<f64>, usable: bool) -> Screen {
+    if !usable {
         if s.h >= 2 {
             s.text(
                 0,
@@ -403,10 +420,18 @@ fn rail(s: &mut Screen, v: &View, status: &str) {
     }
     s.text(x, y + 4 * stride, DIM, "Level");
     level(s, v, x + 16, y + 4 * stride);
-    s.text(x, y + 5 * stride, DIM, "Pre-trigger");
+    if y + 6 * stride >= h - 1 && v.config.mode == Mode::Single {
+        arm(s, v, x, y + 5 * stride);
+    } else {
+        s.text(x, y + 5 * stride, DIM, "Pre-trigger");
+    }
     origin(s, v, x + 20, y + 5 * stride);
-    arm(s, v, x, y + 6 * stride);
-    retained(s, v, x, y + 7 * stride);
+    if y + 6 * stride < h - 1 {
+        arm(s, v, x, y + 6 * stride);
+    }
+    if y + 7 * stride < h - 1 {
+        retained(s, v, x, y + 7 * stride);
+    }
 }
 pub(super) fn context(s: &mut Screen, v: &View, x: usize, y: usize) {
     let Some(snap) = v.snapshot() else { return };
@@ -607,7 +632,7 @@ pub(super) fn rate(s: &mut Screen, v: &View, x: usize, y: usize) {
         s.text(x, y, DIM, &format!("{} {suffix}", a.settings.rate_hz));
         return;
     }
-    if v.library.recording() {
+    if !v.rate_available() {
         s.text(
             x,
             y,
@@ -892,7 +917,7 @@ fn help(s: &mut Screen, v: &View) {
             "Drag ▼ horizontally or T vertically. Click % to center.",
             "Frozen edits wait for resume, arm or mode change.",
             "Shown: retained capture settings. Blank span: no samples.",
-            "Readings cover all 16,000 samples. Clipping is unverified.",
+            "Readings cover the full capture. Clipping is unverified.",
             "fps counts live paints. MSa/s describes sample spacing.",
             "Overlay axis follows the trigger source.",
         ],

@@ -27,6 +27,23 @@ pub fn escape_pressed(event: &Event) -> bool {
     matches!(event, Event::Key(key) if key.kind == KeyEventKind::Press && key.code == KeyCode::Esc)
 }
 
+pub fn confirm(event: &Event) -> bool {
+    matches!(event,Event::Key(k) if k.kind == KeyEventKind::Press && matches!(k.code,KeyCode::Char('y'|'Y')) && !k.modifiers.intersects(KeyModifiers::CONTROL|KeyModifiers::ALT|KeyModifiers::SUPER))
+}
+
+pub fn small(v: &mut View, event: &Event) -> bool {
+    if v.palette.is_some() {
+        if escape_pressed(event) {
+            v.palette = None;
+        }
+        return interrupted(event);
+    }
+    if v.library.recording() && record_requested(event) {
+        v.library.requested = true;
+    }
+    exit_requested(event)
+}
+
 pub fn record_requested(event: &Event) -> bool {
     matches!(event, Event::Key(key) if key.kind == KeyEventKind::Press
         && matches!(key.code, KeyCode::Char('r' | 'R'))
@@ -35,6 +52,7 @@ pub fn record_requested(event: &Event) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    Reclaim,
     Play(bool),
     Open(u64),
     Seek { left: usize, last: usize },
@@ -70,6 +88,17 @@ pub enum Action {
 #[derive(Default)]
 pub struct Targets(Vec<(usize, usize, usize, Action)>);
 impl Targets {
+    pub fn shift_body(&mut self, rows: usize) {
+        for (_, y, _, action) in &mut self.0 {
+            if *y != 0 {
+                *y += rows;
+            }
+            if let Action::Voltage { top, last } = action {
+                *top += rows;
+                *last += rows;
+            }
+        }
+    }
     pub fn add(&mut self, x: usize, y: usize, len: usize, a: Action) {
         self.0.push((x, y, len, a))
     }
@@ -87,6 +116,19 @@ pub struct Input {
     drag: Option<Action>,
 }
 impl Input {
+    pub fn reclaim(&self, event: &Event) -> bool {
+        match event {
+            Event::Key(k) => {
+                k.kind == KeyEventKind::Press
+                    && k.modifiers == KeyModifiers::CONTROL
+                    && k.code == KeyCode::Char('g')
+            }
+            Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
+                self.targets.at(m.column.into(), m.row.into()) == Some(Action::Reclaim)
+            }
+            _ => false,
+        }
+    }
     pub fn event(&mut self, v: &mut View, event: Event) -> bool {
         use MouseEventKind::*;
         match event {
@@ -237,7 +279,8 @@ impl View {
             Action::Layout(layout) => self.layout = layout,
             Action::Cycle => self.layout = self.layout.next(),
             Action::Overlay => self.overlay = !self.overlay,
-            Action::Rate if !self.library.recording() => {
+            Action::Rate if self.rate_available() => {
+                self.notice = None;
                 let current = self
                     .rates
                     .iter()

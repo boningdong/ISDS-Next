@@ -63,6 +63,8 @@ def check_key(master, slave, child, output, key):
         # One step changes 200 to 500; a duplicate would show 1000.
         read_until(master, output, "500 µs/div".encode())
         os.write(master, b"q")
+    read_until(master, output, b"End shared session?")
+    os.write(master, b"Y")
 
 
 def trial(binary, master, slave, key):
@@ -114,6 +116,7 @@ def main():
     binary = args.binary.resolve(strict=True)
     signal.signal(signal.SIGALRM, expired)
     with tempfile.TemporaryDirectory() as home:
+        home = str(Path(home).resolve())
         os.environ.update(HOME=home, TERM="xterm-256color")
         os.environ.pop("NO_COLOR", None)
         os.chdir(home)
@@ -127,7 +130,7 @@ def main():
         finally:
             os.close(master)
             os.close(slave)
-        if os.listdir(home):
+        if os.listdir(home) != [".isds"] or os.listdir(Path(home) / ".isds") != ["simulator.lock"]:
             raise AssertionError("scope created files")
 
 

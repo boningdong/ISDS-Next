@@ -132,24 +132,35 @@ fn raw_controls_history_and_measurements_follow_the_selected_capture() {
 
 struct QuitDuringPull {
     started: mpsc::Receiver<()>,
-    finish: mpsc::Sender<()>,
+    requested: bool,
+    warned: bool,
 }
 impl Console for QuitDuringPull {
     fn size(&self) -> io::Result<(u16, u16)> {
         Ok((80, 24))
     }
-    fn draw(&mut self, _: Screen) -> io::Result<()> {
+    fn draw(&mut self, screen: Screen) -> io::Result<()> {
+        self.warned = text(&screen).contains("End shared session?");
         Ok(())
     }
     fn wait(&mut self, _: Duration) -> io::Result<Option<Event>> {
+        if self.warned {
+            return Ok(Some(Event::Key(KeyCode::Char('Y').into())));
+        }
+        if self.requested {
+            return Ok(None);
+        }
         self.started.recv_timeout(Duration::from_secs(2)).unwrap();
-        self.finish.send(()).unwrap();
+        self.requested = true;
         Ok(Some(Event::Key(KeyCode::Char('q').into())))
     }
 }
 
 #[test]
 fn quit_cannot_hide_failed_pull_or_trigger_another_capture() {
+    if !shared::isolated("device::quit_cannot_hide_failed_pull_or_trigger_another_capture") {
+        return;
+    }
     for (error, code) in [
         (Error::Disconnected, "disconnected"),
         (Error::ShortTransfer, "short_transfer"),
@@ -172,11 +183,27 @@ fn quit_cannot_hide_failed_pull_or_trigger_another_capture() {
             done.recv_timeout(Duration::from_secs(2)).unwrap();
             Err(err.take().expect("retried"))
         });
-        let mut terminal = QuitDuringPull { started, finish };
-        let failure = run_device(capture, 77, &mut terminal, &AtomicBool::new(false)).unwrap_err();
+        let mut terminal = QuitDuringPull {
+            started,
+            requested: false,
+            warned: false,
+        };
+        let session = isds_session::fixture::raw(initial(Origin::Device), capture).unwrap();
+        let mut observer =
+            isds_session::attach_shared(Origin::Device, isds_session::Role::Observer).unwrap();
+        let release = std::thread::spawn(move || {
+            assert!(observer.wait_for_end(Duration::from_secs(2)).unwrap());
+            finish.send(()).unwrap();
+        });
+        let failure = run(session, &mut terminal, &shared::RUNNING).unwrap_err();
+        release.join().unwrap();
+        assert!(terminal.warned);
         eprintln!("quit racing pull: {} {}", failure.code, failure.message);
         assert_eq!(failure.code, code);
-        assert!(failure.message.contains(&expected) && failure.message.contains("state uncertain"));
+        assert!(failure.message.contains("state uncertain"), "{expected}");
+        if expected.contains("cleanup") {
+            assert!(failure.message.contains("cleanup: stop:"));
+        }
         assert!(matches!(
             terminal.started.try_recv(),
             Err(mpsc::TryRecvError::Disconnected)

@@ -14,11 +14,16 @@ fn duration(time: Duration) -> String {
 
 pub fn button(s: &mut Screen, library: &Library) -> usize {
     let label = match &library.active {
+        Some(_) if library.stopping => " Stopping… ".into(),
         Some((_, start)) => format!(" R ■ Stop {} ", duration(start.elapsed())),
         None => " R ● Record ".into(),
     };
     let x = s.w - label.chars().count();
-    s.button(x, 0, RED, &label, Action::Record);
+    if library.stopping {
+        s.text(x, 0, RED, &label)
+    } else {
+        s.button(x, 0, RED, &label, Action::Record);
+    }
     x
 }
 
@@ -104,13 +109,17 @@ pub fn draw(s: &mut Screen, library: &Library) {
             y,
             RED,
             &format!(
-                "● Capture {:02}    {}    {} MSa/s",
+                "● Capture {:02}    {}    Start: {} MSa/s",
                 capture.number,
                 duration(start.elapsed()),
                 capture.rate_hz / 1_000_000
             ),
         );
-        s.button(s.w - x - 16, y, RED, " Stop recording ", Action::Record);
+        if library.stopping {
+            s.text(s.w - x - 16, y, RED, "Stopping…")
+        } else {
+            s.button(s.w - x - 16, y, RED, " Stop recording ", Action::Record);
+        }
         s.text(x + 2, y + 1, TEXT, &capture.path);
         y += 3;
     } else if !errors.is_empty() {
@@ -141,11 +150,15 @@ pub fn draw(s: &mut Screen, library: &Library) {
             s.put(x, y, TRACE[1], '▸');
         }
         let title = format!("Capture {:02}    {}", c.number, duration(saved.elapsed));
-        let details = format!(
-            "{:2} MSa/s   {} frames",
-            c.rate_hz / 1_000_000,
-            saved.frames
-        );
+        let details = if c.rate_hz == 0 {
+            format!("Mixed rates   {} frames", saved.frames)
+        } else {
+            format!(
+                "{:2} MSa/s   {} frames",
+                c.rate_hz / 1_000_000,
+                saved.frames
+            )
+        };
         s.text(x + 1, y, TEXT, &title);
         let column = if title.len() > 27 || details.len() + 40 > s.w - 2 * x {
             s.text(x + 1, y + 2, TEXT, &details);

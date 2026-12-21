@@ -1,142 +1,26 @@
-//! The worker appends before Stream can replace an unread delivery.
-use super::{Failure, Settings, Source, combine};
-use isds_acquisition::{Capabilities, Frame, SourceError};
+//! The observer saves every exact capture before replacing its display slot.
+use super::Failure;
+use crate::record::{PROGRESS_LIMIT, healthy, next_exact};
 use isds_recording::{Destination, FileError};
+use isds_session::{Identity, Role, attach_shared};
 use std::{
     sync::{
-        Arc, LockResult, Mutex, MutexGuard,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
 #[cfg(test)]
 mod tests;
 
-#[derive(Default)]
-struct Interval {
-    #[cfg(test)]
-    write_delay: Duration,
-    file: Option<Destination>,
-    frames: u64,
-    failure: Option<Failure>,
-}
-
-impl Interval {
-    fn abort(mut self) -> Result<(), Failure> {
-        let result = self.failure.take().map_or(Ok(()), Err);
-        let cleanup = self
-            .file
-            .map_or(Ok(()), |file| file.abort().map_err(Into::into));
-        combine(result, cleanup)
-    }
-}
-
-#[derive(Default)]
-struct Shared {
-    transition: Mutex<()>,
-    interval: Mutex<Interval>,
-    failed: AtomicBool,
-}
-
-#[derive(Clone, Default)]
-pub struct Recorder(Arc<Shared>);
-
-struct RecordingSource<S> {
-    source: S,
-    recorder: Recorder,
-}
-
-impl<S: Source> Source for RecordingSource<S> {
-    fn capabilities(&self) -> Capabilities<'_> {
-        self.source.capabilities()
-    }
-    fn start(&mut self, settings: Settings) -> Result<(), SourceError> {
-        self.source.start(settings)
-    }
-    fn configure(&mut self, settings: Settings) -> Result<(), SourceError> {
-        if self.recorder.boundary().unwrap().file.is_some() {
-            return Err(SourceError::UnsupportedRate);
-        }
-        self.source.configure(settings)
-    }
-    fn stop(&mut self) -> Result<(), SourceError> {
-        self.source.stop()
-    }
-    fn pull(&mut self) -> Result<Frame, SourceError> {
-        // Serialize arm/detach with a whole pull, including its failure.
-        // No stream command or display lock may be awaited under this guard.
-        let mut interval = self.recorder.boundary().unwrap();
-        let result = self.source.pull();
-        #[cfg(test)]
-        if !interval.write_delay.is_zero() {
-            std::thread::sleep(interval.write_delay);
-        }
-        if interval.failure.is_none()
-            && let Some(file) = &mut interval.file
-        {
-            let write = match &result {
-                Err(_) => Err(incomplete("source failed")),
-                Ok(frame) => file.append(frame).map_err(Failure::from),
-            };
-            match write {
-                Ok(()) => interval.frames += 1,
-                Err(e) => {
-                    interval.failure = Some(e);
-                    self.recorder.0.failed.store(true, Ordering::Release);
-                }
-            }
-        }
-        result
-    }
-}
-
 fn incomplete(reason: &str) -> Failure {
     Failure::new(
         "recording_incomplete",
         format!("Recording not saved: {reason}"),
     )
-}
-
-impl Recorder {
-    fn boundary(&self) -> LockResult<MutexGuard<'_, Interval>> {
-        // Hold the entrance only while acquiring the interval. A waiting Stop
-        // can then block the next pull even when a fast worker never sleeps.
-        let _entrance = self.0.transition.lock().unwrap();
-        self.0.interval.lock()
-    }
-
-    pub fn wrap<S: Source + Send>(&self, source: S) -> impl Source + Send + use<S> {
-        RecordingSource {
-            source,
-            recorder: self.clone(),
-        }
-    }
-
-    fn arm(&self, file: Destination) -> Result<Instant, Failure> {
-        let Ok(mut slot) = self.boundary() else {
-            let failure = incomplete("worker failed");
-            return Err(match file.abort() {
-                Ok(()) => failure,
-                Err(e) => failure.with_cleanup(e.into()),
-            });
-        };
-        slot.file = Some(file);
-        Ok(Instant::now())
-    }
-
-    fn detach(&self) -> Interval {
-        let result = self.boundary();
-        self.0.failed.store(false, Ordering::Release);
-        match result {
-            Ok(mut slot) => std::mem::take(&mut *slot),
-            Err(poison) => {
-                let mut interval = std::mem::take(&mut *poison.into_inner());
-                interval.failure = Some(incomplete("worker failed"));
-                interval
-            }
-        }
-    }
 }
 
 pub struct Capture {
@@ -158,8 +42,188 @@ pub struct Library {
     pub offset: usize,
     pub selected: usize,
     pub requested: bool,
+    pub stopping: bool,
     pub failure: Option<Failure>,
     sequence: u64,
+    worker: Option<Worker>,
+}
+
+#[derive(Clone, Copy)]
+enum End {
+    Stop,
+    Quit,
+    Abort,
+}
+
+#[derive(Default)]
+struct Output {
+    latest: Mutex<Option<isds_session::Capture>>,
+    cancel: AtomicBool,
+}
+
+struct Worker {
+    output: Arc<Output>,
+    end: mpsc::Sender<End>,
+    handle: Option<JoinHandle<Result<Completion, Failure>>>,
+}
+
+struct Interval {
+    file: Destination,
+    frames: u64,
+    rate: Option<u32>,
+    mixed: bool,
+}
+
+enum Completion {
+    Drained(Interval),
+    Finished(Saved, Result<u64, FileError>),
+}
+
+impl Interval {
+    fn abort(self, failure: Failure) -> Failure {
+        match self.file.abort() {
+            Ok(()) => failure,
+            Err(e) => failure.with_cleanup(e.into()),
+        }
+    }
+
+    fn drain(
+        &mut self,
+        id: Identity,
+        commands: mpsc::Receiver<End>,
+        output: &Output,
+        interrupt: &AtomicBool,
+    ) -> Result<End, Failure> {
+        let mut client = attach_shared(id.source, Role::Observer)?;
+        if client.identity() != id {
+            return Err(incomplete("session changed"));
+        }
+        let state = client.inspect()?;
+        healthy(state.fault)?;
+        let mut number = state.latest;
+        let mut progress = Instant::now();
+        let mut boundary = None;
+        #[cfg(test)]
+        eprintln!("record after {number}");
+        loop {
+            if output.cancel.load(Ordering::Acquire) || interrupt.load(Ordering::Relaxed) {
+                return Err(incomplete("interrupted"));
+            }
+            if boundary.is_none()
+                && let Ok(command) = commands.try_recv()
+            {
+                if matches!(command, End::Abort) {
+                    return Err(incomplete("interrupted"));
+                }
+                let state = client.inspect()?;
+                healthy(state.fault)?;
+                boundary = Some((state.latest, command));
+            }
+            if let Some((last, end)) = boundary
+                && number == last
+            {
+                if self.frames == 0 {
+                    return Err(incomplete("no frames yet"));
+                }
+                healthy(client.inspect()?.fault)?;
+                #[cfg(test)]
+                eprintln!("record through {number}, {} frames", self.frames);
+                return Ok(end);
+            }
+            let Some((next, capture)) = next_exact(number, progress, PROGRESS_LIMIT, |n| {
+                client.exact(id.capture_id(n))
+            })?
+            else {
+                continue;
+            };
+            #[cfg(test)]
+            tests::before_append(self.frames)?;
+            self.file.append(&capture.frame)?;
+            self.frames += 1;
+            let rate = capture.frame.metadata().requested.rate_hz;
+            self.mixed |= *self.rate.get_or_insert(rate) != rate;
+            number = next;
+            progress = Instant::now();
+            // Never hold the slot across IPC, a disk write or finalization.
+            *output.latest.lock().unwrap() = Some(capture);
+        }
+    }
+}
+
+impl Worker {
+    fn start(
+        id: Identity,
+        number: u64,
+        path: String,
+        start: Instant,
+        interrupt: &'static AtomicBool,
+    ) -> Result<Self, Failure> {
+        let output = Arc::new(Output::default());
+        let sink = output.clone();
+        let (end, commands) = mpsc::channel();
+        let handle = thread::Builder::new()
+            .name("scope-record".into())
+            .spawn(move || {
+                let file = Destination::begin(&path)?;
+                let mut interval = Interval {
+                    file,
+                    frames: 0,
+                    rate: None,
+                    mixed: false,
+                };
+                match interval.drain(id, commands, &sink, interrupt) {
+                    Err(error) => Err(interval.abort(error)),
+                    Ok(_)
+                        if interrupt.load(Ordering::Relaxed)
+                            || sink.cancel.load(Ordering::Acquire) =>
+                    {
+                        Err(interval.abort(incomplete("interrupted")))
+                    }
+                    Ok(End::Quit) => Ok(Completion::Drained(interval)),
+                    Ok(End::Stop) => {
+                        let capture = Capture {
+                            number,
+                            path,
+                            rate_hz: if interval.mixed {
+                                0
+                            } else {
+                                interval.rate.unwrap_or_default()
+                            },
+                        };
+                        let saved = Saved {
+                            capture,
+                            elapsed: start.elapsed(),
+                            frames: interval.frames,
+                        };
+                        Ok(Completion::Finished(saved, interval.file.finish()))
+                    }
+                    Ok(End::Abort) => Err(interval.abort(incomplete("interrupted"))),
+                }
+            })
+            .map_err(|e| incomplete(&e.to_string()))?;
+        Ok(Self {
+            output,
+            end,
+            handle: Some(handle),
+        })
+    }
+
+    fn join(mut self) -> Result<Completion, Failure> {
+        self.handle
+            .take()
+            .unwrap()
+            .join()
+            .map_err(|_| incomplete("writer panicked"))?
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.take() {
+            self.output.cancel.store(true, Ordering::Release);
+            let _ = handle.join();
+        }
+    }
 }
 
 impl Library {
@@ -167,46 +231,58 @@ impl Library {
         self.active.is_some()
     }
 
-    pub fn check(&mut self, recorder: &Recorder) {
-        if self.recording() && recorder.0.failed.load(Ordering::Acquire) {
-            self.active = None;
-            self.failure = recorder.detach().abort().err();
+    pub fn take_capture(&self) -> Option<isds_session::Capture> {
+        self.worker.as_ref()?.output.latest.lock().unwrap().take()
+    }
+
+    pub fn check(&mut self) -> bool {
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(|w| w.handle.as_ref().unwrap().is_finished())
+        {
+            self.failure = self.complete().err();
+            return true;
         }
+        false
     }
 
     pub fn toggle(
         &mut self,
-        recorder: &Recorder,
-        session: u64,
-        active: Settings,
-        requested: Settings,
-        stop: &AtomicBool,
+        id: Identity,
+        rate_hz: u32,
+        pending: bool,
+        interrupt: &'static AtomicBool,
     ) {
+        if self.stopping {
+            return;
+        }
         self.offset = 0;
         self.selected = 0;
-        self.failure = if self.recording() {
-            self.close(recorder, true, stop)
-        } else if active != requested {
-            Err(incomplete("resume to apply the pending rate first"))
+        if let Some(worker) = &self.worker {
+            self.stopping = true;
+            let _ = worker.end.send(End::Stop);
+        } else if pending {
+            self.failure = Some(incomplete("resume to apply the pending rate first"));
         } else {
-            self.begin(recorder, session, active.rate_hz)
+            self.failure = self.begin(id, rate_hz, interrupt).err();
         }
-        .err();
     }
 
-    fn begin(&mut self, recorder: &Recorder, session: u64, rate_hz: u32) -> Result<(), Failure> {
+    fn begin(
+        &mut self,
+        id: Identity,
+        rate_hz: u32,
+        interrupt: &'static AtomicBool,
+    ) -> Result<(), Failure> {
         self.sequence = self
             .sequence
             .checked_add(1)
             .ok_or_else(|| incomplete("session limit"))?;
         let number = self.sequence;
-        let path = format!("./capture-{session:016x}-{number:02}.isds");
-        let file = Destination::begin(&path).map_err(|e| {
-            let mut failure = Failure::from(e);
-            failure.message = format!("{path}: {}", failure.message);
-            failure
-        })?;
-        let start = recorder.arm(file)?;
+        let path = format!("./capture-{:016x}-{number:02}.isds", id.instance);
+        let start = Instant::now();
+        self.worker = Some(Worker::start(id, number, path.clone(), start, interrupt)?);
         self.active = Some((
             Capture {
                 number,
@@ -218,38 +294,26 @@ impl Library {
         Ok(())
     }
 
-    pub fn close(
-        &mut self,
-        recorder: &Recorder,
-        healthy: bool,
-        stop: &AtomicBool,
-    ) -> Result<(), Failure> {
-        let Some((capture, start)) = self.active.take() else {
-            return self.failure.take().map_or(Ok(()), Err);
-        };
-        let mut interval = recorder.detach();
-        let elapsed = start.elapsed();
-        if interval.failure.is_some() {
-            return interval.abort();
+    fn complete(&mut self) -> Result<Option<Interval>, Failure> {
+        self.active = None;
+        self.stopping = false;
+        match self.worker.take().unwrap().join()? {
+            Completion::Drained(interval) => Ok(Some(interval)),
+            Completion::Finished(saved, result) => self.publish(saved, result).map(|_| None),
         }
-        if !healthy || stop.load(Ordering::Relaxed) || interval.frames == 0 {
-            let reason = if !healthy || stop.load(Ordering::Relaxed) {
-                "interrupted"
-            } else {
-                "no frames yet"
-            };
-            return combine(Err(incomplete(reason)), interval.abort());
-        }
-        let file = interval
-            .file
-            .take()
-            .ok_or_else(|| incomplete("writer unavailable"))?;
-        let saved = Saved {
-            capture,
-            elapsed,
-            frames: interval.frames,
+    }
+
+    pub(super) fn close(&mut self, healthy: bool) -> Result<Option<Pending>, Failure> {
+        let Some(worker) = &self.worker else {
+            return self.failure.take().map_or(Ok(None), Err);
         };
-        self.publish(saved, file.finish())
+        if !healthy {
+            worker.output.cancel.store(true, Ordering::Release);
+        }
+        let _ = worker
+            .end
+            .send(if healthy { End::Quit } else { End::Abort });
+        self.complete().map(|result| result.map(Pending))
     }
 
     fn publish(&mut self, saved: Saved, result: Result<u64, FileError>) -> Result<(), Failure> {
@@ -264,5 +328,16 @@ impl Library {
             self.saved.push(saved);
         }
         result.map(drop).map_err(Into::into)
+    }
+}
+
+/// Only normal quit defers publication until after the owner's shutdown report.
+pub(super) struct Pending(Interval);
+impl Pending {
+    pub fn finish(self, healthy: bool) -> Result<(), Failure> {
+        if !healthy {
+            return Err(self.0.abort(incomplete("interrupted")));
+        }
+        self.0.file.finish().map(drop).map_err(Into::into)
     }
 }

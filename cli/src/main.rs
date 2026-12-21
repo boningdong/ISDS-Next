@@ -11,9 +11,8 @@ mod text;
 
 use arguments::{Backend, Context};
 use failure::Failure;
-use isds_device::Error;
 #[cfg(test)]
-use isds_device::{Capabilities, CaptureSettings, RawCapture};
+use isds_device::{Capabilities, CaptureSettings, Error, RawCapture};
 use operation::Output;
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -33,7 +32,7 @@ fn run(
         args,
         |request, source| operation::execute(&request, source, identify, capture),
         |_, _| panic!("unexpected recording"),
-        || panic!("unexpected device owner"),
+        |_, _| panic!("unexpected session"),
     )
 }
 
@@ -41,14 +40,17 @@ fn dispatch(
     args: &[String],
     operation: impl FnOnce(arguments::Request, Option<Backend>) -> Result<Output, Failure>,
     record: impl FnOnce(arguments::Request, Backend) -> Result<Output, Failure>,
-    owner: impl FnOnce() -> Result<scope::Capture, Error>,
+    starter: impl FnOnce(
+        isds_session::Source,
+        isds_acquisition::Settings,
+    ) -> Result<scope::Session, Failure>,
 ) -> Response {
     let context = Context::inspect(args);
     let result = context
         .parse(args)
         .and_then(|request| match (request.command, context.source) {
             (arguments::Command::Scope, Some(source)) => {
-                scope::execute(source, request.input, owner)
+                scope::execute(source, request.input, starter)
             }
             (arguments::Command::Record, Some(source)) => record(request, source),
             _ => operation(request, context.source),
@@ -98,9 +100,12 @@ fn main() -> ExitCode {
         .map(|arg| arg.into_string().unwrap_or_default())
         .collect::<Vec<_>>();
     report(
-        dispatch(&args, live::execute, record::execute, || {
-            let mut owner = isds_device::CaptureOwner::acquire()?;
-            Ok(Box::new(move |settings| owner.capture(settings)))
+        dispatch(&args, live::execute, record::execute, |source, settings| {
+            Ok(isds_session::start_shared(
+                source,
+                settings,
+                isds_session::Role::Operator,
+            )?)
         }),
         std::io::stdout().lock(),
         std::io::stderr(),

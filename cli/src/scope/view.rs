@@ -1,6 +1,6 @@
 use super::{Failure, SETTINGS};
 use isds_acquisition::{
-    Continuity, Delivery, Frame, Samples, Settings, Stream,
+    Continuity, Delivery, Frame, Samples, Settings,
     trigger::{Config, Decision, Edge, Event, Mode, Trigger},
 };
 use isds_analysis::{Clipping, Measurement, measure};
@@ -103,7 +103,7 @@ impl Snapshot {
         // Prefer an edge with pre-trigger history without changing Single's decision.
         let event = match first {
             Some(hit) => detector
-                .find_in_frame(&frame, settings.samples_per_channel / 2 - 1)
+                .find_in_frame(&frame, (settings.samples_per_channel / 2).saturating_sub(1))
                 .map_err(trigger_error)?
                 .or(Some(hit)),
             None => None,
@@ -193,6 +193,10 @@ pub enum Tab {
 pub const SPANS_KHZ: [usize; 3] = [10, 25, 50];
 
 pub struct View {
+    pub session: Option<isds_session::Snapshot>,
+    pub owner: bool,
+    pub notice: Option<&'static str>,
+    pub confirming: bool,
     pub device: bool,
     pub player: Option<super::playback::Player>,
     pub offline: bool,
@@ -228,6 +232,10 @@ impl View {
     }
     pub fn new(rates: &[u32]) -> Self {
         Self {
+            session: None,
+            owner: false,
+            notice: None,
+            confirming: false,
             device: false,
             player: None,
             offline: false,
@@ -272,6 +280,14 @@ impl View {
     }
     pub fn adjustable(&self) -> bool {
         !self.device && self.player.is_none()
+    }
+    pub fn rate_available(&self) -> bool {
+        self.adjustable()
+            && !self.library.recording()
+            && self
+                .session
+                .as_ref()
+                .is_none_or(|state| state.controller == 0 && !state.pending)
     }
     pub fn indexed(&self) -> bool {
         self.snapshot()
@@ -369,17 +385,32 @@ impl View {
     pub fn accept(&mut self, frame: Frame) -> Result<(), Failure> {
         self.deliver(Delivery { frame, skipped: 0 })
     }
-    pub fn configure(&mut self, stream: &mut Stream, active: &mut Settings) -> Result<(), Failure> {
-        if !self.held && !self.library.recording() && self.settings != *active {
-            stream
-                .configure(self.settings)
-                .map_err(super::stream_error)?;
-            self.detector.reset_adjacency();
-            self.waiting = false;
-            self.resuming = true;
-            *active = self.settings;
+    pub fn update_session(&mut self, state: isds_session::Snapshot) {
+        // A draft is valid only for the epoch and revision on which it was made.
+        if self
+            .session
+            .as_ref()
+            .is_none_or(|old| old.revision != state.revision || old.epoch != state.epoch)
+        {
+            if let Some(old) = &self.session
+                && self.settings != old.settings()
+            {
+                self.notice = Some("Rate draft cancelled");
+            }
+            self.settings = state.settings();
+            if let Some(p) = &mut self.palette {
+                p.lock_rate();
+            }
         }
-        Ok(())
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|old| old.revision != state.revision)
+        {
+            self.detector.reset_adjacency();
+            self.resuming = !self.held;
+        }
+        self.session = Some(state);
     }
 }
 

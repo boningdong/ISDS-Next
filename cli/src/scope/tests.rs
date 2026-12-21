@@ -1,7 +1,8 @@
 use super::*;
 use cells::Screen;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use isds_acquisition::{Continuity, Frame, Samples};
+use isds_acquisition::{Continuity, Frame, Samples, Simulator, Source};
+use isds_device::{CaptureSettings, DeviceSource, Error, RawCapture};
 mod controls;
 mod device;
 mod layouts;
@@ -9,6 +10,7 @@ mod palette;
 mod playback;
 mod pty;
 mod recordings;
+mod shared;
 mod tabs;
 
 fn fixture() -> Frame {
