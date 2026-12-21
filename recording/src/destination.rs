@@ -1,0 +1,143 @@
+use crate::{Error, Frame, Writer};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug)]
+pub enum FileError {
+    Exists,
+    Write(Error),
+    /// A failed unlink leaves a staging path. The destination may already be committed.
+    Cleanup {
+        primary: Option<Box<FileError>>,
+        staging: PathBuf,
+        committed: Option<PathBuf>,
+        error: io::Error,
+    },
+}
+
+impl From<io::Error> for FileError {
+    fn from(error: io::Error) -> Self {
+        Self::Write(Error::Io(error))
+    }
+}
+
+/// Single-use recording in a trusted directory. Call `abort` to observe cleanup errors.
+pub struct Destination {
+    writer: Writer<File>,
+    paths: Paths,
+}
+
+struct Paths {
+    staging: PathBuf,
+    destination: PathBuf,
+    remove_on_drop: bool,
+}
+
+impl Drop for Paths {
+    fn drop(&mut self) {
+        if self.remove_on_drop {
+            let _ = fs::remove_file(&self.staging);
+        }
+    }
+}
+
+impl Paths {
+    fn cleanup<T>(
+        mut self,
+        result: Result<T, FileError>,
+        committed: bool,
+        unlink: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> Result<T, FileError> {
+        self.remove_on_drop = false;
+        match unlink(&self.staging) {
+            Ok(()) => result,
+            Err(error) => Err(FileError::Cleanup {
+                primary: result.err().map(Box::new),
+                staging: self.staging.clone(),
+                committed: committed.then(|| self.destination.clone()),
+                error,
+            }),
+        }
+    }
+
+    fn publish(
+        &self,
+        file: File,
+        sync: impl FnOnce(&File) -> io::Result<()>,
+    ) -> Result<(), FileError> {
+        sync(&file)?;
+        drop(file);
+        fs::hard_link(&self.staging, &self.destination).map_err(|error| {
+            if error.kind() == ErrorKind::AlreadyExists {
+                FileError::Exists
+            } else {
+                error.into()
+            }
+        })
+    }
+}
+
+impl Destination {
+    pub fn begin(path: impl AsRef<Path>) -> Result<Self, FileError> {
+        let destination = std::path::absolute(path)?;
+        match destination.symlink_metadata() {
+            Ok(_) => return Err(FileError::Exists),
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        let nonce =
+            getrandom::u64().map_err(|_| io::Error::other("cannot allocate staging name"))?;
+        let staging = destination.with_file_name(format!(".isds-{nonce:016x}.partial"));
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.create_new(true).write(true).open(&staging)?;
+        let paths = Paths {
+            staging,
+            destination,
+            remove_on_drop: true,
+        };
+        match Writer::begin(file) {
+            Ok(writer) => Ok(Self { writer, paths }),
+            Err(e) => paths.cleanup(Err(FileError::Write(e)), false, |p| fs::remove_file(p)),
+        }
+    }
+
+    pub fn append(&mut self, frame: &Frame) -> Result<(), Error> {
+        self.writer.append(frame)
+    }
+
+    pub fn abort(self) -> Result<(), FileError> {
+        drop(self.writer);
+        self.paths.cleanup(Ok(()), false, |p| fs::remove_file(p))
+    }
+
+    /// The hard link is the commit point. A later cleanup error reports the committed path.
+    pub fn finish(self) -> Result<u64, FileError> {
+        self.finalize(File::sync_all, |p| fs::remove_file(p))
+    }
+
+    fn finalize(
+        self,
+        sync: impl FnOnce(&File) -> io::Result<()>,
+        unlink: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> Result<u64, FileError> {
+        let result = self
+            .writer
+            .finish()
+            .map_err(FileError::Write)
+            .and_then(|(file, count)| {
+                self.paths.publish(file, sync)?;
+                Ok(count)
+            });
+        let committed = result.is_ok();
+        self.paths.cleanup(result, committed, unlink)
+    }
+}
+
+#[cfg(test)]
+mod tests;

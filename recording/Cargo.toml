@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+getrandom = "0.3"
 isds-acquisition = { path = "../acquisition" }
 
 [dev-dependencies]

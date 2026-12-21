@@ -1,7 +1,10 @@
 //! Sequential full-resolution recordings. See docs/recording.md for the v1 layout.
 mod decode;
+mod destination;
 mod encode;
 mod record;
+
+pub use destination::{Destination, FileError};
 
 use isds_acquisition::{CaptureId, Frame};
 use std::io::{self, Read, Write};
