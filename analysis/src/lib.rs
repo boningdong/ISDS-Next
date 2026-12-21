@@ -10,9 +10,11 @@
 //! assert_eq!(result.statistics.peak_to_peak, 3.3);
 //! assert_eq!(result.pulse.unwrap().duty, 0.4);
 //! ```
+mod arithmetic;
 mod cursor;
 mod pulse;
 mod selection;
+pub use arithmetic::{DerivedTrace, DerivedUnit, Operation, channel_math};
 pub use cursor::{CursorDifference, Reciprocal, cursor_difference};
 pub use pulse::{Pulse, PulseUnavailable};
 pub use selection::{AnalysisError, Input};

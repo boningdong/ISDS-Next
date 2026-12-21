@@ -145,6 +145,15 @@ Both endpoints must belong to one continuous span with confirmed timing and volt
 Invalid selections, known clipping, raw codes and numeric overflow return errors.
 Unknown clipping remains visible in the returned input.
 
+### Channel arithmetic
+
+[`channel_math`](analysis/src/arithmetic.rs) takes one frame, left and right `Input` values, a half-open sample range and an `Operation`.
+The same timing, voltage and clipping requirements apply to both inputs as for cursors.
+The result preserves each input's clipping evidence, the capture ID, applied rate and original range.
+`DerivedTrace::unit()` returns volts for addition and subtraction, squared volts for multiplication and a dimensionless ratio for division.
+Subtraction and division use the left input first.
+Either sign of zero in the divisor or a nonfinite result rejects the whole trace and identifies the first offending frame-local index.
+
 ## Identify on Apple Silicon macOS
 
 Use a normal user account with Xcode Command Line Tools, Rust 1.89 or later, `pkg-config` and libusb 1.0 (tested with 1.0.30).

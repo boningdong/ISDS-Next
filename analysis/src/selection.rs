@@ -15,6 +15,8 @@ pub enum AnalysisError {
     RawCodes { channel: u8 },
     UnknownContinuity,
     UnconfirmedClock,
+    DivisionByZero { index: usize },
+    ArithmeticOverflow { index: usize },
 }
 
 pub(crate) fn select<'a>(
