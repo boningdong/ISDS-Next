@@ -1,0 +1,299 @@
+use super::*;
+use crate::scope::input::{Action, Input};
+use crossterm::event::{Event, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
+use isds_acquisition::{
+    Delivery,
+    trigger::{Edge, Mode},
+};
+
+fn chars(v: &mut View, seq: &str) {
+    for c in seq.chars() {
+        key(v, KeyCode::Char(c))
+    }
+}
+
+#[test]
+fn advertised_frequencies_and_reserved_keys_are_independent() {
+    for rates in [&[1, 4, 8, 16, 48][..], &[1, 16][..], &[1][..]] {
+        let hz = rates.iter().map(|r| r * 1_000_000).collect::<Vec<_>>();
+        let mut v = View::new(&hz);
+        for expected in hz.iter().cycle().skip(1).take(hz.len()) {
+            chars(&mut v, "f");
+            assert_eq!(v.settings.rate_hz, *expected);
+            for c in ['r', 'R'] {
+                for m in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
+                    assert!(!v.key(KeyEvent::new(KeyCode::Char(c), m)));
+                    assert_eq!(v.settings.rate_hz, *expected)
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn modifiers_releases_and_modal_keys_cannot_change_unrelated_controls() {
+    let mut v = View::default();
+    let mut input = Input::default();
+    for (c, m) in [
+        ('=', KeyModifiers::SHIFT),
+        ('-', KeyModifiers::SHIFT),
+        ('+', KeyModifiers::NONE),
+        ('_', KeyModifiers::NONE),
+    ] {
+        v.key(KeyEvent::new(KeyCode::Char(c), m));
+        assert_eq!(v.time_us(), 200);
+        assert_eq!(v.lanes[0].volts(), if "+=".contains(c) { 2. } else { 1. });
+    }
+    for m in [
+        KeyModifiers::CONTROL,
+        KeyModifiers::SUPER,
+        KeyModifiers::ALT,
+    ] {
+        assert!(!v.key(KeyEvent::new(KeyCode::Char('f'), m)))
+    }
+    let mut release = KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE);
+    release.kind = KeyEventKind::Release;
+    input.event(&mut v, Event::Key(release));
+    chars(&mut v, "?fgt2?");
+    chars(&mut v, "e--.f");
+    let edit = display::render(&v, (80, 24), None);
+    assert!(text(&edit).contains("Enter a decimal"));
+    assert!(!text(&edit).contains("V/div    ? Help"));
+    assert_eq!(edit.targets.at(2, 23), None);
+    key(&mut v, KeyCode::Enter);
+    assert!(v.edit.is_some());
+    key(&mut v, KeyCode::Esc);
+    for bad in ["e1x2", "e123456789", "e1e3", "eNaN"] {
+        chars(&mut v, bad);
+        key(&mut v, KeyCode::Enter);
+        assert!(v.edit.is_some());
+        key(&mut v, KeyCode::Esc);
+    }
+    assert_eq!(
+        (v.settings, v.config.level_v, v.target),
+        (SETTINGS, 1.65, 0)
+    );
+    for (seq, level) in [("e-123", -10.), ("e99", 10.), ("e1.237", 1.24)] {
+        chars(&mut v, seq);
+        key(&mut v, KeyCode::Enter);
+        assert_eq!(v.config.level_v, level);
+    }
+    for (k, p) in [(KeyCode::Right, 100), (KeyCode::Left, 0)] {
+        for _ in 0..80 {
+            key(&mut v, k)
+        }
+        assert_eq!(v.percent, p)
+    }
+    chars(&mut v, "0");
+    assert_eq!(v.percent, 50);
+}
+
+fn pointer(kind: MouseEventKind, x: u16, y: u16) -> Event {
+    Event::Mouse(MouseEvent {
+        kind,
+        column: x,
+        row: y,
+        modifiers: KeyModifiers::NONE,
+    })
+}
+
+#[test]
+fn painted_lane_buttons_do_not_steal_keyboard_focus_and_drag_uses_source_lane() {
+    use MouseEventKind::{Down, Drag, Up};
+    let left = MouseButton::Left;
+    for (w, h, x, y) in [(120, 30, 83, 5), (80, 24, 1, 19)] {
+        let mut v = View::default();
+        v.accept(fixture()).unwrap();
+        let mut input = Input::default();
+        input.targets = display::render(&v, (w, h), None).targets;
+        for i in 0..2 {
+            v.target = 1 - i;
+            let (col, row) = if i == 0 {
+                (x, y)
+            } else if w == 120 {
+                (x, y + 6)
+            } else {
+                (x + 40, y)
+            };
+            for j in [16, 34] {
+                input.event(&mut v, pointer(Down(left), col + j, row));
+                input.event(&mut v, pointer(Up(left), col + j, row));
+            }
+            assert_eq!((v.target, v.config.source), (1 - i, 1));
+            assert_eq!((v.lanes[i].volts(), v.lanes[i].position()), (2., 0.25));
+            key(&mut v, KeyCode::Down);
+            key(&mut v, KeyCode::Up);
+            assert_eq!(v.lanes[i].position(), 0.25);
+        }
+        chars(&mut v, "s");
+        let s = display::render(&v, (w, h), None);
+        let row = (0..h)
+            .find(|&r| s.cells[usize::from(r * w)].ch == 'T')
+            .unwrap();
+        input.targets = s.targets;
+        input.event(&mut v, pointer(Down(left), 0, row));
+        input.event(&mut v, pointer(Drag(left), 0, 0));
+        assert_eq!(v.config.level_v, 5.);
+        input.event(&mut v, Event::Resize(60, 10));
+        input.event(&mut v, pointer(Drag(left), 0, h));
+        input.event(&mut v, pointer(Down(left), 0, row));
+        input.event(&mut v, pointer(Drag(left), 0, h));
+        assert_eq!(v.config.level_v, 5.);
+        assert_eq!(input.targets.at(0, 0), None);
+    }
+}
+
+fn steps(number: u64, edges: &[usize]) -> Frame {
+    let f = fixture();
+    let mut meta = f.metadata().clone();
+    meta.id.number = number;
+    let mut channels = f.channels().to_vec();
+    for c in &mut channels {
+        let (low, high) = if c.id == 1 { (0., 3.3) } else { (3.3, 0.) };
+        let mut a = vec![low; 16000];
+        for &i in edges {
+            a[i - 1] = 1.65;
+            a[i] = high;
+        }
+        c.samples = Samples::Volts(a)
+    }
+    Frame::new(meta, channels).unwrap()
+}
+
+#[test]
+fn first_hit_and_displayed_zero_follow_distinct_search_origins() {
+    for (source, edge) in [(1, Edge::Rising), (2, Edge::Falling)] {
+        for (edges, first, zero) in [
+            (vec![3], 3, 3),
+            (vec![15999], 15999, 15999),
+            (vec![3, 8000, 9001], 3, 9001),
+        ] {
+            let mut v = View::default();
+            v.config.source = source;
+            v.config.edge = edge;
+            v.accept(steps(1, &edges)).unwrap();
+            let a = v.snapshot.unwrap();
+            assert_eq!(a.first, Some(first));
+            assert_eq!(a.event.unwrap().index, zero);
+        }
+    }
+    for (source, edge) in [(1, Edge::Falling), (2, Edge::Rising), (2, Edge::Falling)] {
+        let mut v = View::default();
+        v.config.source = source;
+        v.config.edge = edge;
+        v.accept(fixture()).unwrap();
+        let a = v.snapshot.unwrap();
+        let Samples::Volts(samples) = &a.frame.channels()[source as usize - 1].samples else {
+            panic!()
+        };
+        let i = a.event.unwrap().index;
+        assert_eq!(samples[i - 1] < 1.65, edge == Edge::Rising);
+        assert_eq!(samples[i] > 1.65, edge == Edge::Rising);
+    }
+}
+
+#[test]
+fn misses_rearm_and_pending_settings_preserve_snapshot_identity() {
+    for mode in [Mode::Auto, Mode::Normal, Mode::Single] {
+        let mut v = View::default();
+        v.config.mode = mode;
+        v.accept(steps(1, &[])).unwrap();
+        assert_eq!(v.waiting, mode != Mode::Auto);
+        assert_eq!(v.snapshot.is_some(), mode == Mode::Auto);
+        v.accept(steps(2, &[4])).unwrap();
+        assert_eq!(v.held, mode == Mode::Single);
+        if mode == Mode::Single {
+            chars(&mut v, "fs]");
+            v.accept(steps(3, &[4])).unwrap();
+            assert!(v.pending() && v.held);
+            assert!(
+                text(&display::render(&v, (80, 24), None)).contains("Shown: 1 MSa/s CH1↑ 1.65 V")
+            );
+            chars(&mut v, "ffffs[a");
+            assert!(!v.held);
+        }
+        v.accept(steps(4, &[])).unwrap();
+        let id = if mode == Mode::Auto { 4 } else { 2 };
+        for m in &v.snapshot.as_ref().unwrap().readings {
+            assert_eq!(m.capture.number, id)
+        }
+        v.accept(steps(5, &[7])).unwrap();
+        assert_eq!(v.snapshot.as_ref().unwrap().readings[0].capture.number, 5);
+        chars(&mut v, "g");
+        assert!(!v.held);
+    }
+}
+
+#[test]
+fn malformed_or_stale_deliveries_cannot_replace_the_display() {
+    let mut v = View::default();
+    v.accept(fixture()).unwrap();
+    for case in 0..4 {
+        let f = fixture();
+        let mut meta = f.metadata().clone();
+        meta.id.number = 3;
+        let mut channels = f.channels().to_vec();
+        match case {
+            0 => meta.applied = None,
+            1 => channels[1].id = 3,
+            2 => channels[0].samples = Samples::AdcCodes(vec![0; 16000]),
+            _ => chars(&mut v, "f"),
+        }
+        assert_eq!(
+            v.accept(Frame::new(meta, channels).unwrap())
+                .unwrap_err()
+                .code,
+            "invalid_frame"
+        );
+        assert_eq!(v.snapshot.as_ref().unwrap().readings[0].capture.number, 1)
+    }
+}
+
+#[test]
+fn every_rate_and_span_keeps_both_lanes_on_the_same_partial_window() {
+    let mut sim = Simulator::new(42);
+    sim.start(SETTINGS).unwrap();
+    let mut v = View::default();
+    for rate in [1, 4, 8, 16, 48] {
+        assert_eq!(v.settings.rate_hz, rate * 1_000_000);
+        sim.configure(v.settings).unwrap();
+        v.accept(sim.pull().unwrap()).unwrap();
+        if rate == 48 {
+            let a = v.snapshot.as_ref().unwrap();
+            assert!(a.first.is_none() && a.readings.iter().all(|r| r.pulse.is_err()));
+            sim.pull().unwrap();
+            v.deliver(Delivery {
+                frame: sim.pull().unwrap(),
+                skipped: 1,
+            })
+            .unwrap();
+            assert_eq!(v.snapshot.as_ref().unwrap().first, Some(6400));
+        }
+        for (index, span) in [500, 1000, 2000, 5000, 10000].into_iter().enumerate() {
+            v.time = index;
+            for percent in [0, 17, 50, 100] {
+                v.percent = percent;
+                let s = display::render(&v, (120, 30), None);
+                let origin = 10 + (66 * percent as usize + 50) / 100;
+                assert_eq!(
+                    s.targets.at(origin, 1),
+                    Some(Action::Origin { left: 10, last: 76 })
+                );
+                let n = span * rate as usize;
+                let before = n * percent as usize / 100;
+                let zero = v.snapshot.as_ref().unwrap().event.unwrap().index;
+                let partial = before > zero || n - before >= 16000 - zero;
+                assert_eq!(text(&s).contains("partial"), partial);
+                for x in 0..67 {
+                    let slot = (x * n + 33) / 66;
+                    if slot + zero + n / 60 < before || slot + zero >= before + 16000 + n / 60 {
+                        assert!((2..28).all(|y| {
+                            !('\u{2800}'..='\u{28ff}').contains(&s.cells[y * 120 + 10 + x].ch)
+                        }));
+                    }
+                }
+            }
+        }
+        chars(&mut v, "f")
+    }
+}

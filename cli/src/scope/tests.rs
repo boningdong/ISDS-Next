@@ -2,6 +2,7 @@ use super::*;
 use cells::Screen;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use isds_acquisition::{Continuity, Frame, Samples};
+mod controls;
 mod pty;
 
 fn fixture() -> Frame {
