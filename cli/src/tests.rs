@@ -85,7 +85,9 @@ impl Transport for Script {
 fn invoke(identify: impl FnOnce() -> Result<Capabilities, Error>, status: ExitCode) -> String {
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let result = run(&["identify".into()], identify);
+    let result = run(&["identify".into()], identify, |_| {
+        panic!("unexpected capture")
+    });
     assert_eq!(report(result, &mut out, &mut err), status);
     if status == ExitCode::SUCCESS {
         assert!(err.is_empty());
@@ -95,6 +97,106 @@ fn invoke(identify: impl FnOnce() -> Result<Capabilities, Error>, status: ExitCo
         let message = String::from_utf8(err).unwrap();
         assert!(message.starts_with("isds: ") && !message.contains("PRIVATE"));
         message
+    }
+}
+
+fn invoke_capture(result: Result<RawCapture, Error>) -> Result<Output, String> {
+    run(
+        &["capture".into()],
+        || panic!("unexpected identify"),
+        |settings| {
+            assert_eq!(settings.channels, [1, 2]);
+            assert_eq!(settings.rate_hz, 1_000_000);
+            assert_eq!(settings.samples_per_channel, 16384);
+            result
+        },
+    )
+}
+
+#[test]
+fn raw_csv_reports_every_pair_and_unknown_continuity() {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let frame = RawCapture {
+        settings: CaptureSettings::default(),
+        elapsed: Duration::from_micros(17230),
+        adc_codes: (0..16384).flat_map(|i| [i as u8, 255 - i as u8]).collect(),
+    };
+    assert_eq!(
+        report(invoke_capture(Ok(frame)), &mut out, &mut err),
+        ExitCode::SUCCESS
+    );
+    assert!(err.is_empty());
+    let text = String::from_utf8(out).unwrap();
+    let mut rows = text.lines();
+    assert_eq!(
+        rows.next(),
+        Some(
+            "# requested_rate_sa_s=1000000 samples_per_channel=16384 host_elapsed_us=17230 continuity=unknown"
+        )
+    );
+    assert_eq!(rows.next(), Some("index,CH1_adc,CH2_adc"));
+    for i in 0..16384 {
+        assert_eq!(
+            rows.next().unwrap(),
+            format!("{i},{},{}", i % 256, 255 - i % 256)
+        );
+    }
+    assert_eq!(rows.next(), None);
+}
+
+#[test]
+fn alternate_capture_channels_drive_columns_and_broken_output_fails() {
+    let frame = || RawCapture {
+        settings: CaptureSettings {
+            channels: vec![3],
+            rate_hz: 250000,
+            samples_per_channel: 2,
+        },
+        elapsed: Duration::from_micros(12),
+        adc_codes: vec![80, 81],
+    };
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    assert_eq!(
+        report(invoke_capture(Ok(frame())), &mut out, &mut err),
+        ExitCode::SUCCESS
+    );
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "# requested_rate_sa_s=250000 samples_per_channel=2 host_elapsed_us=12 continuity=unknown\nindex,CH3_adc\n0,80\n1,81\n"
+    );
+    assert_eq!(
+        report(invoke_capture(Ok(frame())), &mut [0u8; 4][..], &mut err),
+        ExitCode::FAILURE
+    );
+    assert!(
+        String::from_utf8(err)
+            .unwrap()
+            .contains("incomplete output")
+    );
+}
+
+#[test]
+fn capture_errors_only_reach_stderr() {
+    let invalid = run(
+        &["capture".into(), "extra".into()],
+        || panic!(),
+        |_| panic!(),
+    );
+    for result in [
+        invalid,
+        invoke_capture(Err(Error::Busy)),
+        invoke_capture(Err(Error::Missing)),
+        invoke_capture(Err(Error::WrongMode)),
+        invoke_capture(Err(Error::Multiple)),
+        invoke_capture(Err(Error::Interrupted)),
+    ] {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        assert_eq!(report(result, &mut out, &mut err), ExitCode::FAILURE);
+        assert!(out.is_empty());
+        assert!(String::from_utf8(err).unwrap().starts_with("isds: "));
     }
 }
 
