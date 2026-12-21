@@ -3,7 +3,7 @@ use isds_device::CaptureFailure;
 use isds_session::{Report, ShutdownError};
 
 /// A generic session fault can arrive before the owning worker returns its device cause.
-pub(super) fn combine<T>(
+pub(crate) fn combine<T>(
     result: Result<T, Failure>,
     shutdown: Result<Report, ShutdownError>,
 ) -> Result<T, Failure> {

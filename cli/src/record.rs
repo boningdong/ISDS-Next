@@ -7,7 +7,8 @@ use isds_session::{Fault, Rejection, Role, SharedClient, SharedError, start_shar
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-mod shutdown;
+pub(crate) mod shutdown;
+pub(crate) const PROGRESS_LIMIT: Duration = Duration::from_secs(15);
 #[cfg(test)]
 mod tests;
 
@@ -99,7 +100,7 @@ fn record(
                 .map(|capture| capture.frame)
         },
         |frame| Ok(destination.append(frame)?),
-        Duration::from_secs(15),
+        PROGRESS_LIMIT,
     )?;
     if !owner {
         healthy(client.inspect()?.fault)?;
@@ -107,7 +108,7 @@ fn record(
     Ok(interval)
 }
 
-fn healthy(fault: Fault) -> Result<(), Failure> {
+pub(crate) fn healthy(fault: Fault) -> Result<(), Failure> {
     if fault == Fault::Running {
         Ok(())
     } else {
@@ -115,6 +116,33 @@ fn healthy(fault: Fault) -> Result<(), Failure> {
             "session_failed",
             format!("acquisition stopped: {fault:?}"),
         ))
+    }
+}
+
+/// A missing future frame is transient. Eviction and all other rejections
+/// invalidate the interval; neither recorder may substitute the latest frame.
+pub(crate) fn next_exact<T>(
+    number: u64,
+    progress: Instant,
+    timeout: Duration,
+    mut exact: impl FnMut(u64) -> Result<T, SharedError>,
+) -> Result<Option<(u64, T)>, Failure> {
+    let next = number
+        .checked_add(1)
+        .ok_or_else(|| Failure::new("recording_limit", "capture number exhausted"))?;
+    if progress.elapsed() >= timeout {
+        return Err(Failure::new(
+            "session_timeout",
+            format!("no recording progress waiting for capture {next}"),
+        ));
+    }
+    match exact(next) {
+        Ok(frame) => Ok(Some((next, frame))),
+        Err(SharedError::Rejected(Rejection::Unavailable)) => {
+            std::thread::sleep(Duration::from_millis(4));
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -134,22 +162,8 @@ fn collect(
             return interval
                 .ok_or_else(|| Failure::new("interrupted", "stopped before first frame"));
         }
-        let next = number
-            .checked_add(1)
-            .ok_or_else(|| Failure::new("recording_limit", "capture number exhausted"))?;
-        if progress.elapsed() >= timeout {
-            return Err(Failure::new(
-                "session_timeout",
-                format!("no recording progress waiting for capture {next}"),
-            ));
-        }
-        let frame = match exact(next) {
-            Ok(frame) => frame,
-            Err(SharedError::Rejected(Rejection::Unavailable)) => {
-                std::thread::sleep(Duration::from_millis(4));
-                continue;
-            }
-            Err(error) => return Err(error.into()),
+        let Some((next, frame)) = next_exact(number, progress, timeout, &mut exact)? else {
+            continue;
         };
         let settings = frame.metadata().requested;
         request.check_settings(settings)?;
