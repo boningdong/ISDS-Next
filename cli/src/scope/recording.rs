@@ -4,14 +4,19 @@ use isds_acquisition::{Capabilities, Frame, SourceError};
 use isds_recording::{Destination, FileError};
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc, LockResult, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Default)]
 struct Interval {
+    #[cfg(test)]
+    write_delay: Duration,
     file: Option<Destination>,
     frames: u64,
     failure: Option<Failure>,
@@ -27,8 +32,15 @@ impl Interval {
     }
 }
 
+#[derive(Default)]
+struct Shared {
+    transition: Mutex<()>,
+    interval: Mutex<Interval>,
+    failed: AtomicBool,
+}
+
 #[derive(Clone, Default)]
-pub struct Recorder(Arc<Mutex<Interval>>);
+pub struct Recorder(Arc<Shared>);
 
 struct RecordingSource<S> {
     source: S,
@@ -43,7 +55,7 @@ impl<S: Source> Source for RecordingSource<S> {
         self.source.start(settings)
     }
     fn configure(&mut self, settings: Settings) -> Result<(), SourceError> {
-        if self.recorder.0.lock().unwrap().file.is_some() {
+        if self.recorder.boundary().unwrap().file.is_some() {
             return Err(SourceError::UnsupportedRate);
         }
         self.source.configure(settings)
@@ -54,17 +66,25 @@ impl<S: Source> Source for RecordingSource<S> {
     fn pull(&mut self) -> Result<Frame, SourceError> {
         // Serialize arm/detach with a whole pull, including its failure.
         // No stream command or display lock may be awaited under this guard.
-        let mut interval = self.recorder.0.lock().unwrap();
+        let mut interval = self.recorder.boundary().unwrap();
         let result = self.source.pull();
+        #[cfg(test)]
+        if !interval.write_delay.is_zero() {
+            std::thread::sleep(interval.write_delay);
+        }
         if interval.failure.is_none()
             && let Some(file) = &mut interval.file
         {
-            match &result {
-                Err(_) => interval.failure = Some(incomplete("source failed")),
-                Ok(frame) => match file.append(frame) {
-                    Ok(()) => interval.frames += 1,
-                    Err(e) => interval.failure = Some(e.into()),
-                },
+            let write = match &result {
+                Err(_) => Err(incomplete("source failed")),
+                Ok(frame) => file.append(frame).map_err(Failure::from),
+            };
+            match write {
+                Ok(()) => interval.frames += 1,
+                Err(e) => {
+                    interval.failure = Some(e);
+                    self.recorder.0.failed.store(true, Ordering::Release);
+                }
             }
         }
         result
@@ -79,6 +99,13 @@ fn incomplete(reason: &str) -> Failure {
 }
 
 impl Recorder {
+    fn boundary(&self) -> LockResult<MutexGuard<'_, Interval>> {
+        // Hold the entrance only while acquiring the interval. A waiting Stop
+        // can then block the next pull even when a fast worker never sleeps.
+        let _entrance = self.0.transition.lock().unwrap();
+        self.0.interval.lock()
+    }
+
     pub fn wrap<S: Source + Send>(&self, source: S) -> impl Source + Send + use<S> {
         RecordingSource {
             source,
@@ -87,7 +114,7 @@ impl Recorder {
     }
 
     fn arm(&self, file: Destination) -> Result<Instant, Failure> {
-        let Ok(mut slot) = self.0.lock() else {
+        let Ok(mut slot) = self.boundary() else {
             let failure = incomplete("worker failed");
             return Err(match file.abort() {
                 Ok(()) => failure,
@@ -99,7 +126,9 @@ impl Recorder {
     }
 
     fn detach(&self) -> Interval {
-        match self.0.lock() {
+        let result = self.boundary();
+        self.0.failed.store(false, Ordering::Release);
+        match result {
             Ok(mut slot) => std::mem::take(&mut *slot),
             Err(poison) => {
                 let mut interval = std::mem::take(&mut *poison.into_inner());
@@ -138,7 +167,7 @@ impl Library {
     }
 
     pub fn check(&mut self, recorder: &Recorder) {
-        if self.recording() && recorder.0.try_lock().is_ok_and(|i| i.failure.is_some()) {
+        if self.recording() && recorder.0.failed.load(Ordering::Acquire) {
             self.active = None;
             self.failure = recorder.detach().abort().err();
         }
