@@ -200,7 +200,7 @@ fn controls(s: &mut Screen, v: &View, width: usize, below: usize, span: usize) {
     }
     s.text(x, row, DIM, "Peak dBV re 1 V · DC omitted");
     if let Some(a) = v.snapshot() {
-        let spacing = a.settings.rate_hz as f64 / a.settings.samples_per_channel as f64;
+        let spacing = bin_spacing(a.settings);
         let (x, y) = if wide { (x, row + 2) } else { (x + 33, row) };
         s.text(x, y, DIM, &format!("Rectangular · {spacing} Hz/bin"));
     }
@@ -210,6 +210,18 @@ fn controls(s: &mut Screen, v: &View, width: usize, below: usize, span: usize) {
         DIM,
         "Clipping unverified",
     );
+}
+
+fn bin_spacing(settings: super::Settings) -> String {
+    let hz = settings.rate_hz as f64 / settings.samples_per_channel as f64;
+    // The sidebar has 12 cells between the window name and the unit.
+    let fixed = format!("{hz:.5}");
+    let value = fixed.trim_end_matches('0').trim_end_matches('.');
+    if value.len() <= 12 {
+        value.to_owned()
+    } else {
+        format!("{hz:.7e}")
+    }
 }
 
 fn plot(s: &mut Screen, channel: &Channel, color: Ink, width: usize, bottom: usize, span: usize) {

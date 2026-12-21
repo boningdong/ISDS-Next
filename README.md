@@ -145,6 +145,7 @@ Spectrum runs the [rectangular FFT](#frequency-spectrum) over the displayed capt
 Only the selected capture's two transforms are cached, outside the history payload budget, with up to 32,769 bins each plus temporary work buffers during analysis.
 The plot omits DC, shows the tallest bin per column from −70 to +10 dBV and caps larger amplitudes at the top.
 The table covers the entire capture regardless of span.
+Bin spacing shows the sampling rate divided by the frame length in Hz/bin, rounded to at most five decimal places or shown in scientific notation to fit the sidebar.
 Fundamental uses complete pulse cycles; Peak, Harmonic 2 and Harmonic 3 show peak dBV relative to 1 V at the nearest bins to that frequency and its next two multiples (halfway rounds up).
 F0 marks the fundamental bin; otherwise Peak marks the strongest visible bin when available.
 Off-bin tones spread across bins and may read low.

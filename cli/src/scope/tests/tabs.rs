@@ -13,6 +13,38 @@ fn keys(v: &mut View, seq: &str) {
 }
 
 #[test]
+fn spectrum_bin_spacing_keeps_units_in_both_layouts() {
+    for (rate_hz, samples_per_channel, label) in [
+        (1_000_000, 16_000, "62.5"),
+        (1_000_000, 1600, "625"),
+        (1_000_000, 1601, "624.60962"),
+        (1_000_000, 65_536, "15.25879"),
+        (48_000_000, 2, "24000000"),
+        (48_000_000, 7, "6.8571429e6"),
+    ] {
+        let mut sim = Simulator::new(42);
+        let mut v = View::default();
+        v.settings = Settings {
+            rate_hz,
+            samples_per_channel,
+        };
+        sim.start(v.settings).unwrap();
+        v.accept(sim.pull().unwrap()).unwrap();
+        keys(&mut v, "v");
+        for width in [80, 107, 108, 120] {
+            let screen = display::render(&v, (width, 24), None);
+            let rows = screen.cells.chunks(screen.w);
+            let expected = format!("Rectangular · {label} Hz/bin");
+            assert!(
+                rows.map(|r| r.iter().map(|c| c.ch).collect::<String>())
+                    .any(|row| row.contains(&expected)),
+                "{width}: {expected}"
+            );
+        }
+    }
+}
+
+#[test]
 fn only_current_tab_actions_reach_the_selected_lane() {
     let mut v = View::default();
     v.accept(fixture()).unwrap();
