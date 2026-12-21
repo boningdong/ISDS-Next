@@ -63,6 +63,9 @@ pub fn write(
 fn payload(output: &Output) -> io::Result<Payload<'_>> {
     let mut channels = None;
     let fields = match output {
+        Output::Interactive => {
+            return Err(io::Error::other("scope requires an interactive terminal"));
+        }
         Output::Help => json!({"usage": HELP}),
         Output::Recorded(s) => json!({"path":s.path,"format_version":isds_recording::VERSION,
             "frames":s.frames.to_string(),"stop_reason":s.reason,"requested":settings(s.settings),"channel_ids":s.channels}),

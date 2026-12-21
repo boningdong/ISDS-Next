@@ -15,6 +15,7 @@ pub struct Identity {
 }
 
 pub enum Output {
+    Interactive,
     Help,
     Identity(Identity),
     Preview(CaptureSettings),

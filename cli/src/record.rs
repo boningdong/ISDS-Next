@@ -17,24 +17,8 @@ pub struct Summary {
     pub channels: Vec<u8>,
 }
 
-static STOP: AtomicBool = AtomicBool::new(false);
-
-extern "C" fn interrupt(_: libc::c_int) {
-    STOP.store(true, Ordering::Relaxed);
-}
-
 pub fn execute(request: Request, backend: Backend) -> Result<Output, Failure> {
-    // SAFETY: this single-command process installs the handler once. Its C signature
-    // matches SIGINT and its only action is a lock-free store to a static atomic.
-    if unsafe { libc::signal(libc::SIGINT, interrupt as *const () as libc::sighandler_t) }
-        == libc::SIG_ERR
-    {
-        return Err(Failure::new(
-            "source_failed",
-            "cannot install Ctrl-C handler",
-        ));
-    }
-    record(request, backend, &STOP, || {
+    record(request, backend, crate::interrupt::install()?, || {
         let mut owner = CaptureOwner::acquire()?;
         Ok(move |settings| owner.capture(settings))
     })

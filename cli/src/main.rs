@@ -1,9 +1,11 @@
 mod arguments;
 mod failure;
+mod interrupt;
 mod json;
 mod operation;
 mod record;
 mod replay;
+mod scope;
 mod text;
 
 use arguments::{Backend, Context};
@@ -39,6 +41,7 @@ fn dispatch(
     let result = context
         .parse(args)
         .and_then(|request| match (request.command, context.source) {
+            (arguments::Command::Scope, Some(Backend::Simulated)) => scope::execute(),
             (arguments::Command::Record, Some(source)) => record(request, source),
             _ => operation::execute(request, context.source, identify, capture),
         })

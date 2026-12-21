@@ -8,6 +8,7 @@ use std::io::{self, Write};
 pub fn write(output: Output, out: &mut impl Write, simulated: bool) -> io::Result<()> {
     let source = if simulated { "simulated" } else { "device" };
     match output {
+        Output::Interactive => Ok(()),
         Output::Identity(scope) => {
             let channels = scope
                 .channels

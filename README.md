@@ -11,7 +11,7 @@ The aim is to add future oscilloscopes, including other brands, without rewritin
 ## Run the standalone CLI offline
 
 Follow the [macOS build instructions](#identify-on-apple-silicon-macos), then run these commands from the workspace root.
-Keep `--simulate` on live commands for offline use: omitting it selects the device and never falls back to simulation.
+Keep `--simulate` on live commands for offline use: omitting it selects the device and never falls back to simulation, except that `scope` requires `--simulate`.
 The [replay command](#replay-a-recording-offline) reads only a file and takes no `--simulate` flag.
 
 ```sh
@@ -26,6 +26,61 @@ Omit `--json` for human-readable output and indexed CSV capture.
 The last command measures four periods of the [simulated PWM input](#simulate-a-frame-offline): expect 2,500 Hz, duty 0.4 and 3.3 V peak-to-peak.
 Every capture or measurement acquires a **new** frame, then releases the source before printing.
 Neither command records to disk.
+
+### Watch the simulated scope
+
+After `cargo build --workspace --locked`, run this in a UTF-8 terminal with interactive input and output:
+
+```sh
+./target/debug/isds scope --simulate
+```
+
+This command accepts only `--simulate` and never opens a device or saves a recording.
+Use a true-color terminal with a font or fallback supporting Braille dots, arrows and box drawing.
+Crossterm honors `NO_COLOR`; remove it from the environment to see the amber CH1 and cyan CH2 traces.
+At 108 columns the channel controls sit beside the plot; at 80–107 they move below.
+Resize to at least 80 columns and 24 rows to leave the small-window prompt.
+The display uses at most 512 columns by 256 rows and inherits your terminal font size.
+
+| Keys            | Action                                                        |
+| --------------- | ------------------------------------------------------------- |
+| `1` / `2`       | Select the channel marked ▸ for position and voltage changes. |
+| `↑` / `↓`       | Move it in quarter divisions, up to two either way.           |
+| `=` / `-`       | Increase / decrease time per division for both traces.        |
+| `+` / `_`       | Increase / decrease volts per division for the selected lane. |
+| Space           | Freeze the display or resume at the latest capture.           |
+| `?` / Esc       | Open help / close help.                                       |
+| `q` or Ctrl-C   | Quit, including from help and the resize prompt.              |
+
+The [simulator](#simulate-a-frame-offline) generates 16,000 samples per channel at 1 MSa/s.
+Each capture contains exactly 40 PWM cycles, so the traces look stationary while the capture number advances.
+The violet T marks 1.65 V on CH1; an arrow replaces T if the level is outside the lane.
+The first rising crossing found by `Trigger::find_in_frame` starting one sample before the midpoint sets time zero for both lanes.
+This search primes within one frame and leaves streaming trigger state unchanged.
+Without a crossing the view runs freely around the midpoint.
+The trigger is fixed.
+
+The [measurements](#measure-a-frame-offline) cover the entire displayed capture at original resolution, even when zoomed or frozen.
+Duty is the fraction above the measured midpoint over complete cycles, including on the RC response.
+A dash indicates unavailable pulse data; clipping is unverified.
+For comparison run `./target/debug/isds measure --simulate --samples 16000 --channel 2 --json`.
+
+The [stream](#stream-the-latest-frame) keeps running during freeze.
+The scope takes the newest available frame and skips older ones, without joining frames.
+The worker, pending slot, incoming delivery and display together hold at most 1,024,000 bytes of sample payload, plus metadata and terminal buffers.
+The fps counter measures completed live paints over host time, capped at 30 per second independently of simulator sample spacing.
+On a source error the scope exits and reports the failure after cleanup; restart with the same command.
+Quit normally or use SIGINT to let the scope restore the terminal.
+Forced termination or loss of the terminal can prevent restoration.
+
+For terminal integration tests, `cargo test --release --locked -p isds --bin isds --no-run` prints the test executable path.
+Run that executable with `--ignored --exact scope::tests::pty::exercise --nocapture` on a disposable pseudo-terminal, with stderr captured separately.
+Set `ISDS_PTY_CASE` to `setup`, `start`, `read`, `draw`, `unwind`, `disconnect`, `held`, `stop` or `cost`.
+For `held` send Space once the first frame appears, before the injected disconnect at pull 40.
+For `stop` send `q` after startup.
+For `cost` use 120×30, send Space at 5 and 10 seconds and `q` at 30 seconds; the test delays draws by 100 ms from seconds 15 to 25.
+The harness checks expected errors and emits timing data on successful runs.
+Compare terminal settings and screen restoration before and after each case.
 
 Use `isds COMMAND` followed by separate options, each at most once.
 `identify` reports the source and advertised rates; use JSON for the driver's capture limits.
@@ -100,7 +155,8 @@ Replay accepts no live settings or recording options and never opens a device or
 
 An exact `--json` token requests one newline-terminated object on stdout, including on argument errors.
 Diagnostics and optional USB traces use stderr.
-Each object has `version` (1), `command` (`identify`, `settings`, `capture`, `measure`, `record`, `replay` or `help`), `source` (`simulated`, `device` or `replay`), `ok` (boolean) and either `result` or `error`.
+Each object has `version` (1), `command` (`identify`, `settings`, `capture`, `measure`, `record`, `replay`, `scope` or `help`), `source` (`simulated`, `device` or `replay`), `ok` (boolean) and either `result` or `error`.
+`scope --json` returns an argument error before terminal setup.
 Undetermined command or source is null; `-h` and `--help` return `result.usage` with null source.
 
 - Identification returns `model`, `channel_ids`, `advertised_hz`, `capture_rates_hz`, `min_samples` and `max_samples` per channel.
@@ -138,6 +194,7 @@ Plain command failures print only on stderr.
 | 1    | Transport                 | `usb_failed`, `timeout`, `short_transfer`, `interrupted`, `disconnected`                       |
 | 1    | Compatibility or protocol | `invalid_echo`, `unsupported_revision`, `invalid_layout`, `unsupported_gain`, `invalid_ack`    |
 | 1    | Processing                | `source_failed`, `invalid_frame`, `measurement_failed`                                        |
+| 1    | Interactive terminal      | `terminal_failed` (plain stderr diagnostic)                                                  |
 | 1    | Recording                 | `recording_exists`, `recording_io`, `recording_limit`, `recording_invalid`, `interrupted`    |
 | 1    | Replay version or EOF     | `recording_unsupported_version`, `recording_incomplete`                                      |
 | 2    | Syntax or integer overflow | `invalid_arguments`                                                                          |
@@ -398,7 +455,7 @@ Voltage accuracy and sample continuity still need verification against a known s
 
 ## Planned interfaces
 
-- Interactive terminal: live waveforms, triggering, cursors, recording and playback.
+- Interactive terminal: device input, adjustable triggering, cursors, recording and playback.
 - Android: standalone operation through USB host mode, with layouts for phones and foldables.
 - Automation: shared access to the current session, with one controller at a time.
 

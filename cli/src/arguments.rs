@@ -7,6 +7,7 @@ Usage: isds COMMAND [--simulate] [--json] [OPTIONS]
   settings  Preview a supported request without opening or changing a device
   capture   Acquire all channels once (device: raw ADC codes; simulator: volts)
   measure   Acquire once and measure one channel (--channel ID, default first)
+  scope     Interactive terminal: isds scope --simulate (only; ? for keys, q to quit)
   record    Save all frames to a new file: --output PATH [--frames N]
             Positive u64 frame limit or Ctrl-C to finish; without a limit disk can fill.
   replay    Offline: --input PATH [--frame N] [--measure [--channel ID]]
@@ -15,7 +16,7 @@ Usage: isds COMMAND [--simulate] [--json] [OPTIONS]
   -h, --help  Show this help
 For settings, capture, measure and record: --rate HZ (default 1000000 Sa/s)
   and --samples COUNT (default 16384 per channel), for this invocation only.
-Live commands default to the device; close other scope apps before physical use.
+Except scope, live commands default to the device; close other scope apps before physical use.
 Device timing and scaling are unverified. Use --simulate for simulated input.
 --json writes one v1 result or error. See README for fields and exit codes.";
 
@@ -29,6 +30,7 @@ pub enum Command {
     Measure,
     Record,
     Replay,
+    Scope,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -70,12 +72,14 @@ impl Context {
             Some("measure") => Some(Command::Measure),
             Some("record") => Some(Command::Record),
             Some("replay") => Some(Command::Replay),
+            Some("scope") => Some(Command::Scope),
             _ => None,
         };
         let source = match command {
             Some(Command::Help) | None => None,
             Some(Command::Replay) => Some(Backend::Replay),
             _ if args.iter().any(|s| s == "--simulate") => Some(Backend::Simulated),
+            Some(Command::Scope) => None,
             _ => Some(Backend::Device),
         };
         Self {
@@ -87,6 +91,12 @@ impl Context {
 
     pub fn parse(self, args: &[String]) -> Result<Request, Failure> {
         let command = self.command.ok_or_else(Failure::usage)?;
+        if command == Command::Scope && (args.len() != 2 || args[1] != "--simulate") {
+            return Err(Failure::new(
+                "invalid_arguments",
+                "use isds scope --simulate in a terminal without other options",
+            ));
+        }
         let mut request = Request {
             command,
             rate: None,
