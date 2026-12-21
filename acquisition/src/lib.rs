@@ -2,7 +2,9 @@
 mod frame;
 mod simulator;
 mod source;
+mod stream;
 
 pub use frame::*;
 pub use simulator::Simulator;
 pub use source::*;
+pub use stream::*;

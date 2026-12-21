@@ -19,7 +19,7 @@ impl Capabilities<'_> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceError {
     AlreadyRunning,
     Stopped,
@@ -27,6 +27,11 @@ pub enum SourceError {
     InvalidCount,
     CounterExhausted,
     Disconnected,
+    Timeout,
+    ShortTransfer {
+        expected_bytes: usize,
+        actual_bytes: usize,
+    },
     InvalidFrame(FrameError),
 }
 

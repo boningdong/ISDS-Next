@@ -27,6 +27,30 @@ Changing the count with `configure` preserves phase; restarting or changing rate
 Read `Frame::channels()` for original samples and `Frame::metadata()` for identity, settings and continuity.
 `elapsed_seconds` returns an exact fraction only for a confirmed continuous interval inside a frame.
 
+### Stream the latest frame
+
+Pass a stopped `Simulator` or another bounded `Source + Send + 'static` to `Stream::new`.
+One worker owns the source and paces pulls by the requested frame duration on a monotonic host clock.
+The first pull after `start` or successful `configure` is immediate.
+Pacing cannot confirm a device clock or guarantee real-time throughput.
+Use `take` to move out the newest `Delivery` or get `Ok(None)` while the slot is empty.
+`Delivery::skipped` counts overwritten and explicitly discarded frames since the previous take, including across transitions.
+Check it before joining traces: `Boundary::Continuous` refers to neighboring source frames.
+
+`stats` counts all published frames across restarts, including source discontinuities, internal break points and unknown continuity on missed frames.
+Produced equals taken plus overwritten plus cleared plus the pending frame, if present.
+Successful `configure` and `stop` clear unread output before returning; rejected settings leave it intact.
+Call `start` again after a normal stop.
+After a terminal error, inspect `terminal` and `cleanup_error` and create a fresh source and stream.
+Timeout and other error counts include cleanup failures and exclude rejected settings.
+Stop and drop wake pacing waits but must wait for any current synchronous source call and cleanup.
+Use explicit stop to observe shutdown errors; drop joins the worker.
+
+The stream holds at most one unread frame plus one being produced.
+For the two-channel simulator this costs up to 2 MiB of sample payload at 65,536 samples/channel, excluding metadata and allocator overhead.
+Budget separately for source storage and frames kept by the caller.
+The slot favors fresh data and cannot provide lossless recording.
+
 ## Identify on Apple Silicon macOS
 
 Use a normal user account with Xcode Command Line Tools, Rust 1.89 or later, `pkg-config` and libusb 1.0 (tested with 1.0.30).

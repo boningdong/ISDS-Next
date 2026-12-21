@@ -71,7 +71,7 @@ pub struct Channel {
     pub samples: Samples,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameError {
     Empty,
     InvalidRate,
