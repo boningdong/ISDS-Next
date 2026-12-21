@@ -1,0 +1,117 @@
+mod client;
+pub(crate) mod protocol;
+pub(crate) mod state;
+pub(crate) mod worker;
+
+use crate::{Endpoint, Identity, Reservation, Result, Server, SessionWinner, Source, elect};
+pub use client::{Capture, SharedClient, SharedError};
+use isds_acquisition::{CaptureId, Origin, Settings, Simulator};
+use isds_device::DeviceSource;
+pub use protocol::{Capabilities, Fault, Rejection, Role, Snapshot};
+use std::sync::{Arc, Mutex};
+pub use worker::Report;
+use worker::{Input, Worker};
+
+impl Identity {
+    pub fn capture_id(self, number: u64) -> CaptureId {
+        CaptureId {
+            origin: match self.source {
+                Source::Simulator => Origin::Simulated,
+                Source::Device => Origin::Device,
+            },
+            session: self.instance,
+            number,
+        }
+    }
+}
+
+type Guard = Arc<Mutex<Reservation>>;
+
+/// Keep this guard in the winning process, independently of its client connection.
+/// Field order also enforces shutdown order on drop and on early returns.
+pub struct LiveHost {
+    server: Server,
+    worker: Worker,
+    endpoint: Endpoint,
+    _guard: Guard,
+}
+
+impl LiveHost {
+    pub fn identity(&self) -> Identity {
+        self.endpoint.identity()
+    }
+
+    pub fn shutdown(mut self) -> Result<Report> {
+        self.server.stop()?;
+        let report = self.worker.finish()?;
+        self.endpoint.retire()?;
+        Ok(report)
+    }
+}
+
+fn input(id: Identity, guard: Guard) -> Input {
+    match id.source {
+        Source::Simulator => Input {
+            source: Box::new(Simulator::new(id.instance)),
+            minimum: 1,
+            failures: None,
+        },
+        Source::Device => {
+            let (source, failures) = DeviceSource::new(id.instance, move |settings| {
+                guard
+                    .lock()
+                    .map_err(|_| isds_device::Error::Ownership)?
+                    .device()
+                    .ok_or(isds_device::Error::Ownership)?
+                    .capture(settings)
+            });
+            Input {
+                minimum: source.settings().samples_per_channel,
+                source: Box::new(source),
+                failures: Some(failures),
+            }
+        }
+    }
+}
+
+/// Only the winner applies `initial`. Attachers inspect the running session.
+pub fn start_shared(
+    source: Source,
+    initial: Settings,
+    role: Role,
+) -> Result<(Option<LiveHost>, SharedClient)> {
+    start_with(source, initial, role, input)
+}
+
+pub(crate) fn start_with(
+    source: Source,
+    initial: Settings,
+    role: Role,
+    make: impl FnOnce(Identity, Guard) -> Input,
+) -> Result<(Option<LiveHost>, SharedClient)> {
+    match elect(source, |reservation, endpoint, listener| {
+        let guard = Arc::new(Mutex::new(reservation));
+        let mut endpoint = endpoint;
+        let id = endpoint.identity();
+        let worker = Worker::start(id, make(id, guard.clone()), initial)?;
+        let server = Server::start(listener, id, Some(worker.hub.clone()))?;
+        let client = SharedClient::join(endpoint.local_client()?, role)?;
+        endpoint.publish()?;
+        Ok((
+            Some(LiveHost {
+                server,
+                worker,
+                endpoint,
+                _guard: guard,
+            }),
+            client,
+        ))
+    })? {
+        SessionWinner::Host(pair) => Ok(pair),
+        SessionWinner::Attached(client) => Ok((None, SharedClient::join(client, role)?)),
+    }
+}
+
+pub fn attach_shared(source: Source, role: Role) -> Result<SharedClient> {
+    SharedClient::join(crate::attach(source)?, role)
+}

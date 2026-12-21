@@ -5,7 +5,12 @@ mod endpoint;
 mod json;
 mod local;
 mod server;
+mod shared;
 mod wire;
+pub use shared::{
+    Capabilities, Capture, Fault, LiveHost, Rejection, Report, Role, SharedClient, SharedError,
+    Snapshot, attach_shared, start_shared,
+};
 
 use endpoint::{Directory, Endpoint, Reservation};
 use isds_device::{CaptureOwner, CaptureSettings, RawCapture};
@@ -42,6 +47,7 @@ pub enum Error {
     Timeout,
     Lost,
     Ending,
+    UnsupportedSettings,
     Io,
 }
 
@@ -108,9 +114,36 @@ pub fn start_or_attach<T>(
     source: Source,
     initialize: impl FnOnce(Identity, Option<DeviceAccess<'_>>) -> Result<T>,
 ) -> Result<Session<T>> {
+    match elect(source, |mut reservation, mut endpoint, listener| {
+        let identity = endpoint.identity();
+        let state = initialize(identity, reservation.device().map(DeviceAccess))?;
+        let server = Server::start(listener, identity, None)?;
+        endpoint.publish()?;
+        Ok(Host {
+            server,
+            state,
+            endpoint,
+            reservation,
+        })
+    })? {
+        SessionWinner::Host(host) => Ok(Session::Host(host)),
+        SessionWinner::Attached(client) => Ok(Session::Attached(client)),
+    }
+}
+
+enum SessionWinner<T> {
+    Host(T),
+    Attached(Client),
+}
+
+fn elect<T>(
+    source: Source,
+    // Keep the reservation alive through endpoint cleanup on failed initialization.
+    start: impl FnOnce(Reservation, Endpoint, std::os::unix::net::UnixListener) -> Result<T>,
+) -> Result<SessionWinner<T>> {
     let directory = Directory::open(source, true)?;
     let until = Instant::now() + TIMEOUT;
-    let mut reservation = match directory.reserve() {
+    let reservation = match directory.reserve() {
         Ok(guard) => guard,
         Err(Error::Busy) => {
             #[cfg(test)]
@@ -123,7 +156,7 @@ pub fn start_or_attach<T>(
                     Err(Error::Unavailable) => {
                         std::thread::sleep(remaining.min(Duration::from_millis(10)))
                     }
-                    result => return result.map(Session::Attached),
+                    result => return result.map(SessionWinner::Attached),
                 }
             }
         }
@@ -131,19 +164,10 @@ pub fn start_or_attach<T>(
     };
     #[cfg(test)]
     tests::pause("reserved", None);
-    let (mut endpoint, listener) = directory.bind()?;
+    let (endpoint, listener) = directory.bind()?;
     #[cfg(test)]
     tests::pause("bound", None);
-    let identity = endpoint.identity();
-    let state = initialize(identity, reservation.device().map(DeviceAccess))?;
-    let server = Server::start(listener, identity)?;
-    endpoint.publish()?;
-    Ok(Session::Host(Host {
-        server,
-        state,
-        endpoint,
-        reservation,
-    }))
+    start(reservation, endpoint, listener).map(SessionWinner::Host)
 }
 
 /// Never creates a directory, takes a lock or starts a session.

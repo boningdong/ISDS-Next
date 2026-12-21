@@ -2,8 +2,69 @@
 
 `isds-session` lets the first long-running application host a local session in its own process.
 No service, network listener or AI credentials are required.
-The library handles reservation, discovery and connection lifetime.
-It does not start acquisition, record samples or provide control, measurement or frame access over IPC.
+Use `start_shared` for acquisition and control, or the lower-level `start_or_attach` for ownership and status alone.
+Both APIs use the same election and connection limits.
+Clients own analysis, display settings and any explicit disk recording.
+
+## Shared acquisition
+
+Call `start_shared(source, initial, role)` with `isds_acquisition::Settings`.
+The result is `(Option<LiveHost>, SharedClient)`.
+Only the winner gets `Some(host)` and applies the initial settings.
+Keep that guard alive for the session, even when replacing a client.
+The host application joins over the socket before discovery publication and occupies one of eight peer slots.
+`attach_shared(source, role)` connects without electing.
+A status-only owner rejects shared requests; never fall back to opening a device after an attachment error.
+
+The winner runs one worker, using `Simulator` or `DeviceSource` under the existing reservation.
+A device session starts ordinary acquisition immediately, so choose `Source::Simulator` for offline work.
+Starts are separated by at least the longer of 16 ms and the requested sample span, without catch-up bursts.
+The sample clock and continuity come from each original frame.
+
+### Read and write policy
+
+`inspect()` returns one snapshot of accepted settings, usable capture capabilities, control, retention and worker status.
+`rates_hz` lists selectable capture rates; it does not imply confirmed timing or expose every rate advertised by a descriptor.
+The device's current minimum and maximum counts both equal its exact preset.
+`configure(&snapshot, settings)` checks authority, control epoch, settings revision and limits before committing.
+Success increments `revision` and sets `pending` until a pull starts with those settings.
+Only one change can wait for the next pull.
+An earlier pull may finish afterward with its original revision; compare `latest_revision` or `Capture::revision` and always inspect `Frame::metadata().applied`.
+Unknown applied settings remain unknown.
+
+Each connection joins once with `Role::Observer`, `Role::Operator` or `Role::Ai`.
+These are application roles for cooperating same-user processes; peer credentials establish the user, not human intent.
+Observers only read.
+When `controller` is zero operators may configure and an AI client may `claim(&snapshot)` without a prompt.
+A nonzero `controller` identifies the sole AI writer by its session-specific `peer` number.
+Reads remain available to all roles.
+An operator can `reclaim(&snapshot)` immediately during a pull, and the holder can `release(&snapshot)`.
+Control changes advance `epoch` independently of settings revisions.
+Reclaim preserves already accepted changes and invalidates earlier write permissions, even across another claim.
+Detection of disconnect, peer removal, failure or shutdown also revokes the grant.
+Expiry occurs at 30 seconds of monotonic time since grant or successful controller configuration, checked before the next operation.
+Reads, repeated claims and rejected writes do not extend it.
+After a stale or denied request, inspect again and present the change to the caller; never renew control or replay a write implicitly.
+
+### Reading captures
+
+`latest()` returns a complete `Capture`; `exact(identity.capture_id(number))` uses the original session identity and a one-based number.
+Capture IDs advance by one across setting changes.
+`oldest` and `latest` are both zero before the first frame.
+An empty session or future number yields `Unavailable`, an evicted frame `Expired`, and a different origin or instance `Foreign`.
+The server evicts oldest first above 32 frames or 32 MiB encoded, so two-channel 65,536-sample volt frames fit 31 at a time.
+For recording, start at an explicit number and request consecutive IDs independently of display updates.
+Treat expiration as a recording failure, without substituting the latest frame.
+No files are created for captures by default.
+
+`SharedError::Rejected` preserves the connection.
+On a source fault `inspect().fault` changes from `Running`, further mutations and unavailable new captures return `Failed`, and retained frames remain readable.
+Stop the host explicitly to release the reservation before a new start.
+`SharedError::Transport` ends the connection, including `Ending` on orderly shutdown or `Lost` after a crash.
+`LiveHost::shutdown` stops admission and acquisition, drains transport, joins any outstanding source operation, retires the endpoint and releases the guard.
+Check the returned `Report` for the primary failure, device detail, cleanup failure and worker panic.
+The transport deadline cannot interrupt a synchronous device transfer.
+Dropping the host performs cleanup without reporting errors.
 
 ## Ownership
 
@@ -46,7 +107,7 @@ Resolve conflicts by checking ownership and contents before any manual cleanup.
 
 ## Wire version 1
 
-Each message is a four-byte unsigned big-endian length followed by 1–65,536 bytes of UTF-8 JSON.
+Each control message is a four-byte unsigned big-endian length followed by 1–65,536 bytes of UTF-8 JSON.
 `source`, `kind` and `instance` must be strings, as must `error` when present on a failure.
 These examples show bodies in exchange order.
 Use the same `source` (`device` or `simulator`) and `instance` throughout.
@@ -73,6 +134,28 @@ Invalid requests receive a terminal failure when possible, for example:
 `malformed` covers invalid lengths, schema and operations; `incompatible` covers version or identity mismatch.
 The Rust API also distinguishes `Busy` (reservation held without readiness), `Unavailable` (absent endpoint), `UnsafePath`, `Conflict`, `Access`, `Timeout`, `Lost`, `Ending` and other `Io` failures.
 Peer rejection, saturation, transport timeouts or crashes can close the connection without a final message.
+
+### Shared operations, API 1
+
+After `ready` the shared client sends `join` once, then serial requests.
+The [operation types](../session/src/shared/protocol.rs) define the exact fields, units and errors.
+For example:
+
+```json
+{"version":1,"source":"simulator","instance":"000000000000001a","kind":"shared","shared":{"api":1,"payload":{"request":{"join":{"role":"observer"}}}}}
+{"version":1,"source":"simulator","instance":"000000000000001a","kind":"shared","shared":{"api":1,"payload":{"request":{"exact":{"number":1}}}}}
+{"version":1,"source":"simulator","instance":"000000000000001a","kind":"shared","shared":{"api":1,"payload":{"reply":{"op":"exact","outcome":{"rejected":{"reason":"expired"}}}}}}
+```
+
+Each reply echoes the operation and contains `state`, `rejected` or `capture`.
+Only `capture` carries a binary tail, a [v1 recording](recording.md) containing one frame and its end record.
+Its `bytes` field gives the exact length from 1 through 2,097,152 bytes.
+The client checks lengths before allocation, checksums, identity and EOF before returning the frame.
+The JSON header and binary tail share one two-second output deadline; the client budgets two seconds for the entire exchange.
+The server encodes once per pull and pins at most one immutable reply per peer, up to 16 MiB beyond history.
+Allow separate storage for one source frame, the encoder's payload and output buffers and the immutable copy during publication.
+Each client holds at most one 2 MiB receive buffer and a decoder payload bounded by that envelope, plus decoded data and caller-retained frames.
+These are data limits; allocator capacity, metadata, JSON and socket buffers also consume memory.
 
 ## Shutdown and verification
 

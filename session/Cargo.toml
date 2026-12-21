@@ -6,6 +6,8 @@ rust-version.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 isds-device = { path = "../device" }
+isds-acquisition = { path = "../acquisition" }
+isds-recording = { path = "../recording" }
 getrandom = "0.3"
 libc = "0.2"
 rustix = { version = "1", features = ["net", "event"] }

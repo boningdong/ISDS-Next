@@ -265,6 +265,13 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
+    pub fn local_client(&self) -> Result<Client> {
+        let until = Instant::now() + TIMEOUT;
+        let stream = local::connect(&self.directory.socket(self.record.instance), until)?;
+        local::verify(&stream)?;
+        Client::hello(stream, self.identity(), until)
+    }
+
     pub fn identity(&self) -> Identity {
         Identity {
             source: self.record.source,

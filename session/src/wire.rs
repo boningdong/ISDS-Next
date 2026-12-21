@@ -1,8 +1,8 @@
+use crate::shared::protocol::{Envelope, Payload, Reply, Request};
 use crate::{Error, Identity, Result, Source, TIMEOUT, local};
 use rustix::event::PollFlags;
 use serde::{Deserialize, Serialize};
 use std::io::{ErrorKind, Read, Write};
-use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,7 @@ pub(crate) enum Kind {
     Status,
     Ending,
     Failure,
+    Shared,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -33,8 +34,19 @@ struct Message {
         deserialize_with = "error_code"
     )]
     error: Option<Error>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "extension"
+    )]
+    shared: Option<Envelope>,
 }
 
+fn extension<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Envelope>, D::Error> {
+    crate::json::object(d).map(Some)
+}
 fn error_code<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Option<Error>, D::Error> {
@@ -42,6 +54,14 @@ fn error_code<'de, D: serde::Deserializer<'de>>(
 }
 
 pub(crate) fn encode(id: Identity, kind: Result<Kind>) -> Result<Vec<u8>> {
+    packet(id, kind, None)
+}
+
+pub(crate) fn shared(id: Identity, payload: Payload) -> Result<Vec<u8>> {
+    packet(id, Ok(Kind::Shared), Some(Envelope { api: 1, payload }))
+}
+
+fn packet(id: Identity, kind: Result<Kind>, shared: Option<Envelope>) -> Result<Vec<u8>> {
     let mut frame = vec![0; 4];
     serde_json::to_writer(
         &mut frame,
@@ -51,6 +71,7 @@ pub(crate) fn encode(id: Identity, kind: Result<Kind>) -> Result<Vec<u8>> {
             instance: format!("{:016x}", id.instance),
             kind: kind.unwrap_or(Kind::Failure),
             error: kind.err(),
+            shared,
         },
     )
     .map_err(|_| Error::Io)?;
@@ -111,19 +132,31 @@ impl Input {
         {
             return Err(Error::Incompatible);
         }
-        if (message.kind == Kind::Failure) != message.error.is_some() {
+        if (message.kind == Kind::Failure) != message.error.is_some()
+            || (message.kind == Kind::Shared) != message.shared.is_some()
+        {
             return Err(Error::Malformed);
+        }
+        if message.shared.as_ref().is_some_and(|e| e.api != 1) {
+            return Err(Error::Incompatible);
         }
         Ok(message)
     }
 
-    pub fn request(&self, id: Identity, attached: bool) -> Result<Kind> {
-        match (attached, self.decode(id)?.kind) {
-            (false, Kind::Hello) => Ok(Kind::Ready),
-            (true, Kind::Status) => Ok(Kind::Status),
+    pub fn request(&self, id: Identity, attached: bool) -> Result<Dispatch> {
+        let message = self.decode(id)?;
+        match (attached, message.kind, message.shared.map(|e| e.payload)) {
+            (false, Kind::Hello, None) => Ok(Dispatch::Base(Kind::Ready)),
+            (true, Kind::Status, None) => Ok(Dispatch::Base(Kind::Status)),
+            (true, Kind::Shared, Some(Payload::Request(request))) => Ok(Dispatch::Shared(request)),
             _ => Err(Error::Malformed),
         }
     }
+}
+
+pub(crate) enum Dispatch {
+    Base(Kind),
+    Shared(Request),
 }
 
 pub(crate) fn send(stream: &mut UnixStream, frame: &[u8], sent: &mut usize) -> Result<bool> {
@@ -137,13 +170,16 @@ pub(crate) fn send(stream: &mut UnixStream, frame: &[u8], sent: &mut usize) -> R
 }
 
 pub struct Client {
-    stream: UnixStream,
+    stream: Option<UnixStream>,
     identity: Identity,
 }
 
 impl Client {
     pub(crate) fn hello(stream: UnixStream, identity: Identity, end: Instant) -> Result<Self> {
-        let mut client = Self { stream, identity };
+        let mut client = Self {
+            stream: Some(stream),
+            identity,
+        };
         client.exchange(Kind::Hello, Kind::Ready, end)?;
         Ok(client)
     }
@@ -164,39 +200,79 @@ impl Client {
     /// Returns false on idle expiry. Once a message begins it has two seconds to finish.
     pub fn wait_for_end(&mut self, idle: Duration) -> Result<bool> {
         use rustix::event::PollFd;
-        let mut fds = [PollFd::new(&self.stream, PollFlags::IN)];
+        let mut fds = [PollFd::new(
+            self.stream.as_ref().ok_or(Error::Lost)?,
+            PollFlags::IN,
+        )];
         local::wait(&mut fds, Instant::now().checked_add(idle))?;
         if fds[0].revents().is_empty() {
             return Ok(false);
         }
         let result = self.receive(Kind::Ending, Instant::now() + TIMEOUT);
-        let _ = self.stream.shutdown(Shutdown::Both);
+        self.stream.take();
         result.map(|_| true)
     }
 
     fn exchange(&mut self, request: Kind, expected: Kind, end: Instant) -> Result<()> {
         let frame = encode(self.identity, Ok(request))?;
+        self.transact(frame, end, |client| client.receive(expected, end))
+    }
+
+    pub(crate) fn call<T>(
+        &mut self,
+        request: Request,
+        read: impl FnOnce(Reply, &mut UnixStream, Instant) -> Result<T>,
+    ) -> Result<T> {
+        let end = Instant::now() + TIMEOUT;
+        if self.wait_for_end(Duration::ZERO)? {
+            return Err(Error::Ending);
+        }
+        let op = request.op();
+        let frame = shared(self.identity, Payload::Request(request))?;
+        self.transact(frame, end, |client| {
+            let message = client.message(Kind::Shared, end)?;
+            match message.shared.map(|e| e.payload) {
+                Some(Payload::Reply(reply)) if reply.op == op => {
+                    read(reply, client.stream.as_mut().ok_or(Error::Lost)?, end)
+                }
+                _ => Err(Error::Malformed),
+            }
+        })
+    }
+
+    fn transact<T>(
+        &mut self,
+        frame: Vec<u8>,
+        end: Instant,
+        receive: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
         let mut sent = 0;
         let result = (|| {
             loop {
-                local::ready(&self.stream, PollFlags::OUT, end)?;
-                if send(&mut self.stream, &frame, &mut sent)? {
+                let stream = self.stream.as_mut().ok_or(Error::Lost)?;
+                local::ready(stream, PollFlags::OUT, end)?;
+                if send(stream, &frame, &mut sent)? {
                     break;
                 }
             }
-            self.receive(expected, end)
+            receive(self)
         })();
         if result.is_err() {
-            let _ = self.stream.shutdown(Shutdown::Both);
+            self.stream.take();
         }
         result
     }
 
     fn receive(&mut self, expected: Kind, end: Instant) -> Result<()> {
+        self.message(expected, end).map(|_| ())
+    }
+
+    fn message(&mut self, expected: Kind, end: Instant) -> Result<Message> {
         let mut input = Input::default();
         loop {
-            local::ready(&self.stream, PollFlags::IN, end)?;
-            if input.step(&mut self.stream)?.is_some() {
+            let stream = self.stream.as_mut().ok_or(Error::Lost)?;
+            local::ready(stream, PollFlags::IN, end)?;
+            if input.step(stream)?.is_some() {
                 break;
             }
         }
@@ -205,7 +281,7 @@ impl Client {
             return Err(error);
         }
         if message.kind == expected {
-            Ok(())
+            Ok(message)
         } else if message.kind == Kind::Ending {
             Err(Error::Ending)
         } else {

@@ -1,4 +1,8 @@
-use crate::wire::{Input, Kind, encode, send};
+use crate::shared::{
+    protocol::Payload,
+    state::{Body, Connection, Hub, lock},
+};
+use crate::wire::{Dispatch, Input, Kind, encode, send};
 use crate::{Error, Identity, Result, TIMEOUT, local};
 use rustix::event::{PollFd, PollFlags};
 use std::io::ErrorKind;
@@ -14,12 +18,18 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn start(listener: UnixListener, id: Identity) -> Result<Self> {
+    pub fn start(listener: UnixListener, id: Identity, hub: Option<Hub>) -> Result<Self> {
         listener.set_nonblocking(true)?;
         let (wake, stop) = UnixStream::pair()?;
         let worker = thread::Builder::new()
             .name("isds-session".into())
-            .spawn(move || serve(listener, stop, id))?;
+            .spawn(move || {
+                let result = serve(listener, stop, id, hub.as_ref());
+                if let Some(hub) = hub {
+                    lock(&hub).stop();
+                }
+                result
+            })?;
         Ok(Self {
             wake: Some(wake),
             worker: Some(worker),
@@ -46,13 +56,15 @@ struct Peer {
     attached: bool,
     input: Input,
     output: Vec<u8>,
+    connection: Option<Connection>,
+    body: Option<Body>,
     sent: usize,
     terminal: bool,
     deadline: Option<Instant>,
 }
 
 impl Peer {
-    fn new(stream: UnixStream) -> Result<Self> {
+    fn new(stream: UnixStream, hub: Option<&Hub>) -> Result<Self> {
         stream.set_nonblocking(true)?;
         local::verify(&stream)?;
         #[cfg(test)]
@@ -62,6 +74,8 @@ impl Peer {
             attached: false,
             input: Input::default(),
             output: Vec::new(),
+            connection: hub.cloned().map(Connection::new),
+            body: None,
             sent: 0,
             terminal: false,
             deadline: Some(Instant::now() + TIMEOUT),
@@ -69,7 +83,7 @@ impl Peer {
     }
 
     fn poll(&self) -> PollFd<'_> {
-        let events = if self.output.is_empty() {
+        let events = if self.output.is_empty() && self.body.is_none() {
             PollFlags::IN
         } else {
             PollFlags::OUT
@@ -88,14 +102,37 @@ impl Peer {
         Ok(())
     }
 
+    fn respond(&mut self, id: Identity, request: Result<Dispatch>) -> Result<()> {
+        let result = match request {
+            Ok(Dispatch::Base(kind)) => return self.queue(id, Ok(kind)),
+            Ok(Dispatch::Shared(request)) => self
+                .connection
+                .as_mut()
+                .ok_or(Error::Incompatible)
+                .and_then(|c| c.handle(request)),
+            Err(error) => Err(error),
+        };
+        match result {
+            Err(error) => self.queue(id, Err(error)),
+            Ok((reply, body)) => {
+                self.input = Input::default();
+                self.output = crate::wire::shared(id, Payload::Reply(reply))?;
+                self.body = body;
+                self.sent = 0;
+                self.deadline = Some(Instant::now() + TIMEOUT);
+                Ok(())
+            }
+        }
+    }
+
     // Spend at most one read or write per peer per turn.
     fn advance(&mut self, id: Identity, ready: bool, stopping: bool) -> Result<()> {
         if self.deadline.is_some_and(|end| Instant::now() >= end) {
             #[cfg(test)]
-            crate::tests::load::expired(!self.output.is_empty());
+            crate::tests::load::expired(!self.output.is_empty() || self.body.is_some());
             return Err(Error::Timeout);
         }
-        if stopping && self.output.is_empty() {
+        if stopping && self.output.is_empty() && self.body.is_none() {
             if !self.attached {
                 return Err(Error::Ending);
             }
@@ -104,13 +141,24 @@ impl Peer {
         if !ready {
             return Ok(());
         }
-        if !self.output.is_empty() {
-            if send(&mut self.stream, &self.output, &mut self.sent)? {
+        if !self.output.is_empty() || self.body.is_some() {
+            let header = !self.output.is_empty();
+            let bytes = if header {
+                &self.output[..]
+            } else {
+                self.body.as_deref().ok_or(Error::Io)?
+            };
+            if send(&mut self.stream, bytes, &mut self.sent)? {
                 if self.terminal {
                     return Err(Error::Ending);
                 }
                 self.attached = true;
                 self.output.clear();
+                self.sent = 0;
+                if header && self.body.is_some() {
+                    return Ok(());
+                }
+                self.body = None;
                 self.deadline = None;
                 if stopping {
                     self.queue(id, Ok(Kind::Ending))?;
@@ -125,13 +173,13 @@ impl Peer {
                 Err(Error::Malformed) => Err(Error::Malformed),
                 Err(error) => return Err(error),
             };
-            self.queue(id, response)?;
+            self.respond(id, response)?;
         }
         Ok(())
     }
 }
 
-fn serve(listener: UnixListener, stop: UnixStream, id: Identity) -> Result<()> {
+fn serve(listener: UnixListener, stop: UnixStream, id: Identity, hub: Option<&Hub>) -> Result<()> {
     let mut peers = Vec::<Peer>::with_capacity(LIMIT);
     let mut drain = None;
     loop {
@@ -148,6 +196,9 @@ fn serve(listener: UnixListener, stop: UnixStream, id: Identity) -> Result<()> {
         }
         let count = peers.len();
         if active[count] {
+            if let Some(hub) = hub {
+                lock(hub).stop();
+            }
             drain = Some(Instant::now() + TIMEOUT);
         }
         let mut events = active.into_iter();
@@ -162,7 +213,7 @@ fn serve(listener: UnixListener, stop: UnixStream, id: Identity) -> Result<()> {
         } else if active[count + 1] {
             match listener.accept() {
                 Ok((stream, _)) if peers.len() < LIMIT => {
-                    if let Ok(peer) = Peer::new(stream) {
+                    if let Ok(peer) = Peer::new(stream, hub) {
                         peers.push(peer);
                         #[cfg(test)]
                         crate::tests::load::admitted(peers.len());
