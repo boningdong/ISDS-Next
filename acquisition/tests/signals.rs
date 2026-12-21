@@ -48,6 +48,10 @@ fn exact_pwm_and_independent_rc_recurrence_at_all_rates() {
         assert!(max_error < 1e-9);
         assert!((trough - 0.40834482114).abs() < 1e-9);
         assert!((peak - 2.41605118602).abs() < 1e-9);
+        // A one-bit difference can turn an exact trigger touch into a crossing.
+        let expected_peak = 3.3 * (1. - (-160_f64 / 135.).exp()) / (1. - (-400_f64 / 135.).exp());
+        assert_eq!(rc[high], expected_peak);
+        assert_eq!(rc[0], expected_peak * (-240_f64 / 135.).exp());
 
         let mut split = Simulator::new(10);
         split

@@ -109,7 +109,12 @@ fn signals(settings: Settings, start: u64) -> Vec<Channel> {
         let us = phase as f64 / per_us as f64;
         if phase < 160 * per_us {
             pwm.push(HIGH);
-            rc.push(HIGH - (HIGH - low) * (-us / TAU_US).exp());
+            // Preserve the exact trough for strict trigger comparisons.
+            rc.push(if phase == 0 {
+                low
+            } else {
+                HIGH - (HIGH - low) * (-us / TAU_US).exp()
+            });
         } else {
             pwm.push(0.);
             rc.push(peak * (-(us - 160.) / TAU_US).exp());
