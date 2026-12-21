@@ -82,7 +82,8 @@ impl Paths {
 const STAGING_PREFIX: &str = ".isds-";
 const STAGING_SUFFIX: &str = ".partial";
 
-fn destination_path(path: &Path) -> Result<PathBuf, FileError> {
+/// Check a literal recording operand without accessing the filesystem.
+pub fn validate_filename(path: &Path) -> Result<(), FileError> {
     // Path components and absolute() can erase a final slash or "/.".
     // Check the original spelling before deriving any sibling path.
     let name = path
@@ -92,7 +93,7 @@ fn destination_path(path: &Path) -> Result<PathBuf, FileError> {
                 .as_encoded_bytes()
                 .ends_with(name.as_encoded_bytes())
         })
-        .ok_or(FileError::InvalidPath("output must end with a filename"))?;
+        .ok_or(FileError::InvalidPath("path must end with a filename"))?;
     if let Some(name) = name.to_str() {
         let lower = name.to_ascii_lowercase();
         if lower
@@ -101,10 +102,15 @@ fn destination_path(path: &Path) -> Result<PathBuf, FileError> {
             .is_some_and(|nonce| nonce.len() == 16 && nonce.bytes().all(|b| b.is_ascii_hexdigit()))
         {
             return Err(FileError::InvalidPath(
-                "output name is reserved for recording staging",
+                "filename is reserved for recording staging",
             ));
         }
     }
+    Ok(())
+}
+
+fn destination_path(path: &Path) -> Result<PathBuf, FileError> {
+    validate_filename(path)?;
     // Anchor relative paths without rewriting the caller's path components.
     Ok(if path.is_absolute() {
         path.to_owned()

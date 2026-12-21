@@ -9,7 +9,13 @@ The encoder reuses one payload buffer and synchronous writes can delay further a
 `next_frame` returns original `isds_acquisition::Frame` values in order.
 Treat them as provisional until `Ok(None)` verifies the end count and EOF.
 Call `validate` to drain the stream and check the total before accepting it.
-For output that requires prior validation, validate and reopen an unchanged file.
+For a verified selection, pass a stream at the header and a one-based `NonZeroU64` ordinal to `isds_recording::select`.
+The returned `Selection` includes the ordinal, verified total and original frame (`None` past the end).
+Ordinals count stored frames independently of capture numbers.
+Each call scans through EOF, retaining at most the selected frame alongside the reader's working storage.
+Rewind or reopen the unchanged file to move forward or backward.
+For file input, check the literal operand with `isds_recording::validate_filename` before opening; see [filename restrictions](#publishing-a-file).
+Stream readers know nothing about filenames or publication.
 The reader holds one encoded payload plus the frame being decoded; callers control retention.
 
 ## Framing

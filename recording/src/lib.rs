@@ -4,10 +4,11 @@ mod destination;
 mod encode;
 mod record;
 
-pub use destination::{Destination, FileError};
+pub use destination::{Destination, FileError, validate_filename};
 
 use isds_acquisition::{CaptureId, Frame};
 use std::io::{self, Read, Write};
+use std::num::NonZeroU64;
 
 pub const VERSION: u16 = 1;
 const MAGIC: &[u8; 8] = b"ISDSREC\n";
@@ -109,6 +110,33 @@ pub struct Reader<R> {
     payload: Vec<u8>,
     failed: bool,
     done: bool,
+}
+
+/// A one-based position in a fully validated recording.
+/// `frame` is absent only when `ordinal` exceeds `total`.
+#[derive(Debug)]
+pub struct Selection {
+    pub ordinal: NonZeroU64,
+    pub total: u64,
+    pub frame: Option<Frame>,
+}
+
+/// Scan from the header to exact EOF, retaining only the requested frame.
+/// Rewind or supply a fresh stream for another selection.
+pub fn select(input: impl Read, ordinal: NonZeroU64) -> Result<Selection> {
+    let mut reader = Reader::open(input)?;
+    let mut selected = None;
+    while let Some(frame) = reader.next_frame()? {
+        if reader.sequence.count == ordinal.get() {
+            selected = Some(frame);
+            break;
+        }
+    }
+    Ok(Selection {
+        ordinal,
+        total: reader.validate()?,
+        frame: selected,
+    })
 }
 
 impl<R: Read> Reader<R> {

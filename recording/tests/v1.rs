@@ -1,6 +1,7 @@
 use isds_acquisition::*;
-use isds_recording::{Error, Reader, Writer};
+use isds_recording::{Error, Reader, Writer, select};
 use std::io::{self, Read};
+use std::num::NonZeroU64;
 use std::time::Duration;
 
 // Hand-packed little-endian fields; checksums from Python zlib.crc32.
@@ -86,6 +87,70 @@ fn round_trip(frames: &[Frame]) -> Vec<u8> {
     }
     assert_eq!(reader.validate().unwrap(), n);
     bytes
+}
+
+#[test]
+fn selection_uses_ordinal_and_preserves_the_original_frame() {
+    let first = fixture();
+    let one = select(&golden()[..], NonZeroU64::MIN).unwrap();
+    assert_eq!(one.total, 1);
+    assert_eq!(one.frame.as_ref(), Some(&first));
+    let Samples::Volts(values) = &one.frame.as_ref().unwrap().channels()[1].samples else {
+        panic!("missing volts");
+    };
+    assert_eq!(
+        values.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+        [1 << 63, 1]
+    );
+    let mut m = first.metadata().clone();
+    m.id.number += 1;
+    m.applied = None;
+    m.requested.samples_per_channel = 2;
+    m.first_index = None;
+    m.host_elapsed = None;
+    m.within = Continuity::Unknown;
+    let mut channels = first.channels().to_vec();
+    channels.reverse();
+    channels[0].applied = None;
+    channels[1].requested = None;
+    let second = Frame::new(m.clone(), channels.clone()).unwrap();
+    m.id.number += 1;
+    m.requested.rate_hz = 88;
+    let frames = [first, second, Frame::new(m, channels).unwrap()];
+    let bytes = round_trip(&frames);
+    for n in [1, 3, 2, 1, 4] {
+        let ordinal = NonZeroU64::new(n).unwrap();
+        let selected = select(&bytes[..], ordinal).unwrap();
+        assert_eq!(selected.ordinal, ordinal);
+        assert_eq!(selected.total, 3);
+        assert_eq!(selected.frame.as_ref(), frames.get(n as usize - 1));
+    }
+}
+
+#[test]
+fn selection_requires_eof_and_releases_input_on_failure() {
+    struct Fault<'a>(&'a std::cell::Cell<bool>);
+    impl Read for Fault<'_> {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other("injected"))
+        }
+    }
+    impl Drop for Fault<'_> {
+        fn drop(&mut self) {
+            self.0.set(true);
+        }
+    }
+    for n in [NonZeroU64::MIN, NonZeroU64::MAX] {
+        let dropped = std::cell::Cell::new(false);
+        let bytes = golden();
+        assert!(matches!(
+            select(bytes.as_slice().chain(Fault(&dropped)), n),
+            Err(Error::Io(_))
+        ));
+        assert!(dropped.get());
+        assert!(matches!(select(&bytes[..143], n), Err(Error::Incomplete)));
+        assert_eq!(select(&bytes[..], n).unwrap().total, 1);
+    }
 }
 
 #[test]
