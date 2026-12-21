@@ -21,6 +21,46 @@ fn begin(path: &Path) -> Destination {
 }
 
 #[test]
+fn reject_directory_operands_and_reserved_staging_names_before_open() {
+    let dir = directory();
+    for name in [
+        "plain/.",
+        "slash/",
+        "many//./",
+        "parent/..",
+        ".isds-0123456789abcdef.partial",
+        ".ISDS-ABCDEF0123456789.PARTIAL",
+    ] {
+        assert!(
+            matches!(
+                Destination::begin(dir.join(name)),
+                Err(FileError::InvalidPath(_))
+            ),
+            "{name}"
+        );
+        assert_eq!(dir.read_dir().unwrap().count(), 0);
+    }
+    for name in [
+        "./-ok",
+        "µ.isds",
+        "ordinary.partial",
+        ".isds-123.partial",
+        ".isds-0123456789abcdeg.partial",
+    ] {
+        let path = dir.join(name);
+        assert_eq!(begin(&path).finish().unwrap(), 1);
+        assert_eq!(
+            Reader::open(File::open(&path).unwrap())
+                .unwrap()
+                .validate()
+                .unwrap(),
+            1
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn existing_entries_and_competing_publish_are_preserved() {
     let dir = directory();
     let path = dir.join("record");

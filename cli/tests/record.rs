@@ -136,6 +136,34 @@ fn opt_in_bounded_json_and_plain_commands() {
 }
 
 #[test]
+fn reject_directory_only_and_staging_operands_and_reopen_literal_results() {
+    let dir = Sandbox::new();
+    for path in [
+        "plain/.",
+        "slash/",
+        "empty/..",
+        "./.isds-0123456789abcdef.partial",
+        ".ISDS-0123456789ABCDEF.PARTIAL",
+    ] {
+        let v = dir.invoke(&["record", "--frames", "1", "--output", path], 2);
+        assert_eq!(v["error"]["code"], "invalid_arguments");
+        assert_eq!(dir.0.read_dir().unwrap().count(), 0);
+    }
+    for path in [
+        "./-ok",
+        "µ.isds",
+        "plain.partial",
+        ".isds-123.partial",
+        "././literal.",
+    ] {
+        let v = dir.invoke(&["record", "--frames", "1", "--output", path], 0);
+        let reported = v["result"]["path"].as_str().unwrap();
+        assert_eq!(reported, path);
+        verify(&dir.0.join(reported), 1, 1_000_000, 16384);
+    }
+}
+
+#[test]
 fn malformed_or_unsupported_requests_create_nothing() {
     let dir = Sandbox::new();
     for args in [

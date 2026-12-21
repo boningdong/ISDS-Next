@@ -55,7 +55,11 @@ See [independent test vectors](../recording/tests/v1.rs).
 ## Publishing a file
 
 Use `Destination::begin` only in a trusted, stable directory on a filesystem supporting hard links.
-It creates a private random `.isds-*.partial` sibling exclusively and refuses existing destinations, including symlinks.
+The literal path must end with a filename; directory-only operands such as `trace/.` and `trace/` return `FileError::InvalidPath`.
+The basename `.isds-` followed by exactly 16 hexadecimal digits and `.partial` is reserved, ignoring ASCII case.
+For example, `.isds-0123456789abcdef.partial` returns `FileError::InvalidPath`, while `trace.partial` is available.
+Validation precedes file creation.
+The writer creates a private random sibling in that reserved namespace exclusively and refuses existing destinations, including symlinks.
 Call `append` for each frame and `finish` only after successful acquisition and shutdown.
 Finish writes the count, flushes and syncs the file, then creates the destination by hard link without replacement and removes the staging name.
 No directory synchronization or power-loss durability is promised.

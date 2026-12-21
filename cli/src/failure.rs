@@ -73,6 +73,7 @@ impl From<isds_recording::FileError> for Failure {
     fn from(error: isds_recording::FileError) -> Self {
         use isds_recording::FileError;
         match error {
+            FileError::InvalidPath(reason) => Self::new("invalid_arguments", reason),
             FileError::Exists => Self::new("recording_exists", "choose a new recording path"),
             FileError::Write(e) => e.into(),
             FileError::Cleanup {

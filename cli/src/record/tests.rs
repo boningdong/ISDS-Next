@@ -106,6 +106,24 @@ fn slow_sink_and_frozen_preview_keep_all_source_ids() {
 }
 
 #[test]
+fn unusable_destinations_never_acquire_device() {
+    type Capture = fn(CaptureSettings) -> Result<RawCapture, Error>;
+    let dir = path();
+    fs::create_dir(&dir).unwrap();
+    for name in ["plain/.", "slash/", ".isds-0123456789abcdef.partial"] {
+        let result = record(
+            request(&dir.join(name)),
+            Backend::Device,
+            &AtomicBool::new(false),
+            || -> Result<Capture, Error> { panic!("unexpected owner request") },
+        );
+        assert_eq!(result.err().unwrap().code, "invalid_arguments");
+        assert_eq!(dir.read_dir().unwrap().count(), 0);
+    }
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
 fn device_preflight_ownership_and_failure_cleanup() {
     let path = path();
     let stop = AtomicBool::new(false);

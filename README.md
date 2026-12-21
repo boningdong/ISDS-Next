@@ -39,6 +39,9 @@ Use unsigned decimal integers (32-bit rate, platform-sized count, 8-bit channel)
 
 Choose a **new** UTF-8 file path in a trusted directory with enough space and hard-link support.
 Prefix a filename starting with `-` with `./`.
+End the path with a filename; a trailing slash, `/.` or `/..` is invalid.
+Names of the form `.isds-` followed by exactly 16 hexadecimal digits and `.partial` are reserved for staging, ignoring ASCII case.
+These path errors return `invalid_arguments` before recording starts.
 For example, record three frames of both simulated channels:
 
 ```sh
@@ -62,7 +65,7 @@ The first acquisition or shutdown failure ends the run without publishing it.
 
 The [v1 binary format and Rust reader](docs/recording.md) preserve full-resolution samples, settings, timing, capture IDs and gaps.
 The final name appears only after successful completion; existing entries are never replaced.
-A crash can leave a hidden `.isds-*.partial` staging file.
+A crash can leave a hidden staging file matching the reserved pattern above.
 Treat it as uncommitted even if its contents appear complete.
 Check the destination after a reporting error or staging cleanup error: the recording can already be committed.
 

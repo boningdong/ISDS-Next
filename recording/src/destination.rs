@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
 pub enum FileError {
+    InvalidPath(&'static str),
     Exists,
     Write(Error),
     /// A failed unlink leaves a staging path. The destination may already be committed.
@@ -78,9 +79,43 @@ impl Paths {
     }
 }
 
+const STAGING_PREFIX: &str = ".isds-";
+const STAGING_SUFFIX: &str = ".partial";
+
+fn destination_path(path: &Path) -> Result<PathBuf, FileError> {
+    // Path components and absolute() can erase a final slash or "/.".
+    // Check the original spelling before deriving any sibling path.
+    let name = path
+        .file_name()
+        .filter(|name| {
+            path.as_os_str()
+                .as_encoded_bytes()
+                .ends_with(name.as_encoded_bytes())
+        })
+        .ok_or(FileError::InvalidPath("output must end with a filename"))?;
+    if let Some(name) = name.to_str() {
+        let lower = name.to_ascii_lowercase();
+        if lower
+            .strip_prefix(STAGING_PREFIX)
+            .and_then(|s| s.strip_suffix(STAGING_SUFFIX))
+            .is_some_and(|nonce| nonce.len() == 16 && nonce.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(FileError::InvalidPath(
+                "output name is reserved for recording staging",
+            ));
+        }
+    }
+    // Anchor relative paths without rewriting the caller's path components.
+    Ok(if path.is_absolute() {
+        path.to_owned()
+    } else {
+        std::env::current_dir()?.join(path)
+    })
+}
+
 impl Destination {
     pub fn begin(path: impl AsRef<Path>) -> Result<Self, FileError> {
-        let destination = std::path::absolute(path)?;
+        let destination = destination_path(path.as_ref())?;
         match destination.symlink_metadata() {
             Ok(_) => return Err(FileError::Exists),
             Err(e) if e.kind() == ErrorKind::NotFound => {}
@@ -88,7 +123,8 @@ impl Destination {
         }
         let nonce =
             getrandom::u64().map_err(|_| io::Error::other("cannot allocate staging name"))?;
-        let staging = destination.with_file_name(format!(".isds-{nonce:016x}.partial"));
+        let staging =
+            destination.with_file_name(format!("{STAGING_PREFIX}{nonce:016x}{STAGING_SUFFIX}"));
         let mut options = OpenOptions::new();
         #[cfg(unix)]
         {
