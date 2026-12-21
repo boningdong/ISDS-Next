@@ -2,6 +2,59 @@ use super::*;
 use isds_acquisition::{Frame, Samples, Simulator, Source};
 use std::f64::consts::TAU;
 
+#[test]
+fn cached_bins_follow_eviction_history_pending_waiting_and_single() {
+    use super::super::view::Tab;
+    use crossterm::event::KeyCode;
+    let mut sim = Simulator::new(42);
+    let mut v = View::default();
+    sim.start(v.settings).unwrap();
+    let check = |v: &mut View| {
+        let selected = v.snapshot().unwrap();
+        let id = selected.frame.metadata().id;
+        let rate = selected.settings.rate_hz;
+        for tab in [Tab::Spectrum, Tab::Scope] {
+            v.key(KeyCode::Char('v').into());
+            assert_eq!(v.tab, tab);
+            for ch in v.spectra().unwrap() {
+                let fft = &ch.as_ref().unwrap().fft;
+                assert_eq!((fft.capture, fft.rate_hz), (id, rate));
+            }
+        }
+        id
+    };
+    for i in 0..34 {
+        v.accept(sim.pull().unwrap()).unwrap();
+        if i >= 31 {
+            check(&mut v);
+        }
+    }
+    let latest = check(&mut v);
+    v.browse(-1);
+    let older = check(&mut v);
+    assert_ne!(older, latest);
+    assert_eq!(v.history_position(), Some((31, 32)));
+    v.browse(1);
+    assert_eq!(check(&mut v), latest);
+    v.key(KeyCode::Char('f').into());
+    v.accept(sim.pull().unwrap()).unwrap();
+    assert!(v.held && v.pending());
+    assert_eq!(check(&mut v), latest);
+    v.key(KeyCode::Char('g').into());
+    assert!(!v.held);
+    sim.configure(v.settings).unwrap();
+    v.config.level_v = 9.;
+    v.accept(sim.pull().unwrap()).unwrap();
+    assert!(v.waiting);
+    assert_eq!(check(&mut v), latest);
+    v.config.level_v = 1.65;
+    v.key(KeyCode::Char('g').into());
+    v.accept(sim.pull().unwrap()).unwrap();
+    assert!(v.held && !v.pending());
+    assert_ne!(check(&mut v), latest);
+    assert_eq!(v.snapshot().unwrap().settings.rate_hz, 4_000_000);
+}
+
 fn projection(values: &[f64], k: usize) -> f64 {
     let step = TAU * k as f64 / values.len() as f64;
     let (a, b) = values.iter().enumerate().fold((0., 0.), |(a, b), (i, v)| {

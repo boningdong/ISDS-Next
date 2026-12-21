@@ -6,6 +6,7 @@ mod controls;
 mod layouts;
 mod palette;
 mod pty;
+mod tabs;
 
 fn fixture() -> Frame {
     let mut sim = Simulator::new(5);
