@@ -8,7 +8,10 @@ static BLOCKED: AtomicUsize = AtomicUsize::new(0);
 static PARTIAL: AtomicUsize = AtomicUsize::new(0);
 
 pub fn constrain(stream: &UnixStream) {
-    if matches!(std::env::var("MODE").as_deref(), Ok("load" | "baseline")) {
+    if matches!(
+        std::env::var("MODE").as_deref(),
+        Ok("load" | "baseline" | "live-load" | "live-baseline")
+    ) {
         rustix::net::sockopt::set_socket_send_buffer_size(stream, 2048).unwrap();
     }
 }
@@ -19,7 +22,7 @@ pub fn expired(writing: bool) {
     if writing { &BLOCKED } else { &PARTIAL }.fetch_add(1, SeqCst);
 }
 
-fn usage() -> (f64, i64) {
+pub(super) fn usage() -> (f64, i64) {
     let mut data = std::mem::MaybeUninit::uninit();
     // SAFETY: getrusage initializes this output on success.
     let data = unsafe {

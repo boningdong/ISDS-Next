@@ -8,6 +8,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
+pub(crate) mod live;
 pub(crate) mod load;
 mod protocol;
 
@@ -82,6 +83,7 @@ fn child() {
     event("waiting");
     command();
     match mode.as_str() {
+        mode if mode.starts_with("live-") => live::run(mode),
         "direct" => match CaptureOwner::acquire() {
             Ok(_guard) => {
                 event("locked");

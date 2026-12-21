@@ -166,5 +166,8 @@ Dropping the host performs the same cleanup without reporting errors.
 Treat terminal events and exchange errors as final; no request is replayed.
 
 Run `cargo test --offline --locked -p isds-session -- --nocapture --test-threads=1` after fetching workspace dependencies.
-Tests use temporary child homes, injected state and guard acquisition only.
+Tests use temporary child homes, simulation, injected sources and guard acquisition only.
 The saturation test uses smaller server send buffers in its child process to force blocked writes.
+Run the longer comparison separately with `cargo test --offline --locked --release -p isds-session matched_full_frame_load -- --ignored --nocapture --test-threads=1`.
+It compares two active readers with and without a stalled reader, twice each for ten seconds.
+The transcript records completed pulls, unique deliveries, peak resident bytes, process CPU seconds, maximum paired read latency and shutdown time.
