@@ -153,12 +153,34 @@ impl CaptureOwner {
 
     fn at(path: &Path) -> Result<Self, Error> {
         // Keep the inode in place across runs so competing processes lock the same file.
-        let owner = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(path)
-            .map_err(|_| Error::Ownership)?;
+        let mut options = OpenOptions::new();
+        options.create(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            // A FIFO must not stall startup. Never follow a substituted lock.
+            options
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+            if let Ok(metadata) = path.symlink_metadata()
+                && !metadata.is_file()
+            {
+                return Err(Error::Ownership);
+            }
+        }
+        let owner = options.open(path).map_err(|_| Error::Ownership)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let metadata = owner.metadata().map_err(|_| Error::Ownership)?;
+            // SAFETY: geteuid has no arguments or preconditions.
+            if !metadata.is_file()
+                || metadata.nlink() != 1
+                || metadata.uid() != unsafe { libc::geteuid() }
+            {
+                return Err(Error::Ownership);
+            }
+        }
         owner.try_lock().map_err(|err| match err {
             std::fs::TryLockError::WouldBlock => Error::Busy,
             _ => Error::Ownership,

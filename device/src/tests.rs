@@ -4,6 +4,25 @@ use std::time::Duration;
 
 pub(crate) mod capture;
 
+#[cfg(unix)]
+#[test]
+fn substituted_lock_cannot_redirect_standalone_ownership() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("isds-lock-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let target = dir.join("existing");
+    let lock = dir.join("lock");
+    fs::write(&target, b"keep").unwrap();
+    std::os::unix::fs::symlink(&target, &lock).unwrap();
+    assert!(matches!(CaptureOwner::at(&lock), Err(Error::Ownership)));
+    fs::remove_file(&lock).unwrap();
+    fs::hard_link(&target, &lock).unwrap();
+    assert!(matches!(CaptureOwner::at(&lock), Err(Error::Ownership)));
+    assert!(matches!(CaptureOwner::at(&dir), Err(Error::Ownership)));
+    assert_eq!(fs::read(&target).unwrap(), b"keep");
+    fs::remove_dir_all(dir).unwrap();
+}
+
 struct StalledPort;
 
 impl protocol::Transport for StalledPort {
