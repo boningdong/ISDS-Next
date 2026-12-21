@@ -156,6 +156,7 @@ pub struct Library {
     pub active: Option<(Capture, Instant)>,
     pub saved: Vec<Saved>,
     pub offset: usize,
+    pub selected: usize,
     pub requested: bool,
     pub failure: Option<Failure>,
     sequence: u64,
@@ -182,6 +183,7 @@ impl Library {
         stop: &AtomicBool,
     ) {
         self.offset = 0;
+        self.selected = 0;
         self.failure = if self.recording() {
             self.close(recorder, true, stop)
         } else if active != requested {

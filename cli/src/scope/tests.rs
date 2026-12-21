@@ -30,6 +30,12 @@ fn scope_rejects_ambiguous_sources_before_any_device_operation() {
         "scope --simulate --json",
         "scope --simulate --simulate",
         "scope --rate 1000000",
+        "scope --input",
+        "scope --input --simulate",
+        "scope --input a --simulate",
+        "scope --input a --input b",
+        "scope --input a --json",
+        "scope --input a --rate 1",
     ] {
         let args = args
             .split_whitespace()
@@ -47,7 +53,7 @@ fn centered_trigger_and_readings_match_the_full_pwm_and_rc_frame() {
     let snapshot = v.snapshot().unwrap();
     let event = snapshot.event.unwrap();
     assert_eq!(event.index, 8000);
-    let [pwm, rc] = &snapshot.readings;
+    let [pwm, rc] = snapshot.readings.each_ref().map(|m| m.as_ref().unwrap());
     assert_eq!(event.capture, pwm.capture);
     assert_eq!(event.capture, rc.capture);
     let pulse = pwm.pulse.unwrap();

@@ -71,7 +71,9 @@ pub fn cursor_bar(s: &mut Screen, view: &View, y: usize, difference: Option<Curs
         None => "—   1/Δt —".to_owned(),
     };
     s.text(1, y, VIOLET, &format!("{active}  Δt {value}"));
-    s.text(36, y, DIM, "Tab switch  Shift ←→ move");
+    if view.player.is_none() {
+        s.text(36, y, DIM, "Tab switch  Shift ←→ move");
+    }
 }
 
 const OVERLAP: Ink = 0xfff4ed;
@@ -181,7 +183,11 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
         s.text(x - label.chars().count() / 2, bottom - 1, DIM, &label);
     }
     let divisions = view.divisions();
-    let source = usize::from(view.config.source - 1);
+    let source = if view.player.is_some() {
+        view.target
+    } else {
+        usize::from(view.config.source - 1)
+    };
     for (i, color) in TRACE.into_iter().enumerate() {
         if view.overlay && i != source {
             continue;
@@ -211,14 +217,21 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
                 );
             }
             if (view.overlay || n != (1 - i) * 4) && (height > divisions || n % 2 == 0) {
-                s.text(0, row, color, &format!("{volts:>7.2} V"));
+                if view.raw(i) {
+                    let code = 127.5
+                        + (0.5 - n as f64 / divisions as f64 - lane.position() / divisions as f64)
+                            * 255.;
+                    s.text(0, row, color, &format!("{code:>5.0} ADC"));
+                } else {
+                    s.text(0, row, color, &format!("{volts:>7.2} V"));
+                }
             }
         }
         s.text(width - 4, top + height / 2, color, &format!("CH{}", i + 1));
         for row in top..top + height {
             s.put(mid, row, VIOLET, '┊');
         }
-        if i + 1 == usize::from(view.config.source) {
+        if view.player.is_none() && i + 1 == usize::from(view.config.source) {
             let last = (height * 4 - 1) as f64;
             let level = lane.fraction(view.config.level_v, divisions) * last;
             let row = top + level.clamp(0., last) as usize / 4;
@@ -248,18 +261,41 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
     for (i, color) in TRACE.into_iter().enumerate() {
         let top = area.lanes[i].start;
         let height = area.lanes[i].len();
-        let Samples::Volts(samples) = &snap.frame.channels()[i].samples else {
-            unreachable!("validated snapshot")
+        let lane = &view.lanes[i];
+        let normalized;
+        let samples = match snap.samples(i) {
+            Samples::Volts(samples) => samples.as_slice(),
+            Samples::AdcCodes(codes) => {
+                normalized = codes
+                    .iter()
+                    .map(|&c| 1.5 + (f64::from(c) / 255. - 0.5) * divisions as f64 * lane.volts())
+                    .collect::<Vec<_>>();
+                &normalized
+            }
         };
-        let raster = rasterize(
-            &samples[indices.clone()],
-            offset,
-            intervals,
-            cols,
-            height,
-            &view.lanes[i],
-            divisions,
-        );
+        let mut raster = vec![0; cols * height];
+        let breaks: &[usize] = match &snap.frame.metadata().within {
+            isds_acquisition::Continuity::Breaks(b) => b,
+            _ => &[],
+        };
+        let mut start = indices.start;
+        for end in breaks
+            .iter()
+            .copied()
+            .filter(|e| indices.contains(e))
+            .chain([indices.end])
+        {
+            rasterize(
+                &mut raster,
+                &samples[start..end],
+                offset + start - indices.start,
+                intervals,
+                cols,
+                lane,
+                divisions,
+            );
+            start = end;
+        }
         for (index, dots) in raster.into_iter().enumerate() {
             if dots != 0 {
                 let x = LEFT + index % cols;
@@ -283,30 +319,31 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
 // Braille has two columns of four dots. Draw every sample, joining adjacent
 // values vertically so even a one-sample excursion survives column reduction.
 fn rasterize(
+    cells: &mut [u8],
     samples: &[f64],
     offset: usize,
     intervals: usize,
     cols: usize,
-    height: usize,
     lane: &Lane,
     divisions: usize,
-) -> Vec<u8> {
-    let mut cells = vec![0; cols * height];
+) {
+    let height = cells.len() / cols;
     let last = (height * 4 - 1) as i32;
     let mut previous = None;
     for (j, v) in samples.iter().enumerate() {
-        let x = ((offset + j) * (cols * 2 - 1) + intervals / 2) / intervals;
+        let x = ((offset + j) * (cols * 2 - 1) + intervals / 2)
+            .checked_div(intervals)
+            .unwrap_or(cols);
         let y = (lane.fraction(*v, divisions) * f64::from(last)).round() as i32;
         let (px, py) = previous.unwrap_or((x, y));
         for col in px + 1..x {
-            dot(&mut cells, cols, col, py, last);
+            dot(cells, cols, col, py, last);
         }
         for row in py.min(y).max(0)..=py.max(y).min(last) {
-            dot(&mut cells, cols, x, row, last);
+            dot(cells, cols, x, row, last);
         }
         previous = Some((x, y));
     }
-    cells
 }
 
 fn dot(cells: &mut [u8], cols: usize, x: usize, y: i32, last: i32) {
@@ -327,7 +364,8 @@ fn a_one_sample_spike_survives_reduction_at_both_voltage_limits() {
         for intervals in [500, 10000] {
             let mut values = vec![1.5 - 2. * volts; intervals + 1];
             values[intervals / 2] = 1.5 + 2. * volts;
-            let cells = rasterize(&values, 0, intervals, 61, 10, &v.lanes[0], 4);
+            let mut cells = vec![0; 610];
+            rasterize(&mut cells, &values, 0, intervals, 61, &v.lanes[0], 4);
             for row in 0..10 {
                 assert_ne!(cells[row * 61 + 30], 0);
             }

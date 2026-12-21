@@ -2,6 +2,10 @@ use super::{cells::*, input::Action, view::Tab};
 use crossterm::event::KeyCode;
 
 pub struct Palette {
+    pub replay: bool,
+    pub failed: bool,
+    offline: bool,
+    playing: bool,
     recording: bool,
     tab: Tab,
     query: String,
@@ -9,10 +13,14 @@ pub struct Palette {
 }
 
 impl Palette {
-    pub fn new(tab: Tab, recording: bool) -> Self {
+    pub fn new(view: &super::view::View) -> Self {
         Self {
-            recording,
-            tab,
+            recording: view.library.recording(),
+            tab: view.tab,
+            offline: view.offline,
+            replay: view.player.is_some(),
+            playing: view.player.as_ref().is_some_and(|p| p.transport.playing()),
+            failed: false,
             query: String::new(),
             selected: 0,
         }
@@ -22,10 +30,17 @@ impl Palette {
         [
             (
                 "Space",
-                if held { "Resume" } else { "Freeze" },
+                if self.replay {
+                    if self.playing { "Pause" } else { "Play" }
+                } else if held {
+                    "Resume"
+                } else {
+                    "Freeze"
+                },
                 Action::Hold,
             ),
             ("V", "Next view", Action::NextView),
+            ("R", "Return to live", Action::Return),
             (
                 "R",
                 if self.recording {
@@ -50,8 +65,11 @@ impl Palette {
         .into_iter()
         .filter(|(_, _, action)| match action {
             Action::Span(_) => self.tab == Tab::Spectrum,
-            Action::Hold | Action::Record | Action::NextView => true,
-            Action::Rate => !self.recording && self.tab != Tab::Recordings,
+            Action::Hold | Action::NextView => true,
+            Action::Return => self.replay && !self.offline,
+            Action::Record => !self.replay,
+            Action::Edge | Action::Level(_) => !self.replay && self.tab == Tab::Scope,
+            Action::Rate => !self.replay && !self.recording && self.tab != Tab::Recordings,
             Action::Target(_) => self.tab != Tab::Recordings,
             _ => self.tab == Tab::Scope,
         })
@@ -69,7 +87,7 @@ impl Palette {
     pub fn action(&self, held: bool, recording: bool, index: usize) -> Option<Action> {
         // Never reinterpret a painted Stop or its row index after the worker
         // aborts a recording. Text remains in this palette until Esc.
-        if self.recording != recording {
+        if self.failed || self.recording != recording {
             return None;
         }
         self.matches(held).nth(index).map(|(_, _, a)| a)
@@ -110,6 +128,15 @@ impl Palette {
         }
         s.text(x + 2, y + 1, TRACE[1], "ISDS Next / Commands");
         s.text(x + 2, y + 2, TEXT, &format!(": {}▏", self.query));
+        if self.failed {
+            s.text(
+                x + 2,
+                y + 4,
+                super::library::RED,
+                "Replay failed. Esc closes search.",
+            );
+            return;
+        }
         if self.recording != recording {
             s.text(
                 x + 2,

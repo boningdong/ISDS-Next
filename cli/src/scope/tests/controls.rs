@@ -221,7 +221,14 @@ fn mixed_history_preserves_readings_and_trigger_until_fresh_single_hit() {
     meta.requested = v.settings;
     v.accept(Frame::new(meta, f.channels().to_vec()).unwrap())
         .unwrap();
-    assert!(v.snapshot().unwrap().readings[0].statistics.mean < 0.01);
+    assert!(
+        v.snapshot().unwrap().readings[0]
+            .as_ref()
+            .unwrap()
+            .statistics
+            .mean
+            < 0.01
+    );
     key(&mut v, KeyCode::PageUp);
     chars(&mut v, "]");
     let held = display::render(&v, (120, 30), Some(28.));
@@ -310,10 +317,17 @@ fn misses_rearm_and_pending_settings_preserve_snapshot_identity() {
         v.accept(steps(4, &[])).unwrap();
         let id = if mode == Mode::Auto { 4 } else { 2 };
         for m in &v.snapshot().unwrap().readings {
-            assert_eq!(m.capture.number, id)
+            assert_eq!(m.as_ref().unwrap().capture.number, id)
         }
         v.accept(steps(5, &[7])).unwrap();
-        assert_eq!(v.snapshot().unwrap().readings[0].capture.number, 5);
+        assert_eq!(
+            v.snapshot().unwrap().readings[0]
+                .as_ref()
+                .unwrap()
+                .capture
+                .number,
+            5
+        );
         chars(&mut v, "g");
         assert!(!v.held);
     }
@@ -340,7 +354,14 @@ fn malformed_or_stale_deliveries_cannot_replace_the_display() {
                 .code,
             "invalid_frame"
         );
-        assert_eq!(v.snapshot().unwrap().readings[0].capture.number, 1)
+        assert_eq!(
+            v.snapshot().unwrap().readings[0]
+                .as_ref()
+                .unwrap()
+                .capture
+                .number,
+            1
+        )
     }
 }
 
@@ -355,7 +376,12 @@ fn every_rate_and_span_keeps_both_lanes_on_the_same_partial_window() {
         v.accept(sim.pull().unwrap()).unwrap();
         if rate == 48 {
             let a = v.snapshot().unwrap();
-            assert!(a.first.is_none() && a.readings.iter().all(|r| r.pulse.is_err()));
+            assert!(
+                a.first.is_none()
+                    && a.readings
+                        .iter()
+                        .all(|r| r.as_ref().unwrap().pulse.is_err())
+            );
             sim.pull().unwrap();
             v.deliver(Delivery {
                 frame: sim.pull().unwrap(),

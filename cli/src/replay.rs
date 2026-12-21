@@ -9,11 +9,8 @@ pub struct Position {
     pub total: u64,
 }
 
-pub fn execute(request: Request) -> Result<Output, Failure> {
-    let path = Path::new(request.input.as_deref().ok_or_else(Failure::usage)?);
+pub fn open(path: &Path) -> Result<fs::File, Failure> {
     isds_recording::validate_filename(path)?;
-    let ordinal = NonZeroU64::new(request.frame.unwrap_or(1))
-        .ok_or_else(|| Failure::new("unsupported_settings", "frame positions start at 1"))?;
     // Check before opening so a named pipe cannot block waiting for a writer.
     if !fs::metadata(path).map_err(read_error)?.is_file() {
         return Err(Failure::new(
@@ -21,7 +18,14 @@ pub fn execute(request: Request) -> Result<Output, Failure> {
             "select a regular recording file",
         ));
     }
-    let input = fs::File::open(path).map_err(read_error)?;
+    fs::File::open(path).map_err(read_error)
+}
+
+pub fn execute(request: Request) -> Result<Output, Failure> {
+    let path = Path::new(request.input.as_deref().ok_or_else(Failure::usage)?);
+    let ordinal = NonZeroU64::new(request.frame.unwrap_or(1))
+        .ok_or_else(|| Failure::new("unsupported_settings", "frame positions start at 1"))?;
+    let input = open(path)?;
     let selected = isds_recording::select(input, ordinal)?;
     let position = Position {
         ordinal,

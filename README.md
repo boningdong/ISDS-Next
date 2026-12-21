@@ -11,7 +11,7 @@ The aim is to add future oscilloscopes, including other brands, without rewritin
 ## Run the standalone CLI offline
 
 Follow the [macOS build instructions](#identify-on-apple-silicon-macos), then run these commands from the workspace root.
-Keep `--simulate` on live commands for offline use: omitting it selects the device and never falls back to simulation, except that `scope` requires `--simulate`.
+Keep `--simulate` on live commands for offline use: omitting it selects the device and never falls back to simulation, except that `scope` requires `--simulate` or `--input PATH`.
 The [replay command](#replay-a-recording-offline) reads only a file and takes no `--simulate` flag.
 
 ```sh
@@ -35,7 +35,7 @@ After `cargo build --workspace --locked`, run this in a UTF-8 terminal with inte
 ./target/debug/isds scope --simulate
 ```
 
-This command accepts only `--simulate` and never opens a device.
+The interactive command requires either `--simulate` or [offline playback](#play-a-recording-in-the-terminal) and never opens a device.
 Viewing alone writes no files.
 Use a true-color terminal with a font or fallback supporting Braille dots, arrows and box drawing.
 Crossterm honors `NO_COLOR`; remove it from the environment to see the amber CH1 and cyan CH2 traces.
@@ -127,13 +127,44 @@ Synchronous local writes can slow acquisition and delay controls or exit.
 
 Press `R` again or click Stop to finish at a pull boundary and keep watching live.
 Below 80×24, `R` can only stop.
-Recordings lists committed files from this session newest first; use ↑/↓ to scroll.
-Files remain after exit; reopen them with [CLI replay](#replay-a-recording-offline).
+Recordings lists committed files from this session newest first; use ↑/↓ to select.
+Files remain after exit; reopen them with interactive playback or [CLI replay](#replay-a-recording-offline).
 Normal `q` finishes a healthy nonempty recording after successful shutdown.
 Raw Ctrl-C, SIGINT or a source or terminal error before finish aborts an open recording.
 Empty intervals and failed writes are reported; see Recordings for details and retry with `R`.
 An outstanding recording error is reported on exit.
 Once finish starts, check the actual destination: even a staging cleanup error can follow [successful publication](docs/recording.md#publishing-a-file).
+
+#### Play a recording in the terminal
+
+After Stop, press Enter on the selected file in Recordings or click Replay in Scope.
+For a separate offline session run `./target/debug/isds scope --input example.isds` in a terminal.
+Use a stable, unchanged local regular file under the [same filename rules](docs/recording.md#publishing-a-file).
+The entire recording is checked before the first frame appears.
+The display requires channels 1 and 2 in every frame; for other channel sets use CLI replay.
+
+Replay opens paused at frame 1.
+The footer shows the file or capture name and one-based position; `#` identifies the original capture.
+Space plays or pauses across tabs, advancing one frame about every 150 ms (slower on a busy terminal).
+Playback stops on the last frame; Space there starts again at the first.
+This is a viewing cadence independent of the sampling clock.
+In Scope or Spectrum use PgUp/PgDn for one step or Home/End for the first/last frame.
+Click or drag Frame in Scope to seek.
+The midpoint is time zero; drag ▼ or press ←/→ to reposition it, `0` to center.
+Shift arrows move cursors independently.
+Rate and trigger settings are read-only during replay.
+In a simulator session `R` returns to live Scope and resumes with the live trigger settings.
+Offline sessions have no live source or recording controls.
+Press `q` to quit, including during validation.
+
+Readings and Spectrum use the entire selected frame.
+ADC codes have a fixed scale and no voltage FFT.
+`Hz?` means the time axis uses the requested rate as a nominal scale; the clock is unconfirmed.
+The preceding boundary is separate from gaps or unknown continuity within a frame.
+Unavailable measurements show a dash; recorded frames are never joined.
+The [seek index](docs/recording.md) uses at most 512 KiB.
+Playback retains one selected frame and its analysis in addition to bounded decoder, temporary render and FFT storage and any existing simulator history.
+Validation and long seeks yield between batches of records; a blocked local read can delay exit.
 
 #### Read the simulated display
 

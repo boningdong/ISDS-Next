@@ -57,15 +57,21 @@ fn page_size(library: &Library, height: usize, errors: usize) -> usize {
     (height - FIRST_ROW - header - 2) / 3
 }
 
+fn offset(library: &Library, visible: usize) -> usize {
+    library
+        .offset
+        .min(library.selected)
+        .max((library.selected + 1).saturating_sub(visible))
+        .min(library.saved.len().saturating_sub(visible))
+}
+
 pub fn clamp_scroll(library: &mut Library, size: (u16, u16)) {
-    if library.offset == 0 || !usable(size) {
+    if !usable(size) {
         return;
     }
     let (width, height) = Screen::dimensions(size);
     let visible = page_size(library, height, error_lines(library, width).len());
-    library.offset = library
-        .offset
-        .min(library.saved.len().saturating_sub(visible));
+    library.offset = offset(library, visible);
 }
 
 pub fn draw(s: &mut Screen, library: &Library) {
@@ -87,7 +93,7 @@ pub fn draw(s: &mut Screen, library: &Library) {
         x,
         6,
         DIM,
-        "Open a saved file offline: isds replay --input FILE",
+        "Open offline: isds scope --input FILE   ↑ ↓ Select   Enter Replay",
     );
     let errors = error_lines(library, s.w);
     let visible = page_size(library, s.h, errors.len());
@@ -120,10 +126,20 @@ pub fn draw(s: &mut Screen, library: &Library) {
     if count == 0 {
         return;
     }
-    let offset = library.offset.min(count.saturating_sub(visible));
-    for saved in library.saved.iter().rev().skip(offset).take(visible) {
+    let offset = offset(library, visible);
+    for (index, saved) in library
+        .saved
+        .iter()
+        .rev()
+        .enumerate()
+        .skip(offset)
+        .take(visible)
+    {
         let c = &saved.capture;
         s.fill(x, y, s.w - 2 * x, PANEL);
+        if index == library.selected {
+            s.put(x, y, TRACE[1], '▸');
+        }
         let title = format!("Capture {:02}    {}", c.number, duration(saved.elapsed));
         let details = format!(
             "{:2} MSa/s   {} frames",
@@ -141,6 +157,15 @@ pub fn draw(s: &mut Screen, library: &Library) {
         s.text(column, y, TRACE[0], "CH1");
         s.text(column + 5, y, TRACE[1], "CH2");
         s.text(x + 1, y + 1, DIM, &c.path);
+        if !library.recording() {
+            s.button(
+                s.w - x - 17,
+                y + 1,
+                TRACE[1],
+                " Replay in Scope ",
+                Action::Open(c.number),
+            );
+        }
         y += 3;
     }
     if count > visible {

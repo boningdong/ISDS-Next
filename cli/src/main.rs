@@ -41,7 +41,7 @@ fn dispatch(
     let result = context
         .parse(args)
         .and_then(|request| match (request.command, context.source) {
-            (arguments::Command::Scope, Some(Backend::Simulated)) => scope::execute(),
+            (arguments::Command::Scope, _) => scope::execute(request.input),
             (arguments::Command::Record, Some(source)) => record(request, source),
             _ => operation::execute(request, context.source, identify, capture),
         })

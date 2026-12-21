@@ -7,7 +7,8 @@ Usage: isds COMMAND [--simulate] [--json] [OPTIONS]
   settings  Preview a supported request without opening or changing a device
   capture   Acquire all channels once (device: raw ADC codes; simulator: volts)
   measure   Acquire once and measure one channel (--channel ID, default first)
-  scope     Interactive terminal: isds scope --simulate (only; ? for keys, q to quit)
+  scope     Interactive terminal: isds scope --simulate or isds scope --input PATH
+            Offline playback starts paused. ? for keys, q to quit.
   record    Save all frames to a new file: --output PATH [--frames N]
             Positive u64 frame limit or Ctrl-C to finish; without a limit disk can fill.
   replay    Offline: --input PATH [--frame N] [--measure [--channel ID]]
@@ -78,6 +79,9 @@ impl Context {
         let source = match command {
             Some(Command::Help) | None => None,
             Some(Command::Replay) => Some(Backend::Replay),
+            Some(Command::Scope) if args.get(1).is_some_and(|a| a == "--input") => {
+                Some(Backend::Replay)
+            }
             _ if args.iter().any(|s| s == "--simulate") => Some(Backend::Simulated),
             Some(Command::Scope) => None,
             _ => Some(Backend::Device),
@@ -91,10 +95,13 @@ impl Context {
 
     pub fn parse(self, args: &[String]) -> Result<Request, Failure> {
         let command = self.command.ok_or_else(Failure::usage)?;
-        if command == Command::Scope && (args.len() != 2 || args[1] != "--simulate") {
+        if command == Command::Scope
+            && !matches!(args, [_, flag] if flag == "--simulate")
+            && !matches!(args, [_, flag, _] if flag == "--input")
+        {
             return Err(Failure::new(
                 "invalid_arguments",
-                "use isds scope --simulate in a terminal without other options",
+                "use isds scope --simulate or isds scope --input PATH in a terminal",
             ));
         }
         let mut request = Request {
@@ -131,7 +138,10 @@ impl Context {
                 "--output" if command == Command::Record && request.output.is_none() => {
                     request.output = Some(path(tokens.next())?);
                 }
-                "--input" if command == Command::Replay && request.input.is_none() => {
+                "--input"
+                    if matches!(command, Command::Replay | Command::Scope)
+                        && request.input.is_none() =>
+                {
                     request.input = Some(path(tokens.next())?);
                 }
                 "--frame" if command == Command::Replay => {

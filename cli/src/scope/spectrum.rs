@@ -14,16 +14,19 @@ pub struct Channel {
 pub type Channels = [Result<Channel, SpectrumError>; 2];
 
 pub fn analyze(snapshot: &Snapshot) -> Channels {
-    snapshot.readings.each_ref().map(|reading| {
+    std::array::from_fn(|i| {
         let fft = spectrum(
             &snapshot.frame,
             Input {
-                channel: reading.channel,
-                clipping: reading.quality.clipping,
+                channel: i as u8 + 1,
+                clipping: isds_analysis::Clipping::Unknown,
             },
-            reading.interval.clone(),
+            0..snapshot.settings.samples_per_channel,
         )?;
-        let fundamental = reading.pulse.ok().map(|p| p.frequency_hz);
+        let fundamental = snapshot.readings[i]
+            .as_ref()
+            .and_then(|r| r.pulse.ok())
+            .map(|p| p.frequency_hz);
         let indices = harmonics(fundamental, fft.rate_hz, fft.interval.len());
         Ok(Channel {
             fft,
@@ -86,7 +89,16 @@ pub fn draw(s: &mut Screen, v: &View, status: &str) {
         &format!("Spectrum · CH{}   {span} kHz span", v.target + 1),
     );
     s.text(32, 1, VIOLET, status);
-    if let Some(a) = v.snapshot() {
+    if let Some(a) = v.snapshot()
+        && v.player.is_some()
+    {
+        s.text(
+            width - 26,
+            1,
+            DIM,
+            &format!("#{}", a.frame.metadata().id.number),
+        );
+    } else if let Some(a) = v.snapshot() {
         s.text(
             width - 20,
             1,
@@ -135,7 +147,16 @@ fn controls(s: &mut Screen, v: &View, width: usize, below: usize, span: usize) {
         );
     }
     if wide {
-        s.text(x, 1, TEXT, "Acquisition");
+        s.text(
+            x,
+            1,
+            TEXT,
+            if v.player.is_some() {
+                "Recorded"
+            } else {
+                "Acquisition"
+            },
+        );
         s.text(x, 6, TEXT, "Channel");
         s.text(x, 11, TEXT, "Spectrum");
     }
@@ -156,6 +177,19 @@ fn controls(s: &mut Screen, v: &View, width: usize, below: usize, span: usize) {
         );
     }
     let row = if wide { 13 } else { y + 1 };
+    if v.player.is_some() && wide {
+        display::context(s, v, x, row + 6);
+    }
+    if v.raw(v.target) {
+        s.text(x, row, DIM, "ADC codes · no voltage FFT");
+        return;
+    }
+    if v.snapshot()
+        .is_some_and(|a| a.frame.metadata().applied.is_none())
+    {
+        s.text(x, row, DIM, "Requested clock only · no FFT");
+        return;
+    }
     s.text(x, row, DIM, "Peak dBV re 1 V · DC omitted");
     if let Some(a) = v.snapshot() {
         let spacing = a.settings.rate_hz as f64 / a.settings.samples_per_channel as f64;

@@ -3,6 +3,7 @@ mod display;
 mod input;
 mod library;
 mod palette;
+mod playback;
 mod plot;
 mod recording;
 mod spectrum;
@@ -26,18 +27,29 @@ const SETTINGS: Settings = Settings {
 };
 const PERIOD: Duration = Duration::from_nanos(33_333_334);
 
-pub fn execute() -> Result<Output, Failure> {
+pub fn execute(input: Option<String>) -> Result<Output, Failure> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(Failure::new(
             "terminal_failed",
-            "run isds scope --simulate with terminal input and output",
+            "run isds scope --simulate or isds scope --input PATH with terminal input and output",
         ));
     }
     let stop = crate::interrupt::install()?;
-    let session = session_id()?;
-    let source = Simulator::new(session);
     terminal::with_screen(io::stdout().lock(), |console| {
-        run(source, session, console, stop).map(drop)
+        if let Some(path) = input {
+            let mut view = View::new(&[]);
+            view.open_offline(path)?;
+            return interact(
+                None,
+                console,
+                stop,
+                &mut view,
+                &recording::Recorder::default(),
+                0,
+            );
+        }
+        let session = session_id()?;
+        run(Simulator::new(session), session, console, stop).map(drop)
     })?;
     Ok(Output::Interactive)
 }
@@ -70,7 +82,14 @@ fn run(
     let result = match stream.start(SETTINGS) {
         Err(error) => Err(stream_error(error)),
         Ok(()) => {
-            let result = interact(&mut stream, console, stop, &mut view, &recorder, session);
+            let result = interact(
+                Some(&mut stream),
+                console,
+                stop,
+                &mut view,
+                &recorder,
+                session,
+            );
             combine(result, stream.stop().map_err(stream_error))
         }
     };
@@ -129,7 +148,7 @@ impl Refresh {
 }
 
 fn interact(
-    stream: &mut Stream,
+    mut stream: Option<&mut Stream>,
     console: &mut impl Console,
     stop: &AtomicBool,
     view: &mut View,
@@ -142,14 +161,21 @@ fn interact(
     let mut next = Instant::now();
     let mut refresh = Refresh::new(next);
     while !stop.load(Ordering::Relaxed) {
+        let busy = view.advance_playback()?;
         let now = Instant::now();
         if now >= next {
             view.library.check(recorder);
-            view.configure(stream, &mut active)?;
-            // stop() returns the retained terminal error even after worker exit.
-            let Ok(delivery) = stream.take() else { break };
-            if let Some(delivery) = delivery {
-                view.deliver(delivery)?;
+            if let Some(stream) = stream.as_deref_mut() {
+                if view.player.is_none() {
+                    view.configure(stream, &mut active)?;
+                }
+                // Drain while replaying, without mixing sources in live history.
+                let Ok(delivery) = stream.take() else { break };
+                if let Some(delivery) = delivery
+                    && view.player.is_none()
+                {
+                    view.deliver(delivery)?;
+                }
             }
             let size = console.size().map_err(terminal::error)?;
             if painted_size != Some(size) {
@@ -163,6 +189,7 @@ fn interact(
             }
             let mut screen = display::render(view, size, refresh.fps);
             let live = screen.usable()
+                && view.player.is_none()
                 && !view.held
                 && !view.waiting
                 && !view.resuming
@@ -178,7 +205,11 @@ fn interact(
             next = completed + PERIOD;
         }
         if let Some(event) = console
-            .wait(next.saturating_duration_since(Instant::now()))
+            .wait(if busy {
+                Duration::ZERO
+            } else {
+                next.saturating_duration_since(Instant::now())
+            })
             .map_err(terminal::error)?
         {
             if view.palette.is_some() {
@@ -207,7 +238,10 @@ fn interact(
                 view.interrupted = input::interrupted(&event);
                 break;
             }
-            if std::mem::take(&mut view.library.requested) {
+            if std::mem::take(&mut view.library.requested)
+                && stream.is_some()
+                && view.player.is_none()
+            {
                 view.library
                     .toggle(recorder, session, active, view.settings, stop);
             }

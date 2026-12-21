@@ -24,7 +24,7 @@ pub struct Snapshot {
     pub config: Config,
     pub event: Option<Event>,
     pub first: Option<usize>,
-    pub readings: [Measurement; 2],
+    pub readings: [Option<Measurement>; 2],
 }
 
 fn trigger_error(error: isds_acquisition::trigger::Error) -> Failure {
@@ -35,6 +35,37 @@ fn trigger_error(error: isds_acquisition::trigger::Error) -> Failure {
 }
 
 impl Snapshot {
+    pub fn recorded(frame: Frame) -> Self {
+        let meta = frame.metadata();
+        let settings = meta.applied.unwrap_or(meta.requested);
+        let readings = [1, 2].map(|id| {
+            measure(
+                &frame,
+                id,
+                0..settings.samples_per_channel,
+                Clipping::Unknown,
+            )
+            .ok()
+        });
+        Self {
+            frame,
+            settings,
+            config: TRIGGER,
+            event: None,
+            first: None,
+            readings,
+        }
+    }
+    pub fn samples(&self, lane: usize) -> &Samples {
+        // Both live validation and the playback scan require the two channel IDs.
+        &self
+            .frame
+            .channels()
+            .iter()
+            .find(|c| usize::from(c.id) == lane + 1)
+            .expect("validated channel")
+            .samples
+    }
     fn validate(frame: &Frame, expected: Settings) -> Result<(), Failure> {
         let meta = frame.metadata();
         if meta.applied != Some(expected)
@@ -84,7 +115,7 @@ impl Snapshot {
                 )
             })
         };
-        let readings = [read(1)?, read(2)?];
+        let readings = [Some(read(1)?), Some(read(2)?)];
         Ok(Self {
             frame,
             settings,
@@ -155,11 +186,13 @@ pub enum Tab {
 pub const SPANS_KHZ: [usize; 3] = [10, 25, 50];
 
 pub struct View {
+    pub player: Option<super::playback::Player>,
+    pub offline: bool,
     pub library: super::recording::Library,
     pub interrupted: bool,
     pub tab: Tab,
     pub span: usize,
-    spectra: std::cell::OnceCell<super::spectrum::Channels>,
+    pub(super) spectra: std::cell::OnceCell<super::spectrum::Channels>,
     pub palette: Option<super::palette::Palette>,
     pub layout: Layout,
     pub overlay: bool,
@@ -187,6 +220,8 @@ impl View {
     }
     pub fn new(rates: &[u32]) -> Self {
         Self {
+            player: None,
+            offline: false,
             tab: Tab::Scope,
             library: Default::default(),
             interrupted: false,
@@ -224,7 +259,14 @@ impl View {
         TIMES_US[self.time]
     }
     pub fn snapshot(&self) -> Option<&Snapshot> {
+        if let Some(p) = &self.player {
+            return p.snapshot.as_ref();
+        }
         self.history.get(self.selected)
+    }
+    pub fn raw(&self, lane: usize) -> bool {
+        self.snapshot()
+            .is_some_and(|s| matches!(s.samples(lane), Samples::AdcCodes(_)))
     }
     pub fn spectra(&self) -> Option<&super::spectrum::Channels> {
         let snapshot = self.snapshot()?;

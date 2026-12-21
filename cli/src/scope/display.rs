@@ -14,7 +14,9 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
                 0,
                 s.h / 2,
                 library::RED,
-                if v.library.recording() {
+                if v.player.is_some() {
+                    "Replay   Esc Close search   Resize to 80×24"
+                } else if v.library.recording() {
                     "Esc Close search, then R Stop   Resize to 80×24"
                 } else {
                     "Esc Close search   Recording failed   Resize to 80×24"
@@ -44,7 +46,7 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
     };
     s.text(start, 0, DIM, "V");
     let count = v.library.saved.len();
-    let title = if count == 0 {
+    let title = if count == 0 || (v.player.is_some() && w < 108 && count >= 10000) {
         "Recordings".to_owned()
     } else {
         format!("Recordings {count}")
@@ -68,13 +70,35 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
         );
     }
     let source = start + 24 + title.len();
-    s.text(source, 0, VIOLET, "Simulated");
-    let right = library::button(&mut s, &v.library);
+    let right = if let Some(p) = &v.player {
+        s.text(source, 0, VIOLET, "Replay");
+        if !v.offline {
+            s.button(w - 18, 0, TEXT, " R Return to live ", Action::Return);
+        }
+        if p.snapshot.is_some() {
+            let x = if v.offline { w - 13 } else { w - 31 };
+            s.button(
+                x,
+                0,
+                0x82e7bd,
+                if p.transport.playing() {
+                    " Space Pause"
+                } else {
+                    " Space Play "
+                },
+                Action::Hold,
+            );
+        }
+        w
+    } else {
+        s.text(source, 0, VIOLET, "Simulated");
+        library::button(&mut s, &v.library)
+    };
     if v.help {
         help(&mut s, v);
         return s;
     }
-    if v.tab != Tab::Recordings {
+    if v.tab != Tab::Recordings && v.player.is_none() {
         let left = source + 10;
         let mut label = match v.history_position() {
             Some((i, n)) => format!(" History {i}/{n} "),
@@ -105,10 +129,39 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
         }
     }
     footer(&mut s, v);
-    match v.tab {
-        Tab::Recordings => library::draw(&mut s, &v.library),
-        Tab::Spectrum => super::spectrum::draw(&mut s, v, status(v)),
-        Tab::Scope => scope(&mut s, v),
+    if let Some(p) = &v.player
+        && p.snapshot.is_none()
+        && v.tab != Tab::Recordings
+    {
+        if let Some(error) = &p.error {
+            s.text(
+                2,
+                3,
+                library::RED,
+                &format!("Replay failed: {}", error.code),
+            );
+            s.text(2, 5, TEXT, &error.message.escape_default().to_string());
+            s.text(
+                2,
+                7,
+                TEXT,
+                "Open Recordings to retry or press R to return to live.",
+            );
+        } else {
+            s.text(2, 3, VIOLET, "Checking recording…   q Quit");
+        }
+    } else {
+        match v.tab {
+            Tab::Recordings if v.offline => {
+                s.text(2, 3, TEXT, "Offline recording   V Scope");
+                if let Some(p) = &v.player {
+                    s.text(2, 5, VIOLET, &p.name);
+                }
+            }
+            Tab::Recordings => library::draw(&mut s, &v.library),
+            Tab::Spectrum => super::spectrum::draw(&mut s, v, status(v)),
+            Tab::Scope => scope(&mut s, v),
+        }
     }
     if let Some(palette) = &v.palette {
         palette.draw(&mut s, v.held, v.library.recording());
@@ -134,8 +187,9 @@ fn scope(s: &mut Screen, v: &View) {
         }
     }
     let origin = if sidebar { 2 } else { 4 };
-    let plot_bottom =
-        bottom - usize::from(v.cursors.visible) - 3 * usize::from(v.layout == Layout::Top);
+    let plot_bottom = bottom
+        - usize::from(v.cursors.visible || v.player.is_some())
+        - 3 * usize::from(v.layout == Layout::Top);
     if let Some(snap) = v.snapshot() {
         let area = plot::Area::new(v, width, origin, plot_bottom);
         plot::draw(s, v, snap, &area);
@@ -148,6 +202,26 @@ fn scope(s: &mut Screen, v: &View) {
         }
         if v.cursors.visible {
             plot::cursor_bar(s, v, bottom - 1, plot::window(v, snap).difference(v, snap));
+        }
+        if let Some(p) = &v.player {
+            let left = if v.cursors.visible { 43 } else { 8 };
+            let last = width - 2;
+            s.text(left - 6, bottom - 1, DIM, "Frame");
+            s.button(
+                left,
+                bottom - 1,
+                VIOLET,
+                &"─".repeat(last - left + 1),
+                Action::Seek { left, last },
+            );
+            let t = &p.transport;
+            let pos = (t.shown - 1) as f64 / (t.total - 1).max(1) as f64;
+            s.put(
+                left + ((last - left) as f64 * pos).round() as usize,
+                bottom - 1,
+                TRACE[1],
+                '◆',
+            );
         }
     } else {
         s.text(2, origin + 1, DIM, "Waiting for the first capture");
@@ -163,7 +237,9 @@ fn scope(s: &mut Screen, v: &View) {
 }
 
 fn status(v: &View) -> &'static str {
-    if v.held && v.pending() {
+    if v.player.is_some() {
+        "Replay"
+    } else if v.held && v.pending() {
         "Pending"
     } else if v.held && v.history_position().is_some() {
         "History"
@@ -228,10 +304,14 @@ fn strip(s: &mut Screen, v: &View, i: usize, x: usize, width: usize) {
         color,
         &format!("{mark} CH{}  Scale       Position", i + 1),
     );
-    s.button(x + 1, 3, color, " − ", Action::Scale(i, -1));
-    let scale = format!("{} V/div", lane.volts());
-    s.text(x + 4, 3, color, &format!("{scale:^9}"));
-    s.button(x + 13, 3, color, " + ", Action::Scale(i, 1));
+    if v.raw(i) {
+        s.text(x + 2, 3, color, "ADC codes");
+    } else {
+        s.button(x + 1, 3, color, " − ", Action::Scale(i, -1));
+        let scale = format!("{} V/div", lane.volts());
+        s.text(x + 4, 3, color, &format!("{scale:^9}"));
+        s.button(x + 13, 3, color, " + ", Action::Scale(i, 1));
+    }
     s.button(x + 17, 3, color, " ↓ ", Action::Move(i, -1));
     s.text(x + 21, 3, color, &format!("{:+.2} div", lane.position()));
     s.button(x + 31, 3, color, " ↑ ", Action::Move(i, 1));
@@ -248,7 +328,16 @@ fn rail(s: &mut Screen, v: &View, status: &str) {
     let gap = if roomy { 4 } else { 0 };
     let x = width + 2;
     let start = if roomy { 3 } else { 1 };
-    s.text(x, start, TEXT, "Acquisition");
+    s.text(
+        x,
+        start,
+        TEXT,
+        if v.player.is_some() {
+            "Recorded"
+        } else {
+            "Acquisition"
+        },
+    );
     acquisition(s, v, x, start + 1 + gap / 4);
     let y = if v.layout == Layout::Sidebar {
         for i in 0..2 {
@@ -258,6 +347,12 @@ fn rail(s: &mut Screen, v: &View, status: &str) {
     } else {
         start + 4 + gap
     };
+    if v.player.is_some() {
+        s.text(x, y, VIOLET, "Time zero");
+        origin(s, v, x + 20, y);
+        context(s, v, x, y + 2);
+        return;
+    }
     s.text(x, y, VIOLET, "Trigger");
     s.text(x + 18, y, VIOLET, status);
     let stride = if roomy || v.layout != Layout::Sidebar {
@@ -277,22 +372,44 @@ fn rail(s: &mut Screen, v: &View, status: &str) {
     arm(s, v, x, y + 6 * stride);
     retained(s, v, x, y + 7 * stride);
 }
+pub(super) fn context(s: &mut Screen, v: &View, x: usize, y: usize) {
+    let Some(snap) = v.snapshot() else { return };
+    let m = snap.frame.metadata();
+    s.text(x, y, TEXT, &format!("{:?} #{}", m.id.origin, m.id.number));
+    let within = match m.within {
+        isds_acquisition::Continuity::Breaks(_) => "gaps",
+        isds_acquisition::Continuity::Unknown => "unknown",
+        _ => "continuous",
+    };
+    s.text(
+        x,
+        y + 1,
+        DIM,
+        &format!("Before: {:?} · {within}", m.preceding),
+    );
+}
 fn below(s: &mut Screen, v: &View, status: &str, bottom: usize) {
     let (w, h) = (s.w, s.h);
     for y in bottom..h - 1 {
         s.fill(0, y, w, PANEL)
     }
     acquisition(s, v, 1, bottom);
-    s.text(38, bottom, VIOLET, "Trigger");
-    s.text(47, bottom, VIOLET, status);
-    arm(s, v, 65, bottom);
-    for (x, (_, value, a)) in [1, 10, 16].into_iter().zip(selectors(v)) {
-        s.button(x, bottom + 1, TEXT, &format!(" {value} "), a);
+    if v.player.is_some() {
+        context(s, v, 38, bottom);
+        s.text(1, bottom + 1, VIOLET, "Time zero");
+        origin(s, v, 17, bottom + 1);
+    } else {
+        s.text(38, bottom, VIOLET, "Trigger");
+        s.text(47, bottom, VIOLET, status);
+        arm(s, v, 65, bottom);
+        for (x, (_, value, a)) in [1, 10, 16].into_iter().zip(selectors(v)) {
+            s.button(x, bottom + 1, TEXT, &format!(" {value} "), a);
+        }
+        level(s, v, 26, bottom + 1);
+        s.text(46, bottom + 1, DIM, "Pre-trigger");
+        origin(s, v, 59, bottom + 1);
+        retained(s, v, 1, bottom + 2);
     }
-    level(s, v, 26, bottom + 1);
-    s.text(46, bottom + 1, DIM, "Pre-trigger");
-    origin(s, v, 59, bottom + 1);
-    retained(s, v, 1, bottom + 2);
     if v.layout == Layout::Sidebar {
         for i in 0..2 {
             channel(s, v, i, 1 + i * (w / 2), h - 7, false)
@@ -301,6 +418,34 @@ fn below(s: &mut Screen, v: &View, status: &str, bottom: usize) {
 }
 fn footer(s: &mut Screen, v: &View) {
     let (w, h) = (s.w, s.h);
+    if let Some(p) = &v.player {
+        let t = &p.transport;
+        let position = if p.error.is_some() {
+            "Failed".into()
+        } else if t.shown == 0 {
+            "Checking".into()
+        } else {
+            format!(
+                "{}/{} {}",
+                t.shown,
+                t.total,
+                if t.playing() { "Playing" } else { "Paused" }
+            )
+        };
+        let name: String = p
+            .name
+            .chars()
+            .take((w - 30).saturating_sub(position.len()))
+            .collect();
+        s.text(1, h - 1, VIOLET, &format!("{name}  {position}"));
+        if v.palette.is_some() {
+            s.text(w - 25, h - 1, DIM, "Esc Close   Ctrl-C Quit");
+        } else {
+            s.button(w - 27, h - 1, TEXT, ": Commands", Action::Commands);
+            s.text(w - 15, h - 1, DIM, "? Help  q Quit");
+        }
+        return;
+    }
     if v.library.failure.is_some() && (v.edit.is_some() || v.palette.is_some()) {
         s.text(
             1,
@@ -347,7 +492,7 @@ fn footer(s: &mut Screen, v: &View) {
     } else if let Some((capture, _)) = &v.library.active {
         s.text(15, h - 1, library::RED, &capture.path);
     } else if v.tab == Tab::Recordings {
-        s.text(16, h - 1, TEXT, "V View   R Record   ↑ ↓ Scroll");
+        s.text(16, h - 1, TEXT, "↑↓ Select   Enter Replay   R Record");
     } else {
         s.text(
             16,
@@ -382,6 +527,17 @@ fn acquisition(s: &mut Screen, v: &View, x: usize, y: usize) {
     s.button(x + 31, y, TEXT, " + ", Action::Time(1));
 }
 pub(super) fn rate(s: &mut Screen, v: &View, x: usize, y: usize) {
+    if v.player.is_some()
+        && let Some(a) = v.snapshot()
+    {
+        let suffix = if a.frame.metadata().applied.is_some() {
+            "Hz"
+        } else {
+            "Hz?"
+        };
+        s.text(x, y, DIM, &format!("{} {suffix}", a.settings.rate_hz));
+        return;
+    }
     if v.library.recording() {
         s.text(
             x,
@@ -470,9 +626,13 @@ fn channel(s: &mut Screen, v: &View, i: usize, x: usize, y: usize, roomy: bool) 
     s.text(x + 2, controls, DIM, "Scale");
     s.text(x + 20, controls, DIM, "Position");
     let row = controls + 1;
-    s.button(x + 2, row, color, " − ", Action::Scale(i, -1));
-    s.text(x + 6, row, color, &format!("{} V/div", lane.volts()));
-    s.button(x + 15, row, color, " + ", Action::Scale(i, 1));
+    if v.raw(i) {
+        s.text(x + 2, row, color, "ADC codes");
+    } else {
+        s.button(x + 2, row, color, " − ", Action::Scale(i, -1));
+        s.text(x + 6, row, color, &format!("{} V/div", lane.volts()));
+        s.button(x + 15, row, color, " + ", Action::Scale(i, 1));
+    }
     s.button(x + 20, row, color, " ↓ ", Action::Move(i, -1));
     s.text(x + 24, row, color, &format!("{:+.2} div", lane.position()));
     s.button(x + 33, row, color, " ↑ ", Action::Move(i, 1));
@@ -480,8 +640,8 @@ fn channel(s: &mut Screen, v: &View, i: usize, x: usize, y: usize, roomy: bool) 
     s.text(x + 2, line, GRID, "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄");
     let [vpp, freq, mean, duty] = readings(v, i);
     for (col, row, label, value) in [
-        (2, 1, "Vpp", vpp),
-        (20, 1, "Vmean", mean),
+        (2, 1, if v.raw(i) { "P–P" } else { "Vpp" }, vpp),
+        (20, 1, if v.raw(i) { "Mean" } else { "Vmean" }, mean),
         (2, 2, "Freq", freq),
         (20, 2, "Duty", duty),
     ] {
@@ -499,7 +659,9 @@ fn readings(v: &View, i: usize) -> [String; 4] {
     let Some(a) = v.snapshot() else {
         return std::array::from_fn(|_| "—".into());
     };
-    let measurement = &a.readings[i];
+    let Some(measurement) = &a.readings[i] else {
+        return std::array::from_fn(|_| "—".into());
+    };
     let stats = measurement.statistics;
     let (freq, duty) = match measurement.pulse {
         Ok(p) => (
@@ -508,10 +670,19 @@ fn readings(v: &View, i: usize) -> [String; 4] {
         ),
         Err(_) => ("—".into(), "—".into()),
     };
+    let format_value = |value: f64| {
+        if v.raw(i) {
+            format!("{value:.2} ADC")
+        } else if value.abs() > 99999. {
+            format!("{value:.1e} V")
+        } else {
+            format!("{value:.2} V")
+        }
+    };
     [
-        format!("{:.2} V", stats.peak_to_peak),
+        format_value(stats.peak_to_peak),
         freq,
-        format!("{:.2} V", stats.mean),
+        format_value(stats.mean),
         duty,
     ]
 }
@@ -535,8 +706,9 @@ fn table(s: &mut Screen, v: &View, width: usize, y: usize) {
 
 fn readout(s: &mut Screen, v: &View, i: usize, width: usize, y: usize) {
     let [vpp, freq, mean, duty] = readings(v, i);
+    let label = if v.raw(i) { "P–P" } else { "Vpp" };
     let text = format!(
-        " CH{}   Vpp {vpp}   Freq {freq}   Mean {mean}   Duty {duty} ",
+        " CH{}   {label} {vpp}   Freq {freq}   Mean {mean}   Duty {duty} ",
         i + 1
     );
     let x = width.saturating_sub(text.chars().count() + 1);
@@ -547,15 +719,42 @@ fn readout(s: &mut Screen, v: &View, i: usize, width: usize, y: usize) {
 fn help(s: &mut Screen, v: &View) {
     let x = (s.w - 68) / 2;
     let y = (s.h - 22) / 2;
+    if v.player.is_some() {
+        for (row, line) in [
+            "Replay     V switches tabs   Space plays or pauses",
+            "PgUp PgDn  Previous / next frame in Scope and Spectrum",
+            "Home End   First / last frame   Play at end restarts",
+            "Scope      Click or drag Frame to seek",
+            "← → 0      Move or center time zero; drag ▼ horizontally",
+            "C Tab      Cursors / switch A and B; Shift ← → moves",
+            "L M        Layout / overlay   1 2 select channel",
+            "= -        Time/div or Spectrum span   ↑ ↓ position",
+            "+ _        Voltage scale (ADC codes use a fixed scale)",
+            "Hz?        Requested clock only   — unavailable",
+            "Readings use full frames. Clipping unverified.",
+            if v.offline {
+                "Offline file only"
+            } else {
+                "R Return to live   Recordings: ↑ ↓ Select, Enter Replay"
+            },
+        ]
+        .iter()
+        .enumerate()
+        {
+            s.text(x, y + row, TEXT, line);
+        }
+        s.text(1, s.h - 1, DIM, "Esc Close help   q Quit");
+        return;
+    }
     let lines: &[&str] = match v.tab {
         Tab::Recordings => &[
             "Recordings     V switches to Scope",
             "Esc then R  Record both channels here or stop recording",
-            "↑ ↓         Scroll saved files from this session",
+            "↑ ↓         Select saved files; Enter replays after Stop",
             "Space       Freeze / resume the display only",
             ":           Search commands",
             "q saves a healthy recording. Ctrl-C discards an open one.",
-            "Replay offline with isds replay --input FILE.",
+            "Replay offline with isds scope --input FILE.",
         ],
         Tab::Spectrum => &[
             "Spectrum keys     V switches to Recordings",

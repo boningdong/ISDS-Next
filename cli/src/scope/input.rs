@@ -35,6 +35,9 @@ pub fn record_requested(event: &Event) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    Open(u64),
+    Seek { left: usize, last: usize },
+    Return,
     Record,
     NextView,
     Tab(ViewTab),
@@ -106,6 +109,10 @@ impl Input {
                         self.drag = None;
                         if let Some(a) = self.targets.at(x, y) {
                             match a {
+                                Action::Seek { left, last } => {
+                                    v.seek_at(x, left, last);
+                                    self.drag = Some(a);
+                                }
                                 Action::Origin { .. } | Action::Voltage { .. } => {
                                     self.drag = Some(a)
                                 }
@@ -117,6 +124,7 @@ impl Input {
                         }
                     }
                     Drag(MouseButton::Left) => match self.drag {
+                        Some(Action::Seek { left, last }) => v.seek_at(x, left, last),
                         Some(Action::Origin { left, last }) => {
                             v.percent = (((x.clamp(left, last) - left) * 100 + (last - left) / 2)
                                 / (last - left)) as u8;
@@ -147,13 +155,23 @@ pub fn decimal(text: &str) -> Option<f64> {
         .filter(|v| v.is_finite() && !text.contains(['e', 'E']))
 }
 impl View {
+    fn seek_at(&mut self, x: usize, left: usize, last: usize) {
+        if let Some(p) = &mut self.player {
+            let distance = (x.clamp(left, last) - left) as u128;
+            let width = (last - left) as u128;
+            let index =
+                (u128::from(p.transport.total.saturating_sub(1)) * distance + width / 2) / width;
+            p.transport
+                .seek(1 + index as u64, std::time::Instant::now());
+        }
+    }
     pub fn shrink(&mut self) {
         // A write failure may arrive during a resize. Keep ownership of text
         // entered into a recording search until the user explicitly leaves it.
         if !self
             .palette
             .as_ref()
-            .is_some_and(|p| p.opened_while_recording())
+            .is_some_and(|p| p.opened_while_recording() || p.replay)
         {
             self.palette = None;
         }
@@ -163,7 +181,29 @@ impl View {
         self.config.level_v = (v.clamp(-10., 10.) * 100.).round() / 100.;
     }
     fn apply(&mut self, a: Action) {
+        if self.player.is_some()
+            && matches!(
+                a,
+                Action::Rate
+                    | Action::Mode
+                    | Action::Source
+                    | Action::Edge
+                    | Action::Level(_)
+                    | Action::Edit
+                    | Action::Arm
+                    | Action::Record
+            )
+        {
+            return;
+        }
         match a {
+            Action::Open(number) => self.open_saved(number),
+            Action::Return => self.return_live(),
+            Action::Hold if self.player.is_some() => {
+                if let Some(p) = &mut self.player {
+                    p.transport.toggle(std::time::Instant::now())
+                }
+            }
             Action::Record => self.library.requested = true,
             Action::NextView => {
                 self.tab = match self.tab {
@@ -174,12 +214,7 @@ impl View {
             }
             Action::Tab(tab) => self.tab = tab,
             Action::Span(d) => step(&mut self.span, d, SPANS_KHZ.len()),
-            Action::Commands => {
-                self.palette = Some(super::palette::Palette::new(
-                    self.tab,
-                    self.library.recording(),
-                ))
-            }
+            Action::Commands => self.palette = Some(super::palette::Palette::new(self)),
             Action::Choose(index) => {
                 if let Some(action) = self
                     .palette
@@ -204,7 +239,7 @@ impl View {
                 self.settings.rate_hz = self.rates[(current + 1) % self.rates.len()];
             }
             Action::Time(d) => step(&mut self.time, d, TIMES_US.len()),
-            Action::Scale(i, d) => step(&mut self.lanes[i].scale, d, SCALES.len()),
+            Action::Scale(i, d) if !self.raw(i) => step(&mut self.lanes[i].scale, d, SCALES.len()),
             Action::Move(i, d) => {
                 self.lanes[i].quarters = (self.lanes[i].quarters + d).clamp(-8, 8)
             }
@@ -283,16 +318,39 @@ impl View {
             _ if self.help => {}
             Char(':') => self.apply(Action::Commands),
             Char('v' | 'V') => self.apply(Action::NextView),
-            Char('r' | 'R') if record_requested(&Event::Key(key)) => self.apply(Action::Record),
+            Char('r' | 'R') if record_requested(&Event::Key(key)) => {
+                self.apply(if self.player.is_some() {
+                    Action::Return
+                } else {
+                    Action::Record
+                })
+            }
             Char(' ') => self.apply(Action::Hold),
             _ if self.tab == ViewTab::Recordings => match key.code {
                 PageDown | Down => {
-                    self.library.offset =
-                        (self.library.offset + 1).min(self.library.saved.len().saturating_sub(1))
+                    self.library.selected =
+                        (self.library.selected + 1).min(self.library.saved.len().saturating_sub(1))
                 }
-                PageUp | Up => self.library.offset = self.library.offset.saturating_sub(1),
+                PageUp | Up => {
+                    self.library.selected = self.library.selected.saturating_sub(1);
+                    self.library.offset = self.library.offset.min(self.library.selected);
+                }
+                Enter => {
+                    if let Some(s) = self.library.saved.iter().rev().nth(self.library.selected) {
+                        self.open_saved(s.capture.number);
+                    }
+                }
                 _ => {}
             },
+            PageUp | PageDown | Home | End if self.player.is_some() => {
+                let t = &mut self.player.as_mut().unwrap().transport;
+                match key.code {
+                    PageUp => t.step(-1),
+                    PageDown => t.step(1),
+                    Home => t.seek(1, std::time::Instant::now()),
+                    _ => t.seek(t.total, std::time::Instant::now()),
+                }
+            }
             PageUp => self.browse(-1),
             PageDown => self.browse(1),
             Char('1') => self.apply(Action::Target(0)),
