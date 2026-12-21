@@ -274,9 +274,14 @@ impl Process {
     }
 
     fn kill(&mut self) {
+        use std::os::unix::process::ExitStatusExt;
+        // Child::wait closes stdin before reaping. Keep the control pipe open
+        // so EOF cannot wake the paused child and run destructors before SIGKILL.
+        let control = self.child.stdin.take().unwrap();
         self.child.kill().unwrap();
         let status = self.child.wait().unwrap();
-        assert!(!status.success());
+        drop(control);
+        assert_eq!(status.signal(), Some(libc::SIGKILL));
         println!("{} reaped {status}", self.child.id());
     }
 }
