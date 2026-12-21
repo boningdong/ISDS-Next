@@ -152,6 +152,8 @@ This is a viewing cadence independent of the sampling clock.
 In Scope or Spectrum use PgUp/PgDn for one step or Home/End for the first/last frame.
 Click or drag Frame in Scope to seek.
 The midpoint is time zero; drag ▼ or press ←/→ to reposition it, `0` to center.
+The plot locates each sample by its time relative to that midpoint, even when the visible span covers a fraction of a sample interval.
+For cursor readouts, the cursor and origin positions round separately to the nearest sample slot, with ties rounded up.
 Shift arrows move cursors independently.
 Rate and trigger settings are read-only during replay.
 In a simulator session `R` returns to live Scope and resumes with the live trigger settings.

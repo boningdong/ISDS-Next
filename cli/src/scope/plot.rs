@@ -9,17 +9,56 @@ use std::ops::Range;
 
 const LEFT: usize = 10;
 
+#[cfg(test)]
+mod tests;
+
 pub(super) struct Window {
     indices: Range<usize>,
-    offset: usize,
-    intervals: usize,
+    axis: TimeAxis,
+    count: usize,
+}
+
+// Multiplying microseconds by Hz and a whole percentage gives units of
+// 1/(1_000_000 * 100) sample intervals. Round only at the dot or cursor.
+const INTERVAL: u64 = 1_000_000 * 100;
+
+struct TimeAxis {
+    zero: usize,
+    span: u64,
+    origin: u64,
+}
+
+impl TimeAxis {
+    fn new(zero: usize, span_us: usize, rate_hz: u32, percent: u8) -> Self {
+        let scale = span_us as u64 * u64::from(rate_hz);
+        Self {
+            zero,
+            span: scale * 100,
+            origin: scale * u64::from(percent),
+        }
+    }
+
+    fn visible(&self, count: usize) -> Range<usize> {
+        let before = (self.origin / INTERVAL) as usize;
+        let after = ((self.span - self.origin) / INTERVAL) as usize;
+        self.zero.saturating_sub(before)..(self.zero + after + 1).min(count)
+    }
+
+    fn dot(&self, index: usize, cols: usize) -> usize {
+        // Visible sample times are in [0, span]. At 10 ms, u32::MAX Hz and
+        // 512 columns, the scaled product remains below 2^63.
+        let time = self.origin + index as u64 * INTERVAL - self.zero as u64 * INTERVAL;
+        ((time * (2 * cols - 1) as u64 + self.span / 2) / self.span) as usize
+    }
 }
 
 impl Window {
     fn sample(&self, percent: u8) -> Option<usize> {
-        let slot = (self.intervals * usize::from(percent) + 50) / 100;
-        let relative = slot.checked_sub(self.offset)?;
-        (relative < self.indices.len()).then_some(self.indices.start + relative)
+        // The origin and each cursor independently select nearest slots, ties up.
+        let nearest = |t: u64| ((t + INTERVAL / 2) / INTERVAL) as usize;
+        let cursor = self.axis.span / 100 * u64::from(percent);
+        let index = (self.axis.zero + nearest(cursor)).checked_sub(nearest(self.axis.origin))?;
+        (index < self.count).then_some(index)
     }
 
     pub(super) fn difference(&self, view: &View, snap: &Snapshot) -> Option<CursorDifference> {
@@ -33,28 +72,32 @@ impl Window {
 }
 
 pub(super) fn window(view: &View, snap: &Snapshot) -> Window {
-    let percent = usize::from(view.percent);
-    let span = view.time_us() * 10;
-    let rate = snap.settings.rate_hz as usize;
-    let intervals = (span as u64 * rate as u64 / 1_000_000) as usize;
-    let (indices, offset) = if let Some(event) = snap.event {
-        // The snapshot owns the exact frame used by the detector.
+    let count = snap.settings.samples_per_channel;
+    let zero = snap.event.map_or(count / 2, |event| event.index);
+    let axis = TimeAxis::new(
+        zero,
+        view.time_us() * 10,
+        snap.settings.rate_hz,
+        view.percent,
+    );
+    let mut indices = axis.visible(count);
+    if let Some(event) = snap.event {
+        // Also respect the detector's source window. Its rounded edge slots
+        // can extend beyond the exact time span at fractional positions.
+        let intervals = (axis.span / INTERVAL) as usize;
         let window = Position {
             percent: view.percent,
         }
         .place(event, &snap.frame, intervals + 1)
         .expect("validated continuous frame and event");
-        (window.samples(), window.slots().start)
-    } else {
-        let zero = snap.settings.samples_per_channel / 2;
-        let slot = (intervals * percent + 50) / 100;
-        let end = (zero + intervals - slot + 1).min(snap.settings.samples_per_channel);
-        (zero.saturating_sub(slot)..end, slot.saturating_sub(zero))
-    };
+        let source = window.samples();
+        indices.start = indices.start.max(source.start);
+        indices.end = indices.end.min(source.end);
+    }
     Window {
         indices,
-        offset,
-        intervals,
+        axis,
+        count,
     }
 }
 
@@ -143,13 +186,14 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
     let percent = usize::from(view.percent);
     let mid = LEFT + ((cols - 1) * percent + 50) / 100;
     let span = view.time_us() * 10;
-    let window = window(view, snap);
     let Window {
         indices,
-        offset,
-        intervals,
-    } = window;
-    let partial = if indices.len() < intervals + 1 {
+        axis,
+        count,
+    } = window(view, snap);
+    let partial = if axis.origin > axis.zero as u64 * INTERVAL
+        || axis.span - axis.origin > (count - 1 - axis.zero) as u64 * INTERVAL
+    {
         " partial"
     } else {
         ""
@@ -288,8 +332,8 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
             rasterize(
                 &mut raster,
                 &samples[start..end],
-                offset + start - indices.start,
-                intervals,
+                start,
+                &axis,
                 cols,
                 lane,
                 divisions,
@@ -321,8 +365,8 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
 fn rasterize(
     cells: &mut [u8],
     samples: &[f64],
-    offset: usize,
-    intervals: usize,
+    start: usize,
+    axis: &TimeAxis,
     cols: usize,
     lane: &Lane,
     divisions: usize,
@@ -331,9 +375,7 @@ fn rasterize(
     let last = (height * 4 - 1) as i32;
     let mut previous = None;
     for (j, v) in samples.iter().enumerate() {
-        let x = ((offset + j) * (cols * 2 - 1) + intervals / 2)
-            .checked_div(intervals)
-            .unwrap_or(cols);
+        let x = axis.dot(start + j, cols);
         let y = (lane.fraction(*v, divisions) * f64::from(last)).round() as i32;
         let (px, py) = previous.unwrap_or((x, y));
         for col in px + 1..x {
@@ -365,7 +407,8 @@ fn a_one_sample_spike_survives_reduction_at_both_voltage_limits() {
             let mut values = vec![1.5 - 2. * volts; intervals + 1];
             values[intervals / 2] = 1.5 + 2. * volts;
             let mut cells = vec![0; 610];
-            rasterize(&mut cells, &values, 0, intervals, 61, &v.lanes[0], 4);
+            let axis = TimeAxis::new(intervals / 2, intervals, 1_000_000, 50);
+            rasterize(&mut cells, &values, 0, &axis, 61, &v.lanes[0], 4);
             for row in 0..10 {
                 assert_ne!(cells[row * 61 + 30], 0);
             }
