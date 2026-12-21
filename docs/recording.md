@@ -18,6 +18,14 @@ For file input, check the literal operand with `isds_recording::validate_filenam
 Stream readers know nothing about filenames or publication.
 The reader holds one encoded payload plus the frame being decoded; callers control retention.
 
+For repeated navigation on a stable seekable input use `Indexed::open` at the header.
+Call `scan` until `Some(total)` before presenting data; the inspection callback sees provisional frames.
+Then call `advance(ordinal)` until it returns a frame, changing the one-based target if necessary.
+Each call processes at most one record, allowing cancellation by dropping the reader.
+The index retains at most 65,536 offsets (512 KiB), doubling the distance between offsets when full.
+A seek decodes at most that distance in frames; sequential playback decodes one per step.
+Discard the index on error or input change; concurrent modification is unsupported.
+
 ## Framing
 
 Integers are unsigned little-endian; tags are single bytes and fields have no padding.

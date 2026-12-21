@@ -92,6 +92,10 @@ fn round_trip(frames: &[Frame]) -> Vec<u8> {
 #[test]
 fn selection_uses_ordinal_and_preserves_the_original_frame() {
     let first = fixture();
+    let mut file = isds_recording::Indexed::open(io::Cursor::new(golden())).unwrap();
+    assert_eq!(file.scan(|frame| assert_eq!(frame, &first)).unwrap(), None);
+    assert_eq!(file.scan(|_| unreachable!()).unwrap(), Some(1));
+    assert_eq!(file.advance(1).unwrap().as_ref(), Some(&first));
     let one = select(&golden()[..], NonZeroU64::MIN).unwrap();
     assert_eq!(one.total, 1);
     assert_eq!(one.frame.as_ref(), Some(&first));

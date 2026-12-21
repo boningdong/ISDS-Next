@@ -2,9 +2,11 @@
 mod decode;
 mod destination;
 mod encode;
+mod indexed;
 mod record;
 
 pub use destination::{Destination, FileError, validate_filename};
+pub use indexed::Indexed;
 
 use isds_acquisition::{CaptureId, Frame};
 use std::io::{self, Read, Write};
