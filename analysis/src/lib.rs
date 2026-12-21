@@ -10,8 +10,12 @@
 //! assert_eq!(result.statistics.peak_to_peak, 3.3);
 //! assert_eq!(result.pulse.unwrap().duty, 0.4);
 //! ```
+mod cursor;
 mod pulse;
+mod selection;
+pub use cursor::{CursorDifference, Reciprocal, cursor_difference};
 pub use pulse::{Pulse, PulseUnavailable};
+pub use selection::{AnalysisError, Input};
 
 use isds_acquisition::{CaptureId, Continuity, Frame, Samples};
 use std::ops::Range;
@@ -77,36 +81,8 @@ pub fn measure(
     interval: Range<usize>,
     clipping: Clipping,
 ) -> Result<Measurement, MeasurementError> {
-    let samples = &frame
-        .channels()
-        .iter()
-        .find(|c| c.id == channel)
-        .ok_or(MeasurementError::MissingChannel)?
-        .samples;
+    let samples = selection::select(frame, Input { channel, clipping }, &interval)?;
     let metadata = frame.metadata();
-    let count = metadata
-        .applied
-        .unwrap_or(metadata.requested)
-        .samples_per_channel;
-    if interval.start > interval.end {
-        return Err(MeasurementError::ReversedInterval);
-    }
-    if interval.end > count {
-        return Err(MeasurementError::OutOfBounds);
-    }
-    if interval.is_empty() {
-        return Err(MeasurementError::EmptyInterval);
-    }
-    if let Continuity::Breaks(breaks) = &metadata.within
-        && breaks
-            .iter()
-            .any(|&i| interval.start < i && i < interval.end)
-    {
-        return Err(MeasurementError::Gap);
-    }
-    if clipping == Clipping::Clipped {
-        return Err(MeasurementError::Clipped);
-    }
     let (statistics, rail_hit, pulse) = match samples {
         Samples::AdcCodes(codes) => {
             let selected = &codes[interval.clone()];

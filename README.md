@@ -135,6 +135,16 @@ Edges use sample indices without interpolation or noise filtering, so noisy trac
 Check `quality` and the separate `pulse` result before displaying measurements.
 Synthetic tests establish numerical behavior only; physical accuracy remains unverified.
 
+### Sample cursors
+
+Pass a frame, `Input` (channel ID and clipping evidence), and two frame-local sample indices A and B to [`cursor_difference`](analysis/src/cursor.rs).
+It reports absolute separation in seconds, its reciprocal in Hz and signed voltage B minus A.
+Coincident cursors give zero separation and `Reciprocal::Coincident`.
+The reciprocal describes cursor spacing, independent of the waveform's period.
+Both endpoints must belong to one continuous span with confirmed timing and voltage samples.
+Invalid selections, known clipping, raw codes and numeric overflow return errors.
+Unknown clipping remains visible in the returned input.
+
 ## Identify on Apple Silicon macOS
 
 Use a normal user account with Xcode Command Line Tools, Rust 1.89 or later, `pkg-config` and libusb 1.0 (tested with 1.0.30).
