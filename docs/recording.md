@@ -66,7 +66,11 @@ The basename `.isds-` followed by exactly 16 hexadecimal digits and `.partial` i
 For example, `.isds-0123456789abcdef.partial` returns `FileError::InvalidPath`, while `trace.partial` is available.
 Validation precedes file creation.
 The writer creates a private random sibling in that reserved namespace exclusively and refuses existing destinations, including symlinks.
-Call `append` for each frame and `finish` only after successful acquisition and shutdown.
+Call `append` for each frame.
+Standalone `isds record` requires successful acquisition and shutdown before `finish`.
+In `isds scope --simulate`, explicit Stop detaches a healthy, nonempty recording between pulls and calls `finish` while live acquisition continues.
+Normal quit with an active recording requires successful stream shutdown before `finish`.
+Interruption observed before finish aborts the open scope recording; entering finish starts publication but only the hard link commits it.
 Finish writes the count, flushes and syncs the file, then creates the destination by hard link without replacement and removes the staging name.
 No directory synchronization or power-loss durability is promised.
 

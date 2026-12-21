@@ -149,11 +149,14 @@ impl Layout {
 pub enum Tab {
     Scope,
     Spectrum,
+    Recordings,
 }
 
 pub const SPANS_KHZ: [usize; 3] = [10, 25, 50];
 
 pub struct View {
+    pub library: super::recording::Library,
+    pub interrupted: bool,
     pub tab: Tab,
     pub span: usize,
     spectra: std::cell::OnceCell<super::spectrum::Channels>,
@@ -185,6 +188,8 @@ impl View {
     pub fn new(rates: &[u32]) -> Self {
         Self {
             tab: Tab::Scope,
+            library: Default::default(),
+            interrupted: false,
             span: 1,
             spectra: Default::default(),
             palette: None,
@@ -291,7 +296,7 @@ impl View {
         self.deliver(Delivery { frame, skipped: 0 })
     }
     pub fn configure(&mut self, stream: &mut Stream, active: &mut Settings) -> Result<(), Failure> {
-        if !self.held && self.settings != *active {
+        if !self.held && !self.library.recording() && self.settings != *active {
             stream
                 .configure(self.settings)
                 .map_err(super::stream_error)?;

@@ -2,14 +2,16 @@ use super::{cells::*, input::Action, view::Tab};
 use crossterm::event::KeyCode;
 
 pub struct Palette {
+    pub recording: bool,
     tab: Tab,
     query: String,
     selected: usize,
 }
 
 impl Palette {
-    pub fn new(tab: Tab) -> Self {
+    pub fn new(tab: Tab, recording: bool) -> Self {
         Self {
+            recording,
             tab,
             query: String::new(),
             selected: 0,
@@ -24,6 +26,15 @@ impl Palette {
                 Action::Hold,
             ),
             ("V", "Next view", Action::NextView),
+            (
+                "R",
+                if self.recording {
+                    "Stop recording"
+                } else {
+                    "Start recording"
+                },
+                Action::Record,
+            ),
             ("f", "Cycle sample rate", Action::Rate),
             ("=", "Increase span", Action::Span(1)),
             ("-", "Decrease span", Action::Span(-1)),
@@ -39,7 +50,9 @@ impl Palette {
         .into_iter()
         .filter(|(_, _, action)| match action {
             Action::Span(_) => self.tab == Tab::Spectrum,
-            Action::Hold | Action::Target(_) | Action::Rate | Action::NextView => true,
+            Action::Hold | Action::Record | Action::NextView => true,
+            Action::Rate => !self.recording && self.tab != Tab::Recordings,
+            Action::Target(_) => self.tab != Tab::Recordings,
             _ => self.tab == Tab::Scope,
         })
         .filter(move |(key, name, _)| {
@@ -82,7 +95,7 @@ impl Palette {
         let y = (s.h - 15) / 2;
         s.targets = Default::default();
         let blank = " ".repeat(52);
-        for row in y..y + 17 {
+        for row in y..y + 18 {
             s.fill(x, row, 52, PANEL);
             s.text(x, row, TEXT, &blank);
         }
@@ -109,6 +122,6 @@ impl Palette {
         if count == 0 {
             s.text(x + 3, y + 4, DIM, "No matches");
         }
-        s.text(x + 2, y + 15, DIM, "↑ ↓ Select   Enter Apply   Esc Close");
+        s.text(x + 2, y + 17, DIM, "↑ ↓ Select   Enter Apply   Esc Close");
     }
 }

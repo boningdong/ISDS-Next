@@ -13,7 +13,7 @@ fn cached_bins_follow_eviction_history_pending_waiting_and_single() {
         let selected = v.snapshot().unwrap();
         let id = selected.frame.metadata().id;
         let rate = selected.settings.rate_hz;
-        for tab in [Tab::Spectrum, Tab::Scope] {
+        for tab in [Tab::Spectrum, Tab::Recordings, Tab::Scope] {
             v.key(KeyCode::Char('v').into());
             assert_eq!(v.tab, tab);
             for ch in v.spectra().unwrap() {

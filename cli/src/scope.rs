@@ -1,8 +1,10 @@
 mod cells;
 mod display;
 mod input;
+mod library;
 mod palette;
 mod plot;
+mod recording;
 mod spectrum;
 mod terminal;
 mod view;
@@ -32,9 +34,10 @@ pub fn execute() -> Result<Output, Failure> {
         ));
     }
     let stop = crate::interrupt::install()?;
-    let source = Simulator::new(session_id()?);
+    let session = session_id()?;
+    let source = Simulator::new(session);
     terminal::with_screen(io::stdout().lock(), |console| {
-        run(source, console, stop).map(drop)
+        run(source, session, console, stop).map(drop)
     })?;
     Ok(Output::Interactive)
 }
@@ -51,12 +54,14 @@ fn stream_error(error: StreamError) -> Failure {
 
 fn run(
     source: impl Source + Send + 'static,
+    session: u64,
     console: &mut impl Console,
     stop: &AtomicBool,
 ) -> Result<StreamStats, Failure> {
     source.capabilities().validate(SETTINGS)?;
-    let view = View::new(source.capabilities().rates_hz);
-    let mut stream = Stream::new(source).map_err(|e| {
+    let mut view = View::new(source.capabilities().rates_hz);
+    let recorder = recording::Recorder::default();
+    let mut stream = Stream::new(recorder.wrap(source)).map_err(|e| {
         Failure::new(
             "source_failed",
             format!("cannot start acquisition worker: {e}"),
@@ -65,7 +70,7 @@ fn run(
     let result = match stream.start(SETTINGS) {
         Err(error) => Err(stream_error(error)),
         Ok(()) => {
-            let result = interact(&mut stream, console, stop, view);
+            let result = interact(&mut stream, console, stop, &mut view, &recorder, session);
             combine(result, stream.stop().map_err(stream_error))
         }
     };
@@ -80,7 +85,10 @@ fn run(
             Err(Failure::new("source_failed", "source cleanup panicked")),
         );
     }
-    result.map(|_| stats)
+    let finish = view
+        .library
+        .close(&recorder, result.is_ok() && !view.interrupted, stop);
+    combine(result, finish).map(|_| stats)
 }
 
 fn combine(primary: Result<(), Failure>, cleanup: Result<(), Failure>) -> Result<(), Failure> {
@@ -124,7 +132,9 @@ fn interact(
     stream: &mut Stream,
     console: &mut impl Console,
     stop: &AtomicBool,
-    mut view: View,
+    view: &mut View,
+    recorder: &recording::Recorder,
+    session: u64,
 ) -> Result<(), Failure> {
     let mut input = input::Input::default();
     let mut active = SETTINGS;
@@ -134,6 +144,11 @@ fn interact(
     while !stop.load(Ordering::Relaxed) {
         let now = Instant::now();
         if now >= next {
+            view.library.check(recorder);
+            if view.library.failure.is_some() && view.palette.as_ref().is_some_and(|p| p.recording)
+            {
+                view.palette = None;
+            }
             view.configure(stream, &mut active)?;
             // stop() returns the retained terminal error even after worker exit.
             let Ok(delivery) = stream.take() else { break };
@@ -148,13 +163,14 @@ fn interact(
             if !cells::usable(size) {
                 view.palette = None;
             }
-            let mut screen = display::render(&view, size, refresh.fps);
+            let mut screen = display::render(view, size, refresh.fps);
             let live = screen.usable()
                 && !view.held
                 && !view.waiting
                 && !view.resuming
                 && !view.pending()
                 && !view.help
+                && view.tab != view::Tab::Recordings
                 && view.snapshot().is_some();
             input.targets = std::mem::take(&mut screen.targets);
             console.draw(screen).map_err(terminal::error)?;
@@ -169,12 +185,19 @@ fn interact(
         {
             if painted_size.is_some_and(|size| !cells::usable(size)) {
                 if input::exit_requested(&event) {
+                    view.interrupted = input::interrupted(&event);
                     break;
                 }
-                continue;
-            }
-            if input.event(&mut view, event) {
+                if view.library.recording() && input::record_requested(&event) {
+                    view.library.requested = true;
+                }
+            } else if input.event(view, event) {
+                view.interrupted = input::interrupted(&event);
                 break;
+            }
+            if std::mem::take(&mut view.library.requested) {
+                view.library
+                    .toggle(recorder, session, active, view.settings, stop);
             }
         }
     }

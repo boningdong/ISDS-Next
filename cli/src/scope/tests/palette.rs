@@ -17,7 +17,8 @@ fn palette_results_match_shortcuts_and_do_not_expose_future_commands() {
     type_keys(&mut v, ":");
     let list = text(&screen(&v));
     assert!(list.contains("Next view"));
-    for absent in ["Start recording", "Increase span", "Replay"] {
+    assert!(list.contains("Start recording"));
+    for absent in ["Increase span", "Replay"] {
         assert!(!list.contains(absent));
     }
     key(&mut v, KeyCode::Esc);

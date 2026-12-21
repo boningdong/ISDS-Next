@@ -65,12 +65,8 @@ fn spectrum_palette_and_current_mouse_targets_follow_the_display() {
     v.accept(fixture()).unwrap();
     keys(&mut v, ":");
     let list = text(&screen(&v));
-    for absent in [
-        "trigger",
-        "Toggle cursors",
-        "Cycle channel",
-        "Start recording",
-    ] {
+    assert!(list.contains("Start recording"));
+    for absent in ["trigger", "Toggle cursors", "Cycle channel"] {
         assert!(!list.contains(absent));
     }
     keys(&mut v, "vrq");
@@ -90,10 +86,15 @@ fn spectrum_palette_and_current_mouse_targets_follow_the_display() {
     assert!(v.pending() && v.held);
     assert_eq!((v.target, v.span, v.settings.rate_hz), (1, 1, 4_000_000));
     for col in 41..51 {
-        assert_eq!(screen(&v).targets.at(col, 0), None)
+        assert_eq!(
+            screen(&v).targets.at(col, 0),
+            Some(Action::Tab(Tab::Recordings))
+        )
     }
     keys(&mut v, ":next");
     key(&mut v, KeyCode::Enter);
+    assert_eq!(v.tab, Tab::Recordings);
+    keys(&mut v, "V");
     assert_eq!(v.tab, Tab::Scope);
 }
 
@@ -105,7 +106,7 @@ fn zoom_span_and_terminal_dimensions_leave_both_rows_unchanged() {
     for width in [80, 107, 108, 120, 512, u16::MAX] {
         for (span, hz) in [10, 25, 50].into_iter().enumerate() {
             v.span = span;
-            keys(&mut v, "v=v");
+            keys(&mut v, "vv=v");
             let s = display::render(&v, (width, 24), None);
             let t = text(&s);
             for label in [

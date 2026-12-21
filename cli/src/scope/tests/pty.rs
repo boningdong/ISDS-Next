@@ -54,7 +54,9 @@ impl<C: Console> Console for Observed<'_, C> {
         self.console.size()
     }
     fn wait(&mut self, d: Duration) -> io::Result<Option<Event>> {
-        if self.case == "read" {
+        if self.case == "read"
+            || (self.case == "record_read" && self.start.elapsed() > Duration::from_millis(600))
+        {
             return Err(io::Error::other("test read failure"));
         }
         self.console.wait(d)
@@ -124,7 +126,7 @@ fn exercise() {
                 sim: Simulator::new(11),
                 pulls: 0,
             };
-            let stats = run(source, &mut observed, &AtomicBool::new(false))?;
+            let stats = run(source, 11, &mut observed, &AtomicBool::new(false))?;
             assert!(
                 observed
                     .draws
@@ -163,6 +165,7 @@ fn exercise() {
                 case == "held"
             );
         }
+        "record_read" => assert!(error.message.contains("test read failure")),
         "setup" | "read" | "draw" | "spectrum_draw" => {
             assert!(error.message.contains(&format!("test {case} failure")))
         }

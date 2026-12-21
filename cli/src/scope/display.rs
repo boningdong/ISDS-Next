@@ -1,7 +1,7 @@
 use super::{
     cells::*,
     input::{Action, decimal},
-    plot,
+    library, plot,
     view::{Layout, Tab, View},
 };
 use isds_acquisition::trigger::Mode;
@@ -9,7 +9,16 @@ use isds_acquisition::trigger::Mode;
 pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
     let mut s = Screen::new(size);
     if !s.usable() {
-        s.text(0, s.h / 2, TEXT, "q Quit   Resize to at least 80×24");
+        if v.library.recording() {
+            s.text(
+                0,
+                s.h / 2,
+                library::RED,
+                "R Stop recording   q Quit   Resize to at least 80×24",
+            );
+        } else {
+            s.text(0, s.h / 2, TEXT, "q Quit   Resize to at least 80×24");
+        }
         return s;
     }
     let (w, h) = (s.w, s.h);
@@ -23,7 +32,17 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
         1
     };
     s.text(start, 0, DIM, "V");
-    for (offset, tab, label) in [(2, Tab::Scope, "Scope"), (11, Tab::Spectrum, "Spectrum")] {
+    let count = v.library.saved.len();
+    let title = if count == 0 {
+        "Recordings".to_owned()
+    } else {
+        format!("Recordings {count}")
+    };
+    for (offset, tab, label) in [
+        (2, Tab::Scope, "Scope"),
+        (10, Tab::Spectrum, "Spectrum"),
+        (21, Tab::Recordings, title.as_str()),
+    ] {
         let (mark, color) = if v.tab == tab {
             ("▸", TRACE[1])
         } else {
@@ -37,34 +56,46 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
             Action::Tab(tab),
         );
     }
-    s.text(start + 23, 0, DIM, "Recordings");
-    s.text(start + 35, 0, VIOLET, "Simulated");
+    let source = start + 24 + title.len();
+    s.text(source, 0, VIOLET, "Simulated");
+    let right = library::button(&mut s, &v.library);
     if v.help {
         help(&mut s, v.tab);
         return s;
     }
-    if let Some(snap) = v.snapshot() {
-        let id = snap.frame.metadata().id.number;
-        s.text(start + 46, 0, DIM, &format!("#{id}"));
-    }
-    if let Some((index, count)) = v.history_position() {
-        s.button(
-            w - 20,
-            0,
-            TRACE[0],
-            &format!(" History {index}/{count} "),
-            Action::Hold,
-        )
-    } else if v.held {
-        s.button(w - 10, 0, TRACE[0], " Frozen ", Action::Hold)
-    } else {
-        if let Some(rate) = fps.filter(|_| !v.waiting) {
-            s.text(w - 21, 0, DIM, &format!("{rate:4.1} fps"))
+    if v.tab != Tab::Recordings {
+        let left = source + 10;
+        let mut label = match v.history_position() {
+            Some((i, n)) => format!(" History {i}/{n} "),
+            None if v.held => " Frozen ".into(),
+            None => " Live ".into(),
+        };
+        if left + label.len() >= right {
+            label = " Held ".into();
         }
-        s.button(w - 10, 0, 0x82e7bd, " Live ", Action::Hold);
+        let x = right - 1 - label.len();
+        s.button(
+            x,
+            0,
+            if v.held { TRACE[0] } else { 0x82e7bd },
+            &label,
+            Action::Hold,
+        );
+        let mut end = left;
+        if let Some(snap) = v.snapshot() {
+            let id = format!("#{}", snap.frame.metadata().id.number);
+            if left + id.len() <= x {
+                s.text(left, 0, DIM, &id);
+                end += id.len() + 1;
+            }
+        }
+        if let Some(rate) = fps.filter(|_| !v.held && !v.waiting && x >= end + 9) {
+            s.text(x - 9, 0, DIM, &format!("{rate:4.1} fps"));
+        }
     }
     footer(&mut s, v);
     match v.tab {
+        Tab::Recordings => library::draw(&mut s, &v.library),
         Tab::Spectrum => super::spectrum::draw(&mut s, v, status(v)),
         Tab::Scope => scope(&mut s, v),
     }
@@ -283,18 +314,34 @@ fn footer(s: &mut Screen, v: &View) {
     }
     let action = if v.held { "Resume" } else { "Freeze" };
     s.button(1, h - 1, TEXT, &format!("Space {action}"), Action::Hold);
-    s.text(
-        16,
-        h - 1,
-        TRACE[v.target],
-        &format!("1 2 CH{}", v.target + 1),
-    );
-    if v.tab == Tab::Spectrum {
-        s.text(25, h - 1, TEXT, "=− Span   V View   f Rate");
+    if let Some(failure) = &v.library.failure {
+        let message = match failure.code {
+            "recording_exists" => "File exists. R retries a new name.",
+            "recording_incomplete" if failure.message.contains("pending") => {
+                "Resume to apply rate before Record"
+            }
+            "recording_incomplete" => "No recording. See Recordings",
+            _ => "Recording error. See Recordings",
+        };
+        s.text(15, h - 1, library::RED, message);
+    } else if let Some((capture, _)) = &v.library.active {
+        s.text(15, h - 1, library::RED, &capture.path);
+    } else if v.tab == Tab::Recordings {
+        s.text(16, h - 1, TEXT, "V View   R Record   ↑ ↓ Scroll");
     } else {
-        s.text(25, h - 1, TEXT, "↑↓ Pos  =- Time  +_ V/div");
-        if w >= 108 {
-            s.text(54, h - 1, VIOLET, "C Cursors  [ ] Level")
+        s.text(
+            16,
+            h - 1,
+            TRACE[v.target],
+            &format!("1 2 CH{}", v.target + 1),
+        );
+        if v.tab == Tab::Spectrum {
+            s.text(25, h - 1, TEXT, "=− Span   V View   f Rate");
+        } else {
+            s.text(25, h - 1, TEXT, "↑↓ Pos  =- Time  +_ V/div");
+            if w >= 108 {
+                s.text(54, h - 1, VIOLET, "C Cursors  [ ] Level")
+            }
         }
     }
     s.button(w - 28, h - 1, TEXT, ": Commands", Action::Commands);
@@ -315,6 +362,15 @@ fn acquisition(s: &mut Screen, v: &View, x: usize, y: usize) {
     s.button(x + 31, y, TEXT, " + ", Action::Time(1));
 }
 pub(super) fn rate(s: &mut Screen, v: &View, x: usize, y: usize) {
+    if v.library.recording() {
+        s.text(
+            x,
+            y,
+            DIM,
+            &format!("{} MSa/s lock", v.settings.rate_hz / 1_000_000),
+        );
+        return;
+    }
     s.button(
         x,
         y,
@@ -472,8 +528,17 @@ fn help(s: &mut Screen, tab: Tab) {
     let x = (s.w - 68) / 2;
     let y = (s.h - 22) / 2;
     let lines: &[&str] = match tab {
+        Tab::Recordings => &[
+            "Recordings     V switches to Scope",
+            "R           Record both channels here or stop recording",
+            "↑ ↓         Scroll saved files from this session",
+            "Space       Freeze / resume the display only",
+            ":           Search commands",
+            "q saves a healthy recording. Ctrl-C discards an open one.",
+            "Replay offline with isds replay --input FILE.",
+        ],
         Tab::Spectrum => &[
-            "Spectrum keys     V switches to Scope",
+            "Spectrum keys     V switches to Recordings",
             "1  2        Select channel",
             "=  -        Increase / decrease span (10, 25 or 50 kHz)",
             "f           Cycle shared sample rate; frozen changes wait",
@@ -517,5 +582,10 @@ fn help(s: &mut Screen, tab: Tab) {
     for (row, line) in lines.iter().enumerate() {
         s.text(x, y + row, if row == 0 { TRACE[1] } else { TEXT }, line);
     }
-    s.text(1, s.h - 1, DIM, "Esc Close help   q Quit");
+    s.text(
+        1,
+        s.h - 1,
+        DIM,
+        "Esc Close help   q Quit   R Record both channels in current directory / stop",
+    );
 }

@@ -45,6 +45,7 @@ fn minimum_scale_fits_between_both_strip_buttons_without_becoming_clickable() {
                 let spectrum = display::render(&v, (width, 24), None);
                 assert!(text(&spectrum).contains("Spectrum · CH2"));
                 key(&mut v, KeyCode::Char('v'));
+                key(&mut v, KeyCode::Char('v'));
                 let s = display::render(&v, (width, 24), None);
                 let row: String = s.cells[3 * s.w..4 * s.w].iter().map(|c| c.ch).collect();
                 assert_eq!(
@@ -108,6 +109,7 @@ fn layout_changes_preserve_history_pending_controls_and_sample_selection() {
                 let fft = text(&display::render(&v, size, None));
                 assert!(fft.contains("Pending") && fft.contains("History 31/32"));
                 assert!(fft.contains("Shown: 1 MSa/s") && fft.contains("62.5 Hz/bin"));
+                key(&mut v, KeyCode::Char('v'));
                 key(&mut v, KeyCode::Char('v'));
                 let s = display::render(&v, size, None);
                 let t = text(&s);

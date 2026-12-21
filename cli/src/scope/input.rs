@@ -19,8 +19,19 @@ pub fn exit_requested(event: &Event) -> bool {
     matches!(event,Event::Key(key) if key.kind!=KeyEventKind::Release && quit(*key,false))
 }
 
+pub fn interrupted(event: &Event) -> bool {
+    matches!(event, Event::Key(key) if key.modifiers.contains(KeyModifiers::CONTROL) && quit(*key, false))
+}
+
+pub fn record_requested(event: &Event) -> bool {
+    matches!(event, Event::Key(key) if key.kind == KeyEventKind::Press
+        && matches!(key.code, KeyCode::Char('r' | 'R'))
+        && !key.modifiers.intersects(KeyModifiers::ALT | KeyModifiers::SUPER | KeyModifiers::CONTROL))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    Record,
     NextView,
     Tab(ViewTab),
     Span(i8),
@@ -137,15 +148,22 @@ impl View {
     }
     fn apply(&mut self, a: Action) {
         match a {
+            Action::Record => self.library.requested = true,
             Action::NextView => {
                 self.tab = match self.tab {
                     ViewTab::Scope => ViewTab::Spectrum,
-                    ViewTab::Spectrum => ViewTab::Scope,
+                    ViewTab::Spectrum => ViewTab::Recordings,
+                    ViewTab::Recordings => ViewTab::Scope,
                 }
             }
             Action::Tab(tab) => self.tab = tab,
             Action::Span(d) => step(&mut self.span, d, SPANS_KHZ.len()),
-            Action::Commands => self.palette = Some(super::palette::Palette::new(self.tab)),
+            Action::Commands => {
+                self.palette = Some(super::palette::Palette::new(
+                    self.tab,
+                    self.library.recording(),
+                ))
+            }
             Action::Choose(index) => {
                 if let Some(action) = self
                     .palette
@@ -161,7 +179,7 @@ impl View {
             Action::Layout(layout) => self.layout = layout,
             Action::Cycle => self.layout = self.layout.next(),
             Action::Overlay => self.overlay = !self.overlay,
-            Action::Rate => {
+            Action::Rate if !self.library.recording() => {
                 let current = self
                     .rates
                     .iter()
@@ -249,12 +267,21 @@ impl View {
             _ if self.help => {}
             Char(':') => self.apply(Action::Commands),
             Char('v' | 'V') => self.apply(Action::NextView),
+            Char('r' | 'R') if record_requested(&Event::Key(key)) => self.apply(Action::Record),
+            Char(' ') => self.apply(Action::Hold),
+            _ if self.tab == ViewTab::Recordings => match key.code {
+                PageDown | Down => {
+                    self.library.offset =
+                        (self.library.offset + 1).min(self.library.saved.len().saturating_sub(1))
+                }
+                PageUp | Up => self.library.offset = self.library.offset.saturating_sub(1),
+                _ => {}
+            },
             PageUp => self.browse(-1),
             PageDown => self.browse(1),
             Char('1') => self.apply(Action::Target(0)),
             Char('2') => self.apply(Action::Target(1)),
             Char('f') => self.apply(Action::Rate),
-            Char(' ') => self.apply(Action::Hold),
             _ if self.tab == ViewTab::Spectrum => match key.code {
                 Char('=') if !shift => self.apply(Action::Span(1)),
                 Char('-') if !shift => self.apply(Action::Span(-1)),

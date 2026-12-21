@@ -13,7 +13,7 @@ fn chars(v: &mut View, seq: &str) {
 }
 
 #[test]
-fn advertised_frequencies_and_reserved_keys_are_independent() {
+fn recording_requests_do_not_change_advertised_frequencies() {
     for rates in [&[1, 4, 8, 16, 48][..], &[1, 16][..], &[1][..]] {
         let hz = rates.iter().map(|r| r * 1_000_000).collect::<Vec<_>>();
         let mut v = View::new(&hz);
@@ -23,6 +23,7 @@ fn advertised_frequencies_and_reserved_keys_are_independent() {
             for c in ['r', 'R'] {
                 for m in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
                     assert!(!v.key(KeyEvent::new(KeyCode::Char(c), m)));
+                    assert!(std::mem::take(&mut v.library.requested));
                     assert_eq!(v.settings.rate_hz, *expected)
                 }
             }

@@ -35,7 +35,8 @@ After `cargo build --workspace --locked`, run this in a UTF-8 terminal with inte
 ./target/debug/isds scope --simulate
 ```
 
-This command accepts only `--simulate` and never opens a device or saves a recording.
+This command accepts only `--simulate` and never opens a device.
+Viewing alone writes no files.
 Use a true-color terminal with a font or fallback supporting Braille dots, arrows and box drawing.
 Crossterm honors `NO_COLOR`; remove it from the environment to see the amber CH1 and cyan CH2 traces.
 Click A, B or C to choose a layout.
@@ -50,7 +51,8 @@ The display uses at most 512 columns by 256 rows and inherits your terminal font
 
 | Keys            | Action                                                        |
 | --------------- | ------------------------------------------------------------- |
-| `V`             | Switch between Scope and Spectrum on the same capture.        |
+| `V`             | Cycle Scope, Spectrum and Recordings.                        |
+| `R`             | Start or stop recording both live channels to disk.          |
 | `1` / `2`       | Select the channel marked ▸ for position and voltage changes. |
 | `L` / `M`       | Cycle layouts A/B/C or toggle split and overlay.             |
 | `↑` / `↓`       | Move it in quarter divisions, up to two either way.           |
@@ -71,8 +73,7 @@ The display uses at most 512 columns by 256 rows and inherits your terminal font
 | `:`             | Search commands for this view by shortcut or name.            |
 | `q` or Ctrl-C   | Quit, including from help and the resize prompt.              |
 
-Click Scope or Spectrum in the header, press `V`, or run Next view from Commands.
-Recordings and `R` are reserved and inactive.
+Click a tab in the header, press `V`, or run Next view from Commands.
 Spectrum shares the selected channel (`1`/`2`), sample rate (`f`), freeze and history with Scope.
 Click the channel or span buttons, or use `=` / `-` in Spectrum to increase or decrease the span through 10, 25 (default) and 50 kHz.
 Scope layout, cursors, trigger and zoom are preserved.
@@ -105,7 +106,33 @@ Mouse input depends on terminal mouse reporting and uses whole character cells.
 Native text selection may require a terminal-specific override.
 If a release outside the window or a focus change goes unreported, press Esc to cancel the drag.
 Use the characters your terminal sends: Shift with `=` / `-` usually sends `+` / `_`; a terminal that sends only the unshifted character cannot distinguish the two shortcuts.
-`r` and `R` are reserved for recording and have no action here.
+
+#### Record from any tab
+
+Launch in a trusted, stable local directory with hard links and sufficient free space.
+Press `r` or `R`, click Record, or choose Start recording in Commands to start immediately.
+The footer shows `./capture-<session>-<sequence>.isds` in the current directory.
+The session is a random hexadecimal ID; each attempt uses a new sequence number.
+Existing files are never replaced.
+
+The timer shows host minutes, seconds and tenths.
+Every live pull stores both full channels before display replacement, even while waiting for a trigger, inspecting history, frozen, resized or on another tab.
+Resume to apply any pending rate change before starting; the rate is fixed during recording.
+One encoded frame buffer is reused, without queuing additional captures.
+Allow about 16 MB/s at the default cadence, potentially much more at higher rates.
+Synchronous local writes can slow acquisition and delay controls or exit.
+
+Press `R` again or click Stop to finish at a pull boundary and keep watching live.
+Below 80×24, `R` can only stop.
+Recordings lists committed files from this session newest first; use ↑/↓ to scroll.
+Files remain after exit; reopen them with [CLI replay](#replay-a-recording-offline).
+Normal `q` finishes a healthy nonempty recording after successful shutdown.
+Raw Ctrl-C, SIGINT or a source or terminal error before finish aborts an open recording.
+Empty intervals and failed writes are reported; see Recordings for details and retry with `R`.
+An outstanding recording error is reported on exit.
+Once finish starts, check the actual destination: even a staging cleanup error can follow [successful publication](docs/recording.md#publishing-a-file).
+
+#### Read the simulated display
 
 The [simulator](#simulate-a-frame-offline) generates 16,000 samples per channel, initially 40 PWM cycles at 1 MSa/s.
 The [shared trigger](#trigger-on-delivered-samples) starts in Auto at 1.65 V on CH1 rising with zero hysteresis.
@@ -153,7 +180,8 @@ Forced termination or loss of the terminal can prevent restoration.
 
 For terminal integration tests, `cargo test --release --locked -p isds --bin isds --no-run` prints the test executable path.
 Run that executable with `--ignored --exact scope::tests::pty::exercise --nocapture` on a disposable pseudo-terminal, with stderr captured separately.
-Set `ISDS_PTY_CASE` to `setup`, `mouse_setup`, `mouse_cleanup`, `start`, `configure`, `read`, `draw`, `spectrum_draw`, `unwind`, `disconnect`, `held`, `stop` or `cost`.
+Set `ISDS_PTY_CASE` to `setup`, `mouse_setup`, `mouse_cleanup`, `start`, `configure`, `read`, `record_read`, `draw`, `spectrum_draw`, `unwind`, `disconnect`, `held`, `stop` or `cost`.
+For `record_read` use an empty temporary working directory and send `R` after startup, before the read fault at 600 ms.
 For `spectrum_draw`, send `v` after startup to inject a failure drawing Spectrum.
 For `held` send `C` and Page Up after several paints, before the injected disconnect at pull 40; verify History and the cursor row appear before failure.
 For `stop` or `mouse_cleanup` send `q` after startup; for `configure` send `f`.
@@ -202,7 +230,7 @@ Omit it to run until Ctrl-C or failure, potentially filling the disk.
 The simulator runs as fast as acquisition and storage allow; each default simulated frame uses about 256 KiB.
 Every pull is written before the next one, independent of display refresh.
 Slow writes delay acquisition.
-No other command creates a recording.
+The interactive scope also records on explicit request.
 
 Ctrl-C requests a graceful stop after any current pull and write.
 Completing the frame limit takes precedence over a simultaneous stop request.
@@ -547,7 +575,7 @@ Voltage accuracy and sample continuity still need verification against a known s
 
 ## Planned interfaces
 
-- Interactive terminal: device input, recording and playback.
+- Interactive terminal: device input and playback.
 - Android: standalone operation through USB host mode, with layouts for phones and foldables.
 - Automation: shared access to the current session, with one controller at a time.
 
