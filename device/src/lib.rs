@@ -22,8 +22,16 @@ impl Default for CaptureSettings {
 }
 
 #[derive(Debug)]
+pub struct UnverifiedInputs {
+    pub requested_gain: &'static str,
+    pub requested_coupling: &'static str,
+}
+
+#[derive(Debug)]
 pub struct RawCapture {
     pub settings: CaptureSettings,
+    /// Input requests only; acknowledgements do not establish applied analog settings.
+    pub unverified_inputs: UnverifiedInputs,
     /// Host elapsed time from setup through sample receipt, excluding shutdown.
     pub elapsed: Duration,
     /// Interleaved unsigned ADC codes in settings channel order.
@@ -72,6 +80,7 @@ pub enum Error {
     Channels,
     Rate,
     UnsupportedCapture,
+    GainLayout,
     Ack,
     Interrupted,
     Disconnected,
@@ -96,6 +105,9 @@ impl fmt::Display for Error {
             Self::Channels => "select distinct available channels",
             Self::Rate => "select an advertised sample rate",
             Self::UnsupportedCapture => "unsupported capture settings; use the raw capture preset",
+            Self::GainLayout => {
+                "input levels do not match the supported wide preset; check scope compatibility"
+            }
             Self::Ack => "invalid command acknowledgement; stop and check scope compatibility",
             Self::Interrupted => "USB transfer interrupted; check scope state",
             Self::Disconnected => "scope disconnected; check USB connection",

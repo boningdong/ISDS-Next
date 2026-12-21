@@ -46,15 +46,18 @@ The command uses the same lock and handshake and accepts no extra arguments.
 
 Capture requests CH1 and CH2 at 1,000,000 Sa/s and retains 16,384 samples per channel.
 Other advertised rates are unavailable for capture.
-The fixed DC input preset uses coarse gain `0x052e` from the observed 205C gain list and fine gain `0x0077` on both channels based on the [205X wide stage](https://github.com/necaticakaci/star-oscilloscope/blob/910fd21a70b3561a6a20f9279bd8519954256740/docs/protocol.md).
+The wide input preset requests DC coupling, coarse gain `0x052e` and fine gain `0x006e` on both channels.
+Capture requires `0x006e` as the unique minimum level code on each input at the same descriptor level.
+The observed 205C descriptor corroborates this choice, inferred from the historical wide capture's conversion step.
+Applied gain and coupling remain unverified.
 It does not change the generator or apply a voltage calibration.
-As a precaution based on that model's FIFO, the driver requests 18,432 pairs, consumes the entire transfer, skips the first 1,028 pairs and omits 1,020 trailing pairs.
+As a precaution based on the [205X FIFO](https://github.com/necaticakaci/star-oscilloscope/blob/910fd21a70b3561a6a20f9279bd8519954256740/docs/protocol.md), the driver requests 18,432 pairs, consumes the entire transfer, skips the first 1,028 pairs and omits 1,020 trailing pairs.
 The 205C's settling behavior and sample continuity remain unverified.
 
 After both channel-off replies and interface release, stdout contains a `#` metadata line followed by CSV:
 
 ```text
-# requested_rate_sa_s=1000000 samples_per_channel=16384 host_elapsed_us=17230 continuity=unknown
+# requested_rate_sa_s=1000000 samples_per_channel=16384 host_elapsed_us=17230 continuity=unknown requested_gain=wide gain=unverified requested_coupling=DC coupling=unverified
 index,CH1_adc,CH2_adc
 0,105,117
 1,104,118
@@ -66,7 +69,7 @@ Capture creates no recording; shell redirection saves output explicitly.
 Check exit status before using redirected data because output errors can leave a partial file.
 `ISDS_USB_TRACE=1` adds phases, byte counts and command reply diagnostics on stderr.
 Matching scope replies show the command header and hexadecimal status; malformed replies expose only length or mismatched field names.
-For the 205C(1.1) revision `0x08` and this exact 1 MSa/s request only, the driver provisionally continues on status `0x10` as well as the usual `0x01`.
+For this qualified 205C(1.1) revision `0x08` preset, the driver provisionally continues on status `0x10` as well as the usual `0x01` only for the exact 1 MSa/s and per-channel `0x006e` fine gain requests.
 The effective sampling rate and the meaning of `0x10` remain unconfirmed by the reply alone.
 Transfer budgets are five seconds each for identification and acquisition, plus two seconds for cleanup; OS interface release is separate.
 On timeout or failed shutdown, preserve the trace and check the scope before further work.

@@ -56,10 +56,12 @@ fn write_frame(frame: RawCapture, out: impl Write) -> io::Result<()> {
     }
     writeln!(
         out,
-        "# requested_rate_sa_s={} samples_per_channel={} host_elapsed_us={} continuity=unknown",
+        "# requested_rate_sa_s={} samples_per_channel={} host_elapsed_us={} continuity=unknown requested_gain={} gain=unverified requested_coupling={} coupling=unverified",
         settings.rate_hz,
         settings.samples_per_channel,
-        frame.elapsed.as_micros()
+        frame.elapsed.as_micros(),
+        frame.unverified_inputs.requested_gain,
+        frame.unverified_inputs.requested_coupling
     )?;
     write!(out, "index")?;
     for channel in &settings.channels {

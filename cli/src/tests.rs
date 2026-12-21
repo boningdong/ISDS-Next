@@ -119,6 +119,10 @@ fn raw_csv_reports_every_pair_and_unknown_continuity() {
     let mut err = Vec::new();
     let frame = RawCapture {
         settings: CaptureSettings::default(),
+        unverified_inputs: isds_device::UnverifiedInputs {
+            requested_gain: "wide",
+            requested_coupling: "DC",
+        },
         elapsed: Duration::from_micros(17230),
         adc_codes: (0..16384).flat_map(|i| [i as u8, 255 - i as u8]).collect(),
     };
@@ -132,7 +136,7 @@ fn raw_csv_reports_every_pair_and_unknown_continuity() {
     assert_eq!(
         rows.next(),
         Some(
-            "# requested_rate_sa_s=1000000 samples_per_channel=16384 host_elapsed_us=17230 continuity=unknown"
+            "# requested_rate_sa_s=1000000 samples_per_channel=16384 host_elapsed_us=17230 continuity=unknown requested_gain=wide gain=unverified requested_coupling=DC coupling=unverified"
         )
     );
     assert_eq!(rows.next(), Some("index,CH1_adc,CH2_adc"));
@@ -148,6 +152,10 @@ fn raw_csv_reports_every_pair_and_unknown_continuity() {
 #[test]
 fn alternate_capture_channels_drive_columns_and_broken_output_fails() {
     let frame = || RawCapture {
+        unverified_inputs: isds_device::UnverifiedInputs {
+            requested_gain: "fixture",
+            requested_coupling: "AC",
+        },
         settings: CaptureSettings {
             channels: vec![3],
             rate_hz: 250000,
@@ -164,7 +172,7 @@ fn alternate_capture_channels_drive_columns_and_broken_output_fails() {
     );
     assert_eq!(
         String::from_utf8(out).unwrap(),
-        "# requested_rate_sa_s=250000 samples_per_channel=2 host_elapsed_us=12 continuity=unknown\nindex,CH3_adc\n0,80\n1,81\n"
+        "# requested_rate_sa_s=250000 samples_per_channel=2 host_elapsed_us=12 continuity=unknown requested_gain=fixture gain=unverified requested_coupling=AC coupling=unverified\nindex,CH3_adc\n0,80\n1,81\n"
     );
     assert_eq!(
         report(invoke_capture(Ok(frame())), &mut [0u8; 4][..], &mut err),

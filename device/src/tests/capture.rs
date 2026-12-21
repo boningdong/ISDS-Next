@@ -14,7 +14,7 @@ use Step::*;
 
 struct Script(VecDeque<Step>);
 
-fn descriptor() -> Vec<u8> {
+pub(crate) fn descriptor() -> Vec<u8> {
     let mut bytes = vec![0; 299];
     bytes[0] = 8;
     bytes[17..30].copy_from_slice(b"ISDS205C(1.1)");
@@ -30,6 +30,18 @@ fn descriptor() -> Vec<u8> {
     }
     bytes[72..77].copy_from_slice(&[2, 1, 9, 5, 46]);
     bytes[79] = 4;
+    for (offset, code) in [
+        (80, 110u16),
+        (90, 110),
+        (100, 211),
+        (110, 210),
+        (120, 512),
+        (130, 510),
+        (140, 1580),
+        (150, 1580),
+    ] {
+        bytes[offset..offset + 2].copy_from_slice(&code.to_be_bytes());
+    }
     bytes
 }
 
@@ -74,9 +86,9 @@ impl Script {
             In(vec![2, 1, 6, 1]),
             Out(vec![2, 2, 6, 0, 0, 0, 2, 5, 46]),
             In(vec![2, 2, 6, 1]),
-            Out(vec![2, 1, 4, 0, 0, 0, 2, 0, 119]),
+            Out(vec![2, 1, 4, 0, 0, 0, 2, 0, 110]),
             In(vec![2, 1, 4, 1]),
-            Out(vec![2, 2, 4, 0, 0, 0, 2, 0, 119]),
+            Out(vec![2, 2, 4, 0, 0, 0, 2, 0, 110]),
             In(vec![2, 2, 4, 1]),
             Out(vec![2, 1, 25, 0, 0, 0, 0, 0]),
             In(vec![2, 1, 25, 1]),
@@ -170,6 +182,102 @@ impl protocol::SampleTransport for Script {
             }
             Failure(error) => Err(error),
             _ => panic!("unexpected data read"),
+        }
+    }
+}
+
+#[test]
+fn unsupported_gain_evidence_allows_identification_but_never_setup() {
+    let check = |bytes: Vec<u8>| {
+        let mut identification = Script::handshake(bytes.clone());
+        assert_eq!(
+            protocol::identify(&mut identification, protocol::deadline())
+                .unwrap()
+                .channels,
+            2
+        );
+        assert!(identification.0.is_empty());
+        assert_eq!(
+            Script::handshake(bytes)
+                .execute(Default::default(), Ok(()))
+                .unwrap_err(),
+            Error::GainLayout
+        );
+    };
+    for (offset, code) in [
+        (80, 111u16),
+        (90, 109),
+        (120, 0),
+        (100, 110),
+        (80, 0x6e00),
+        (150, 110),
+        (90, 119),
+        (80, 118),
+    ] {
+        let mut data = descriptor();
+        data[offset..offset + 2].copy_from_slice(&code.to_be_bytes());
+        check(data);
+    }
+    let mut data = descriptor();
+    data[90..92].copy_from_slice(&200u16.to_be_bytes());
+    data[110..112].copy_from_slice(&110u16.to_be_bytes());
+    check(data);
+    let mut data = descriptor();
+    data.copy_within(80..160, 81);
+    check(data);
+    let mut truncated = Script::handshake(descriptor()[..151].to_vec());
+    truncated.0.truncate(6);
+    truncated.0.push_back(In(vec![]));
+    assert_eq!(
+        truncated.execute(Default::default(), Ok(())).unwrap_err(),
+        Error::ShortTransfer
+    );
+}
+
+#[test]
+fn evidenced_rate_and_fine_gain_combinations_preserve_raw_data_and_labels() {
+    for mask in 0..8 {
+        for size in [36864, 512, 511, 1] {
+            let mut script = Script::complete(size);
+            for (bit, i) in [17, 23, 25].into_iter().enumerate() {
+                let In(reply) = &mut script.0[i] else {
+                    panic!("expected ACK")
+                };
+                reply[3] = if mask & (1 << bit) != 0 { 16 } else { 1 };
+            }
+            script.0.insert(25, In(vec![0, 255, 254, 16]));
+            script.0.insert(26, Out(vec![0, 0, 254, 0, 0, 0, 2, 0]));
+            let frame = script.execute(Default::default(), Ok(())).unwrap();
+            assert_eq!(frame.unverified_inputs.requested_gain, "wide");
+            assert_eq!(frame.unverified_inputs.requested_coupling, "DC");
+            assert_eq!(frame.adc_codes.len(), 32768);
+            for (i, &bytes) in frame.adc_codes.as_chunks::<2>().0.iter().enumerate() {
+                assert_eq!(bytes, pair(1028 + i));
+            }
+        }
+    }
+}
+
+#[test]
+fn malformed_or_out_of_order_fine_gain_reply_stops_both_channels() {
+    for (i, channel) in [(23, 1), (25, 2)] {
+        for reply in [
+            vec![1, channel, 4, 16],
+            vec![2, 3 - channel, 4, 16],
+            vec![2, channel, 6, 16],
+            vec![2, channel, 4],
+            vec![2, channel, 4, 16, 0],
+            vec![2, channel, 4, 0],
+            vec![2, channel, 4, 17],
+        ] {
+            let mut script = Script::setup();
+            script.0.truncate(i);
+            script.0.push_back(In(reply));
+            script.stops();
+            assert_eq!(
+                script.execute(Default::default(), Ok(())).unwrap_err(),
+                Error::Phase("fine gain", Box::new(Error::Ack))
+            );
         }
     }
 }
@@ -292,7 +400,7 @@ fn bad_setup_stops_possibly_enabled_channels() {
 
 #[test]
 fn provisional_status_is_rejected_on_every_other_setup_and_stop_command() {
-    for i in [11, 13, 15, 19, 21, 23, 25, 27, 29] {
+    for i in [11, 13, 15, 19, 21, 27, 29] {
         let mut script = Script::setup();
         script.0.truncate(i + 1);
         let In(reply) = &mut script.0[i] else {

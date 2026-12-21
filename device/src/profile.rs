@@ -9,18 +9,42 @@ pub(crate) fn raw_settings() -> CaptureSettings {
 }
 
 pub(crate) const WIDE_GAIN: [u8; 2] = [5, 0x2e];
-// Fixed wide input setting based on the 205X low-gain stage, not a voltage calibration.
-pub(crate) const FINE_GAIN: [u8; 2] = [0, 0x77];
+// The 205C wide-capture conversion step suggested this code; require descriptor corroboration.
+pub(crate) const FINE_GAIN: [u8; 2] = [0, 0x6e];
 
 const MODEL: &str = "ISDS205C(1.1)";
 pub(crate) const LENGTH: usize = 299;
 
-// Called after descriptor validation, which admits only revision 0x08.
-pub(crate) fn observed_rate_reply(scope: &Capabilities) -> bool {
-    scope.model == MODEL
+/// Only a qualified revision may use the observed rate and fine-gain replies.
+#[derive(Clone, Copy)]
+pub(crate) struct WidePreset(());
+
+fn wide_preset(bytes: &[u8; LENGTH]) -> Option<WidePreset> {
+    // Keep the revision gate explicit if identification admits other revisions later.
+    if bytes[0] != 8 {
+        return None;
+    }
+    let mut selected = [None; 2];
+    for (channel, slot) in selected.iter_mut().enumerate() {
+        for level in 0..4 {
+            // Each channel record begins with a big-endian code; skip calibration fields.
+            let offset = 0x50 + 20 * level + 10 * channel;
+            let code = [bytes[offset], bytes[offset + 1]];
+            if code < FINE_GAIN {
+                return None;
+            }
+            if code == FINE_GAIN {
+                if slot.is_some() {
+                    return None;
+                }
+                *slot = Some(level);
+            }
+        }
+    }
+    (selected[0].is_some() && selected[0] == selected[1]).then_some(WidePreset(()))
 }
 
-pub(crate) fn decode(bytes: &[u8; LENGTH]) -> Result<Capabilities, Error> {
+pub(crate) fn decode(bytes: &[u8; LENGTH]) -> Result<(Capabilities, Option<WidePreset>), Error> {
     let model = bytes[0x11..0x21].split(|b| *b == 0).next();
     if bytes[0] != 8 || model != Some(MODEL.as_bytes()) {
         return Err(Error::Revision);
@@ -41,9 +65,12 @@ pub(crate) fn decode(bytes: &[u8; LENGTH]) -> Result<Capabilities, Error> {
     if advertised_hz != [1_000_000, 4_000_000, 8_000_000, 16_000_000, 48_000_000] {
         return Err(Error::Layout);
     }
-    Ok(Capabilities {
-        model: MODEL.into(),
-        channels: 2,
-        advertised_hz,
-    })
+    Ok((
+        Capabilities {
+            model: MODEL.into(),
+            channels: 2,
+            advertised_hz,
+        },
+        wide_preset(bytes),
+    ))
 }

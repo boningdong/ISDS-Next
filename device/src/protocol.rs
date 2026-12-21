@@ -61,7 +61,7 @@ impl<T: Transport> Exchange<'_, T> {
         Ok(())
     }
 
-    fn descriptor(&mut self) -> Result<Capabilities, Error> {
+    fn descriptor(&mut self) -> Result<(Capabilities, Option<profile::WidePreset>), Error> {
         let mut bytes = [0; profile::LENGTH];
         let mut pending = &mut bytes[..];
         while !pending.is_empty() {
@@ -82,6 +82,13 @@ impl<T: Transport> Exchange<'_, T> {
 
 /// Identify an already exclusively claimed control port without configuring it.
 pub fn identify(port: &mut impl Transport, deadline: Instant) -> Result<Capabilities, Error> {
+    handshake(port, deadline).map(|(scope, _)| scope)
+}
+
+fn handshake(
+    port: &mut impl Transport,
+    deadline: Instant,
+) -> Result<(Capabilities, Option<profile::WidePreset>), Error> {
     let mut exchange = Exchange { port, deadline };
     exchange.echo(&[0xff, 0xff, 0xff, 0xff, 0xff, 0x11, 0x22, 0x33, 0x44, 0x55])?;
     // This is a synchronization token; the device supplies the second half.

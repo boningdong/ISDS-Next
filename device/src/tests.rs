@@ -2,7 +2,7 @@ use super::*;
 use std::cell::RefCell;
 use std::time::Duration;
 
-mod capture;
+pub(crate) mod capture;
 
 struct StalledPort;
 
