@@ -206,7 +206,8 @@ fn interact(
         }
         if let Some(event) = console
             .wait(if busy {
-                Duration::ZERO
+                // Crossterm can expire a zero timeout before checking the tty.
+                Duration::from_millis(1)
             } else {
                 next.saturating_duration_since(Instant::now())
             })

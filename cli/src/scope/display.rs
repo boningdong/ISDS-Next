@@ -435,7 +435,7 @@ fn footer(s: &mut Screen, v: &View) {
         let name: String = p
             .name
             .chars()
-            .take((w - 30).saturating_sub(position.len()))
+            .take((w - 32).saturating_sub(position.len()))
             .collect();
         s.text(1, h - 1, VIOLET, &format!("{name}  {position}"));
         if v.palette.is_some() {

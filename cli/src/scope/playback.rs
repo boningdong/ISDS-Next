@@ -67,6 +67,13 @@ pub struct Player {
 }
 
 impl Player {
+    fn supported(frame: &isds_acquisition::Frame) -> bool {
+        frame.channels().len() == 2
+            && [1, 2]
+                .iter()
+                .all(|id| frame.channels().iter().any(|c| c.id == *id))
+    }
+
     fn new(path: &Path, name: String, live_percent: u8) -> Self {
         let opened = crate::replay::open(path).and_then(|f| Indexed::open(f).map_err(Into::into));
         let (file, error) = match opened {
@@ -95,10 +102,7 @@ impl Player {
         loop {
             if t.total == 0 {
                 if let Some(total) = file.scan(|f| {
-                    self.unsupported |= f.channels().len() != 2
-                        || ![1, 2]
-                            .iter()
-                            .all(|id| f.channels().iter().any(|c| c.id == *id));
+                    self.unsupported |= !Self::supported(f);
                 })? {
                     if self.unsupported {
                         return Err(Failure::new(
@@ -112,6 +116,12 @@ impl Player {
             } else if t.shown == t.target {
                 return Ok(false);
             } else if let Some(frame) = file.advance(t.target)? {
+                if !Self::supported(&frame) {
+                    return Err(Failure::new(
+                        "recording_invalid",
+                        "recording channels changed; reopen a stable file",
+                    ));
+                }
                 self.snapshot = Some(Snapshot::recorded(frame));
                 t.shown = t.target;
                 if t.playing() {
