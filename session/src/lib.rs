@@ -6,6 +6,8 @@ mod json;
 mod local;
 mod server;
 mod shared;
+#[cfg(feature = "test-support")]
+pub use shared::fixture;
 mod wire;
 pub use shared::{
     Capabilities, Capture, Fault, LiveHost, Rejection, Report, Role, SharedClient, SharedError,

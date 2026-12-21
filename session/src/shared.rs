@@ -131,3 +131,39 @@ pub(crate) fn start_with(
 pub fn attach_shared(source: Source, role: Role) -> Result<SharedClient> {
     SharedClient::join(crate::attach(source)?, role)
 }
+
+/// Exercise the real session lifecycle in isolated test homes without handing
+/// the fixture access to the reservation or the production input factory.
+#[cfg(feature = "test-support")]
+pub mod fixture {
+    use super::*;
+
+    pub fn simulated(
+        initial: Settings,
+        make: impl FnOnce(u64) -> Box<dyn isds_acquisition::Source + Send>,
+    ) -> Result<(Option<LiveHost>, SharedClient)> {
+        start_with(Source::Simulator, initial, Role::Operator, |id, _| Input {
+            source: make(id.instance),
+            minimum: 1,
+            failures: None,
+        })
+    }
+
+    pub fn raw(
+        initial: Settings,
+        capture: impl FnMut(
+            isds_device::CaptureSettings,
+        ) -> std::result::Result<isds_device::RawCapture, isds_device::Error>
+        + Send
+        + 'static,
+    ) -> Result<(Option<LiveHost>, SharedClient)> {
+        start_with(Source::Device, initial, Role::Operator, |id, _| {
+            let (source, failures) = DeviceSource::new(id.instance, capture);
+            Input {
+                minimum: source.settings().samples_per_channel,
+                source: Box::new(source),
+                failures: Some(failures),
+            }
+        })
+    }
+}
