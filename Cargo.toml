@@ -1,5 +1,5 @@
 [workspace]
-members = ["acquisition", "device", "cli"]
+members = ["acquisition", "analysis", "device", "cli"]
 resolver = "3"
 
 [workspace.package]

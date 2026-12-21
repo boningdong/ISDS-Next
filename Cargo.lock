@@ -30,6 +30,13 @@ name = "isds-acquisition"
 version = "0.1.0"
 
 [[package]]
+name = "isds-analysis"
+version = "0.1.0"
+dependencies = [
+ "isds-acquisition",
+]
+
+[[package]]
 name = "isds-device"
 version = "0.1.0"
 dependencies = [
