@@ -27,9 +27,11 @@ pub struct Screen {
 }
 
 impl Screen {
-    pub fn new((width, height): (u16, u16)) -> Self {
-        let w = usize::from(width.min(512));
-        let h = usize::from(height.min(256));
+    pub fn dimensions((width, height): (u16, u16)) -> (usize, usize) {
+        (usize::from(width.min(512)), usize::from(height.min(256)))
+    }
+    pub fn new(size: (u16, u16)) -> Self {
+        let (w, h) = Self::dimensions(size);
         Self {
             targets: Default::default(),
             w,

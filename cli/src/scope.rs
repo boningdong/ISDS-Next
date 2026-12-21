@@ -158,6 +158,8 @@ fn interact(
             }
             if !cells::usable(size) {
                 view.shrink();
+            } else if view.tab == view::Tab::Recordings {
+                library::clamp_scroll(&mut view.library, size);
             }
             let mut screen = display::render(view, size, refresh.fps);
             let live = screen.usable()

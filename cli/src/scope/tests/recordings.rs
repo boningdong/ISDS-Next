@@ -124,6 +124,37 @@ fn all_tabs_share_one_intent_and_lock_rate_in_every_input_path() {
 }
 
 #[test]
+fn scroll_stops_at_last_full_page_and_reflows_after_resize() {
+    let mut v = View::default();
+    v.tab = Tab::Recordings;
+    for number in 1..=8 {
+        v.library.saved.push(Saved {
+            capture: capture(number),
+            elapsed: Duration::from_secs(1),
+            frames: 62,
+        });
+        if number == 2 {
+            key(&mut v, KeyCode::Down);
+            let t = text(&display::render(&v, (80, 24), None));
+            assert!(t.contains("Capture 02") && t.contains("Capture 01"));
+        }
+    }
+    for _ in 0..10 {
+        key(&mut v, KeyCode::Down);
+    }
+    for (size, offset, first) in [
+        ((80, 24), 4, "Capture 04"),
+        ((120, 30), 2, "Capture 06"),
+        ((140, 40), 0, "Capture 08"),
+    ] {
+        library::clamp_scroll(&mut v.library, size);
+        let t = text(&display::render(&v, size, None));
+        assert_eq!(v.library.offset, offset);
+        assert!(t.contains(first) && t.contains("Capture 01"));
+    }
+}
+
+#[test]
 fn long_running_session_preserves_controls_and_reaches_oldest_file() {
     let mut v = View::default();
     v.accept(fixture()).unwrap();

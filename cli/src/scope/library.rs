@@ -22,8 +22,54 @@ pub fn button(s: &mut Screen, library: &Library) -> usize {
     x
 }
 
+const FIRST_ROW: usize = 8;
+
+fn margin(width: usize) -> usize {
+    if width >= 108 { 4 } else { 2 }
+}
+
+fn error_lines(library: &Library, width: usize) -> Vec<String> {
+    let Some(failure) = &library.failure else {
+        return Vec::new();
+    };
+    // Cleanup paths are OS data. Never pass control characters to the screen.
+    let message: String = failure
+        .message
+        .chars()
+        .flat_map(char::escape_default)
+        .collect();
+    message
+        .as_bytes()
+        .chunks(width - 2 * margin(width))
+        .take(4)
+        .map(|chunk| String::from_utf8_lossy(chunk).into_owned())
+        .collect()
+}
+
+fn page_size(library: &Library, height: usize, errors: usize) -> usize {
+    let header = if library.recording() {
+        3
+    } else if errors > 0 {
+        errors + 1
+    } else {
+        0
+    };
+    (height - FIRST_ROW - header - 2) / 3
+}
+
+pub fn clamp_scroll(library: &mut Library, size: (u16, u16)) {
+    if library.offset == 0 || !usable(size) {
+        return;
+    }
+    let (width, height) = Screen::dimensions(size);
+    let visible = page_size(library, height, error_lines(library, width).len());
+    library.offset = library
+        .offset
+        .min(library.saved.len().saturating_sub(visible));
+}
+
 pub fn draw(s: &mut Screen, library: &Library) {
-    let x = if s.w >= 108 { 4 } else { 2 };
+    let x = margin(s.w);
     s.text(x, 2, TEXT, "Recordings");
     s.text(
         x,
@@ -43,7 +89,9 @@ pub fn draw(s: &mut Screen, library: &Library) {
         DIM,
         "Open a saved file offline: isds replay --input FILE",
     );
-    let mut y = 8;
+    let errors = error_lines(library, s.w);
+    let visible = page_size(library, s.h, errors.len());
+    let mut y = FIRST_ROW;
     if let Some((capture, start)) = &library.active {
         s.text(
             x,
@@ -59,15 +107,9 @@ pub fn draw(s: &mut Screen, library: &Library) {
         s.button(s.w - x - 16, y, RED, " Stop recording ", Action::Record);
         s.text(x + 2, y + 1, TEXT, &capture.path);
         y += 3;
-    } else if let Some(failure) = &library.failure {
-        // Cleanup paths are OS data. Never pass control characters to the screen.
-        let message: String = failure
-            .message
-            .chars()
-            .flat_map(char::escape_default)
-            .collect();
-        for chunk in message.as_bytes().chunks(s.w - 2 * x).take(4) {
-            s.text(x, y, RED, &String::from_utf8_lossy(chunk));
+    } else if !errors.is_empty() {
+        for line in errors {
+            s.text(x, y, RED, &line);
             y += 1;
         }
         y += 1;
@@ -78,8 +120,7 @@ pub fn draw(s: &mut Screen, library: &Library) {
     if count == 0 {
         return;
     }
-    let visible = (s.h - y - 2) / 3;
-    let offset = library.offset.min(count.saturating_sub(1));
+    let offset = library.offset.min(count.saturating_sub(visible));
     for saved in library.saved.iter().rev().skip(offset).take(visible) {
         let c = &saved.capture;
         s.fill(x, y, s.w - 2 * x, PANEL);
