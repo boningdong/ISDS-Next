@@ -6,6 +6,7 @@ mod controls;
 mod layouts;
 mod palette;
 mod pty;
+mod recordings;
 mod tabs;
 
 fn fixture() -> Frame {
