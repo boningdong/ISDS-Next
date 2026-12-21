@@ -82,6 +82,18 @@ For `cost` use 120×30, send Space at 5 and 10 seconds and `q` at 30 seconds; th
 The harness checks expected errors and emits timing data on successful runs.
 Compare terminal settings and screen restoration before and after each case.
 
+To check simultaneous keyboard input and resize on macOS, use Python 3.11 or later with its standard library:
+
+```sh
+cargo build --release --locked -p isds
+python3 cli/tests/resize.py target/release/isds
+```
+
+This launches the simulator repeatedly on the same disposable pseudo-terminal.
+Each round queues `q`, raw Ctrl-C and a single timebase change in separate sessions during rapid resize.
+The parent enforces a three-second deadline, verifies terminal restoration after each exit and kills a stalled child.
+Use `--rounds N` to change the default ten rounds.
+
 Use `isds COMMAND` followed by separate options, each at most once.
 `identify` reports the source and advertised rates; use JSON for the driver's capture limits.
 `settings` validates and previews a request without opening hardware or changing subsequent commands.
