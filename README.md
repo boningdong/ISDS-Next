@@ -719,6 +719,26 @@ The effective sampling rate and the meaning of `0x10` remain unconfirmed by the 
 Transfer budgets are five seconds each for identification and acquisition, plus two seconds for cleanup; OS interface release is separate.
 On timeout or failed shutdown, preserve the trace and check the scope before further work.
 
+With tracing enabled, a second group of stderr lines describes transfers from the sample request through shutdown.
+These lines are buffered until after the release attempt and handle drop, including when release fails.
+An abrupt exit can lose this group.
+`usb timing truncated` signals omitted observations; the buffer holds at most 256 events, reserving room for drain and each stop and retaining the last event of each truncated phase.
+
+- `t_us` is a monotonic host offset in microseconds from just before identification on the claimed port.
+  `remaining_us` is the remaining phase allowance at that observation.
+  Cleanup shares one deadline: drain can run until 500 ms, Stop2 until 1,250 ms and Stop1 until 2,000 ms from cleanup start.
+- `ep` is the hexadecimal bulk endpoint (01 OUT control, 81 IN replies, 82 IN samples).
+  `pending_bytes` counts sample bytes still expected by the host, updated after a valid read.
+  Zero says nothing about the device's internal queue.
+- `start` marks the host budget check immediately before calling the transport.
+  `complete` reports a returned byte count, before any acknowledgement validation.
+  The interval includes the USB wrapper's existing live byte-count output, which can block on stderr.
+  These host observations cannot establish bus timing or whether a stop took effect.
+- `transport_error=timeout` means the call returned a timeout.
+  `deadline_before` means less than one millisecond remained and the host skipped the call.
+  `deadline_after` means the budget check following a transfer failed.
+  The timing records omit payloads and device identifiers.
+
 ### Convert an existing raw capture
 
 Rust callers can pass a unique session ID and increasing capture number to `RawCapture::into_frame(session, number)`.

@@ -1,6 +1,7 @@
-use super::{Exchange, Transport, deadline, handshake};
+use super::timing::{Phase, Route, Timing};
+use super::{Check, Exchange, Transport, deadline, handshake};
 use crate::{CaptureSettings, Error, RawCapture, UnverifiedInputs, finish, profile};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub trait SampleTransport: Transport {
     fn samples(&mut self, data: &mut [u8], timeout: Duration) -> Result<usize, Error>;
@@ -19,6 +20,14 @@ pub fn capture(
     port: &mut impl SampleTransport,
     settings: CaptureSettings,
 ) -> Result<RawCapture, Error> {
+    capture_timed(port, settings, Timing::default())
+}
+
+pub(crate) fn capture_timed(
+    port: &mut impl SampleTransport,
+    settings: CaptureSettings,
+    timing: Timing<'_>,
+) -> Result<RawCapture, Error> {
     let (scope, preset) = handshake(port, deadline())?;
     scope.validate(&settings.channels, settings.rate_hz)?;
     if settings != profile::raw_settings() {
@@ -30,16 +39,17 @@ pub fn capture(
     let pairs = (PREFIX + settings.samples_per_channel).next_multiple_of(1024);
     let mut frame = Frame {
         bytes: vec![0; pairs * PAIR_BYTES + PACKET - 1],
-        pending: 0,
         enabled: 0,
     };
-    let start = Instant::now();
+    let start = timing.now();
     let mut exchange = Exchange {
         port,
-        deadline: deadline(),
+        deadline: timing.now() + super::TRANSFER_WINDOW,
+        timing,
+        pending: 0,
     };
     let result = exchange.acquire(preset, &mut frame, settings.rate_hz, pairs);
-    let elapsed = start.elapsed();
+    let elapsed = exchange.timing.now().duration_since(start);
     finish(result, exchange.shutdown(&mut frame))?;
 
     let retained = settings.samples_per_channel * PAIR_BYTES;
@@ -60,7 +70,6 @@ pub fn capture(
 
 struct Frame {
     bytes: Vec<u8>,
-    pending: usize,
     // Enable commands can take effect even when the acknowledgement is lost.
     enabled: u8,
 }
@@ -116,7 +125,8 @@ impl<T: SampleTransport> Exchange<'_, T> {
         let header = &request[..3];
         loop {
             let mut packet = [0; 512];
-            let count = self.port.read(&mut packet, self.remaining()?)?;
+            let count =
+                self.transfer(Route::Read, |port, timeout| port.read(&mut packet, timeout))?;
             if count != 4 {
                 self.port.diagnostic(format_args!(
                     "{name} expected={header:02x?} length={count} rejected"
@@ -151,7 +161,7 @@ impl<T: SampleTransport> Exchange<'_, T> {
                 "{name} expected={header:02x?} length=4 matched status={status:02x} {disposition}"
             ));
             result?;
-            return self.remaining().map(|_| ());
+            return self.budget(Route::Read, Check::After).map(|_| ());
         }
     }
 
@@ -190,10 +200,12 @@ impl<T: SampleTransport> Exchange<'_, T> {
         }
         // Allow the input relays to settle before requesting any data.
         std::thread::sleep(Duration::from_millis(5));
-        frame.pending = pairs * PAIR_BYTES;
+        self.pending = pairs * PAIR_BYTES;
+        self.timing.phase = Phase::Request;
         self.send(&value(DEVICE, 2, pairs as u32))
             .map_err(|e| Error::Phase("capture request", Box::new(e)))?;
         self.port.phase("capture requested");
+        self.timing.phase = Phase::Samples;
         self.read_frame(frame)
             .map_err(|e| Error::Phase("sample read", Box::new(e)))?;
         self.port.phase("sample transfer complete");
@@ -202,26 +214,23 @@ impl<T: SampleTransport> Exchange<'_, T> {
 
     fn read_frame(&mut self, frame: &mut Frame) -> Result<(), Error> {
         let mut offset = 0;
-        while frame.pending != 0 {
+        while self.pending != 0 {
             // Request whole packets even if a fragment ended between channels.
-            let end = offset + frame.pending.next_multiple_of(PACKET);
-            let count = self
-                .port
-                .samples(&mut frame.bytes[offset..end], self.remaining()?)?;
-            if count == 0 || count > frame.pending {
-                return Err(Error::ShortTransfer);
-            }
+            let end = offset + self.pending.next_multiple_of(PACKET);
+            let count = self.transfer(Route::Samples, |port, timeout| {
+                port.samples(&mut frame.bytes[offset..end], timeout)
+            })?;
             offset += count;
-            frame.pending -= count;
-            self.remaining()?;
+            self.budget(Route::Samples, Check::After)?;
         }
         Ok(())
     }
 
     fn shutdown(&mut self, frame: &mut Frame) -> Result<(), Error> {
-        let end = Instant::now() + Duration::from_secs(2);
+        let end = self.timing.now() + Duration::from_secs(2);
         let mut result = Ok(());
-        if frame.pending > 0 {
+        if self.pending > 0 {
+            self.timing.phase = Phase::Drain;
             self.deadline = end - Duration::from_millis(1500);
             result = self
                 .read_frame(frame)
@@ -229,9 +238,11 @@ impl<T: SampleTransport> Exchange<'_, T> {
         }
         for channel in (1..=frame.enabled).rev() {
             let (name, reserve) = if channel == 2 {
+                self.timing.phase = Phase::Stop2;
                 self.port.phase("attempt CH2 off");
                 ("CH2 off", 750)
             } else {
+                self.timing.phase = Phase::Stop1;
                 self.port.phase("attempt CH1 off");
                 ("CH1 off", 0)
             };
@@ -245,6 +256,7 @@ impl<T: SampleTransport> Exchange<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     struct Reply(Vec<u8>, std::cell::RefCell<String>);
 
@@ -308,10 +320,7 @@ mod tests {
         let rate = [2, 255, 8, 0, 0, 0, 4, 0, 15, 66, 64];
         let check = |request: &[u8], policy: &ReplyPolicy, bytes: &[u8]| {
             let mut port = Reply(bytes.to_vec(), Default::default());
-            let mut exchange = Exchange {
-                port: &mut port,
-                deadline: deadline(),
-            };
+            let mut exchange = Exchange::new(&mut port, deadline());
             let result = exchange.ack("sample rate", request, *policy);
             let diagnostic = port.1.into_inner();
             println!("{diagnostic}");
@@ -375,10 +384,7 @@ mod tests {
     #[test]
     fn heartbeat_progress_does_not_extend_ack_deadline() {
         let mut port = Heartbeats(0);
-        let mut exchange = Exchange {
-            port: &mut port,
-            deadline: Instant::now() + Duration::from_millis(25),
-        };
+        let mut exchange = Exchange::new(&mut port, Instant::now() + Duration::from_millis(25));
         assert_eq!(
             exchange.ack("start", &[2, 255, 18], ReplyPolicy::Ordinary),
             Err(Error::Timeout)

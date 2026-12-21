@@ -2,10 +2,15 @@ use crate::{Capabilities, Error, profile};
 use std::time::{Duration, Instant};
 
 mod acquisition;
+pub(crate) mod timing;
+pub(crate) use acquisition::capture_timed;
 pub use acquisition::{SampleTransport, capture};
+use timing::{Event, Route, Timing};
+
+const TRANSFER_WINDOW: Duration = Duration::from_secs(5);
 
 pub(crate) fn deadline() -> Instant {
-    Instant::now() + Duration::from_secs(5)
+    Instant::now() + TRANSFER_WINDOW
 }
 
 /// Bulk control transfers for the InstruStar handshake, independent of platform USB.
@@ -17,21 +22,79 @@ pub trait Transport {
 struct Exchange<'a, T> {
     port: &'a mut T,
     deadline: Instant,
+    timing: Timing<'a>,
+    pending: usize,
 }
 
-impl<T: Transport> Exchange<'_, T> {
-    fn remaining(&self) -> Result<Duration, Error> {
-        let left = self.deadline.saturating_duration_since(Instant::now());
+enum Check {
+    Before,
+    After,
+}
+
+impl<'a, T: Transport> Exchange<'a, T> {
+    fn new(port: &'a mut T, deadline: Instant) -> Self {
+        Self {
+            port,
+            deadline,
+            timing: Timing::default(),
+            pending: 0,
+        }
+    }
+
+    fn budget(&mut self, route: Route, check: Check) -> Result<Duration, Error> {
+        let now = self.timing.now();
+        let left = self.deadline.saturating_duration_since(now);
         // A zero millisecond libusb timeout means infinite.
         if left.as_millis() == 0 {
+            let event = match check {
+                Check::Before => Event::RejectedBefore,
+                Check::After => Event::RejectedAfter,
+            };
+            self.timing.record(now, left, self.pending, route, event);
             Err(Error::Timeout)
         } else {
+            if matches!(check, Check::Before) {
+                self.timing
+                    .record(now, left, self.pending, route, Event::Start);
+            }
             Ok(left)
         }
     }
 
+    fn transfer(
+        &mut self,
+        route: Route,
+        call: impl FnOnce(&mut T, Duration) -> Result<usize, Error>,
+    ) -> Result<usize, Error> {
+        let timeout = self.budget(route, Check::Before)?;
+        let result = call(self.port, timeout);
+        let mut short = false;
+        if let (Route::Samples, Ok(count)) = (route, &result) {
+            if *count == 0 || *count > self.pending {
+                short = true;
+            } else {
+                self.pending -= count;
+            }
+        }
+        if self.timing.active() {
+            let now = self.timing.now();
+            self.timing.record(
+                now,
+                self.deadline.saturating_duration_since(now),
+                self.pending,
+                route,
+                Event::outcome(&result),
+            );
+        }
+        if short {
+            Err(Error::ShortTransfer)
+        } else {
+            result
+        }
+    }
+
     fn send(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        if self.port.write(bytes, self.remaining()?)? != bytes.len() {
+        if self.transfer(Route::Write, |port, timeout| port.write(bytes, timeout))? != bytes.len() {
             return Err(Error::ShortTransfer);
         }
         Ok(())
@@ -40,7 +103,7 @@ impl<T: Transport> Exchange<'_, T> {
     fn receive(&mut self, output: &mut [u8]) -> Result<(), Error> {
         // Request whole USB packets even for the final partial reply.
         let mut packet = [0; 512];
-        let count = self.port.read(&mut packet, self.remaining()?)?;
+        let count = self.transfer(Route::Read, |port, timeout| port.read(&mut packet, timeout))?;
         if count == 0 {
             return Err(Error::ShortTransfer);
         }
@@ -66,7 +129,8 @@ impl<T: Transport> Exchange<'_, T> {
         let mut pending = &mut bytes[..];
         while !pending.is_empty() {
             let mut packet = [0; 512];
-            let count = self.port.read(&mut packet, self.remaining()?)?;
+            let count =
+                self.transfer(Route::Read, |port, timeout| port.read(&mut packet, timeout))?;
             if count == 0 {
                 return Err(Error::ShortTransfer);
             }
@@ -89,7 +153,7 @@ fn handshake(
     port: &mut impl Transport,
     deadline: Instant,
 ) -> Result<(Capabilities, Option<profile::WidePreset>), Error> {
-    let mut exchange = Exchange { port, deadline };
+    let mut exchange = Exchange::new(port, deadline);
     exchange.echo(&[0xff, 0xff, 0xff, 0xff, 0xff, 0x11, 0x22, 0x33, 0x44, 0x55])?;
     // This is a synchronization token; the device supplies the second half.
     let mut pair = [0x23, 0x51, 0x36, 0x1a, 0x71, 0, 0, 0, 0, 0];
@@ -98,6 +162,6 @@ fn handshake(
     exchange.send(&pair)?;
     let capabilities = exchange.descriptor()?;
     exchange.echo(&[0xaa])?;
-    exchange.remaining()?;
+    exchange.budget(Route::Read, Check::After)?;
     Ok(capabilities)
 }

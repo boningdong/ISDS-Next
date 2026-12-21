@@ -151,7 +151,7 @@ impl CaptureOwner {
     }
 
     pub fn capture(&mut self, settings: CaptureSettings) -> Result<RawCapture, Error> {
-        usb::with_port(|port| protocol::capture(port, settings))
+        usb::capture(settings)
     }
 
     fn at(path: &Path) -> Result<Self, Error> {

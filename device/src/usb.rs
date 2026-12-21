@@ -1,9 +1,76 @@
+use crate::protocol::timing::{Event, Route, Timing, Trace};
 use crate::{
     Error, finish,
     protocol::{SampleTransport, Transport},
 };
 use rusb::{Context, DeviceHandle, UsbContext};
+use std::io::Write;
 use std::time::Duration;
+
+const CONTROL_OUT: u8 = 0x01;
+const CONTROL_IN: u8 = 0x81;
+const SAMPLES_IN: u8 = 0x82;
+
+pub(crate) fn capture(settings: crate::CaptureSettings) -> Result<crate::RawCapture, Error> {
+    deferred_trace(
+        || std::io::stderr().lock(),
+        |trace| {
+            with_port(|port| {
+                *trace = port.trace.then(|| Trace::new(std::time::Instant::now()));
+                crate::protocol::capture_timed(
+                    port,
+                    settings,
+                    Timing {
+                        trace: trace.as_mut(),
+                        ..Default::default()
+                    },
+                )
+            })
+        },
+    )
+}
+
+pub(crate) fn deferred_trace<W: Write, R>(
+    sink: impl FnOnce() -> W,
+    operation: impl FnOnce(&mut Option<Trace>) -> R,
+) -> R {
+    let mut trace = None;
+    let result = operation(&mut trace);
+    // Even failed release and handle drop precede potentially blocking diagnostics.
+    if let Some(trace) = trace {
+        let _ = write_trace(&trace, sink());
+    }
+    result
+}
+
+fn write_trace(trace: &Trace, mut sink: impl Write) -> std::io::Result<()> {
+    if trace.truncated {
+        writeln!(sink, "usb timing truncated")?;
+    }
+    for row in &trace.records {
+        let (endpoint, direction) = match row.route {
+            Route::Write => (CONTROL_OUT, "OUT"),
+            Route::Read => (CONTROL_IN, "IN"),
+            Route::Samples => (SAMPLES_IN, "IN"),
+        };
+        write!(
+            sink,
+            "usb t_us={} phase={:?} ep={endpoint:02x} {direction} pending_bytes={} remaining_us={} ",
+            row.offset.as_micros(),
+            row.phase,
+            row.pending,
+            row.left.as_micros()
+        )?;
+        match row.event {
+            Event::Start => writeln!(sink, "start"),
+            Event::Complete(n) => writeln!(sink, "complete bytes={n}"),
+            Event::TransportError(class) => writeln!(sink, "transport_error={class}"),
+            Event::RejectedBefore => writeln!(sink, "deadline_before"),
+            Event::RejectedAfter => writeln!(sink, "deadline_after"),
+        }?;
+    }
+    Ok(())
+}
 
 pub(crate) fn select<T>(devices: impl IntoIterator<Item = ((u16, u16), T)>) -> Result<T, Error> {
     let mut candidate = None;
@@ -79,7 +146,7 @@ impl SampleTransport for ControlPort {
     fn samples(&mut self, data: &mut [u8], timeout: Duration) -> Result<usize, Error> {
         let count = self
             .handle
-            .read_bulk(0x82, data, timeout)
+            .read_bulk(SAMPLES_IN, data, timeout)
             .map_err(usb_error)?;
         self.event("sample bytes", count);
         Ok(count)
@@ -91,7 +158,6 @@ impl SampleTransport for ControlPort {
 
     fn diagnostic(&self, message: std::fmt::Arguments<'_>) {
         if self.trace {
-            use std::io::Write;
             let _ = writeln!(std::io::stderr(), "{message}");
         }
     }
@@ -107,7 +173,7 @@ impl Transport for ControlPort {
     fn write(&mut self, data: &[u8], timeout: Duration) -> Result<usize, Error> {
         let count = self
             .handle
-            .write_bulk(0x01, data, timeout)
+            .write_bulk(CONTROL_OUT, data, timeout)
             .map_err(usb_error)?;
         self.event("sent bytes", count);
         Ok(count)
@@ -116,7 +182,7 @@ impl Transport for ControlPort {
     fn read(&mut self, data: &mut [u8], timeout: Duration) -> Result<usize, Error> {
         let count = self
             .handle
-            .read_bulk(0x81, data, timeout)
+            .read_bulk(CONTROL_IN, data, timeout)
             .map_err(usb_error)?;
         self.event("received bytes", count);
         Ok(count)
