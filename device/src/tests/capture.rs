@@ -1,0 +1,334 @@
+use crate::{CaptureSettings, Error, RawCapture, protocol, usb};
+use std::collections::VecDeque;
+use std::time::Duration;
+
+enum Step {
+    Out(Vec<u8>),
+    In(Vec<u8>),
+    Samples(Vec<u8>),
+    Failure(Error),
+    ShortWrite,
+}
+
+use Step::*;
+
+struct Script(VecDeque<Step>);
+
+fn descriptor() -> Vec<u8> {
+    let mut bytes = vec![0; 299];
+    bytes[0] = 8;
+    bytes[17..30].copy_from_slice(b"ISDS205C(1.1)");
+    bytes[41] = 5;
+    for (chunk, rate) in bytes[42..62].as_chunks_mut::<4>().0.iter_mut().zip([
+        1_000_000u32,
+        4_000_000,
+        8_000_000,
+        16_000_000,
+        48_000_000,
+    ]) {
+        chunk.copy_from_slice(&rate.to_be_bytes());
+    }
+    bytes[72..77].copy_from_slice(&[2, 1, 9, 5, 46]);
+    bytes[79] = 4;
+    bytes
+}
+
+fn pair(i: usize) -> [u8; 2] {
+    match i {
+        1027 | 17412 => [0, 0],
+        1028 => [254, 1],
+        17411 => [2, 253],
+        _ => [i as u8, (i / 17) as u8],
+    }
+}
+
+impl Script {
+    fn handshake(bytes: Vec<u8>) -> Self {
+        let sync = vec![255, 255, 255, 255, 255, 17, 34, 51, 68, 85];
+        Self(VecDeque::from([
+            Out(sync.clone()),
+            In(sync),
+            Out(vec![35, 81, 54, 26, 113]),
+            In(vec![1, 2, 3, 4, 5]),
+            Out(vec![35, 81, 54, 26, 113, 1, 2, 3, 4, 5]),
+            In(bytes),
+            Out(vec![170]),
+            In(vec![170]),
+        ]))
+    }
+
+    fn setup() -> Self {
+        let mut script = Self::handshake(descriptor());
+        script.0.extend([
+            Out(vec![2, 255, 18, 0, 0, 0, 0, 0]),
+            In(vec![0, 255, 254, 16]),
+            Out(vec![0, 0, 254, 0, 0, 0, 2, 0]),
+            In(vec![2, 255, 18, 1]),
+            Out(vec![2, 1, 1, 0, 0, 0, 0, 0]),
+            In(vec![2, 1, 1, 1]),
+            Out(vec![2, 2, 1, 0, 0, 0, 0, 0]),
+            In(vec![2, 2, 1, 1]),
+            Out(vec![2, 255, 8, 0, 0, 0, 4, 0, 15, 66, 64]),
+            In(vec![2, 255, 8, 1]),
+            Out(vec![2, 1, 6, 0, 0, 0, 2, 5, 46]),
+            In(vec![2, 1, 6, 1]),
+            Out(vec![2, 2, 6, 0, 0, 0, 2, 5, 46]),
+            In(vec![2, 2, 6, 1]),
+            Out(vec![2, 1, 4, 0, 0, 0, 2, 0, 119]),
+            In(vec![2, 1, 4, 1]),
+            Out(vec![2, 2, 4, 0, 0, 0, 2, 0, 119]),
+            In(vec![2, 2, 4, 1]),
+            Out(vec![2, 1, 25, 0, 0, 0, 0, 0]),
+            In(vec![2, 1, 25, 1]),
+            Out(vec![2, 2, 25, 0, 0, 0, 0, 0]),
+            In(vec![2, 2, 25, 1]),
+            Out(vec![2, 255, 2, 0, 0, 72, 0, 0]),
+        ]);
+        script
+    }
+
+    fn stops(&mut self) {
+        self.0.extend([
+            Out(vec![2, 2, 16, 0, 0, 0, 0, 0]),
+            In(vec![2, 2, 16, 1]),
+            Out(vec![2, 1, 16, 0, 0, 0, 0, 0]),
+            In(vec![2, 1, 16, 1]),
+        ]);
+    }
+
+    fn complete(chunk: usize) -> Self {
+        let mut script = Self::setup();
+        let wire: Vec<_> = (0..18432).flat_map(pair).collect();
+        script
+            .0
+            .extend(wire.chunks(chunk).map(|b| Samples(b.to_vec())));
+        script.stops();
+        script
+    }
+
+    fn execute(
+        self,
+        settings: CaptureSettings,
+        release: Result<(), Error>,
+    ) -> Result<RawCapture, Error> {
+        let mut released = false;
+        let result = usb::claimed(
+            self,
+            |port| protocol::capture(port, settings),
+            |script| {
+                assert!(script.0.is_empty(), "missing exchanges: {}", script.0.len());
+                released = true;
+                release
+            },
+        );
+        assert!(released);
+        result
+    }
+
+    fn next(&mut self, timeout: Duration) -> Step {
+        assert!((1..=5000).contains(&timeout.as_millis()));
+        self.0.pop_front().expect("unexpected exchange")
+    }
+}
+
+impl protocol::Transport for Script {
+    fn write(&mut self, bytes: &[u8], timeout: Duration) -> Result<usize, Error> {
+        match self.next(timeout) {
+            Out(expected) => {
+                assert_eq!(bytes, expected);
+                if bytes.starts_with(&[2, 2, 16]) {
+                    assert!(timeout.as_millis() <= 1250);
+                }
+                if bytes.starts_with(&[2, 1, 16]) {
+                    assert!(timeout.as_millis() <= 2000);
+                }
+                Ok(bytes.len())
+            }
+            ShortWrite => Ok(bytes.len() - 1),
+            _ => panic!("unexpected control write"),
+        }
+    }
+    fn read(&mut self, bytes: &mut [u8], timeout: Duration) -> Result<usize, Error> {
+        match self.next(timeout) {
+            In(data) => {
+                bytes[..data.len()].copy_from_slice(&data);
+                Ok(data.len())
+            }
+            Failure(error) => Err(error),
+            _ => panic!("unexpected control read"),
+        }
+    }
+}
+
+impl protocol::SampleTransport for Script {
+    fn samples(&mut self, bytes: &mut [u8], timeout: Duration) -> Result<usize, Error> {
+        assert_eq!(bytes.len() % 512, 0);
+        match self.next(timeout) {
+            Samples(data) => {
+                bytes[..data.len()].copy_from_slice(&data);
+                Ok(data.len())
+            }
+            Failure(error) => Err(error),
+            _ => panic!("unexpected data read"),
+        }
+    }
+}
+
+#[test]
+fn unsupported_requests_and_unrecognized_descriptors_never_start() {
+    for (channels, rate_hz, samples_per_channel) in [
+        (vec![], 1_000_000, 16384),
+        (vec![1, 1], 1_000_000, 16384),
+        (vec![1], 1_000_000, 16384),
+        (vec![1, 2], 4_000_000, 16384),
+        (vec![1, 2], 2_000_000, 16384),
+        (vec![1, 2], 1_000_000, usize::MAX),
+    ] {
+        let settings = CaptureSettings {
+            channels,
+            rate_hz,
+            samples_per_channel,
+        };
+        assert!(matches!(
+            Script::handshake(descriptor()).execute(settings, Ok(())),
+            Err(Error::Channels | Error::Rate | Error::UnsupportedCapture)
+        ));
+    }
+    for offset in [0, 17, 41, 73, 76, 79] {
+        let mut data = descriptor();
+        data[offset] ^= 1;
+        let mut script = Script::handshake(data);
+        script.0.truncate(6);
+        assert!(matches!(
+            script.execute(Default::default(), Ok(())),
+            Err(Error::Revision | Error::Layout)
+        ));
+    }
+    for step in [In(vec![]), Failure(Error::Timeout)] {
+        let mut script = Script::handshake(descriptor()[..192].to_vec());
+        script.0.truncate(6);
+        script.0.push_back(step);
+        assert!(matches!(
+            script.execute(Default::default(), Ok(())),
+            Err(Error::ShortTransfer | Error::Timeout)
+        ));
+    }
+    let mut script = Script::handshake(descriptor());
+    script.0[7] = In(vec![171]);
+    assert!(matches!(
+        script.execute(Default::default(), Ok(())),
+        Err(Error::Echo)
+    ));
+}
+
+#[test]
+fn whole_packet_and_odd_splits_preserve_every_retained_pair() {
+    for size in [36864, 512, 511, 1] {
+        let frame = Script::complete(size)
+            .execute(Default::default(), Ok(()))
+            .unwrap();
+        assert_eq!(frame.settings.channels, [1, 2]);
+        assert_eq!(frame.settings.rate_hz, 1_000_000);
+        assert_eq!(frame.settings.samples_per_channel, 16384);
+        assert!(frame.elapsed > Duration::ZERO);
+        assert_eq!(frame.adc_codes.len(), 32768);
+        for (i, &bytes) in frame.adc_codes.as_chunks::<2>().0.iter().enumerate() {
+            assert_eq!(bytes, pair(1028 + i));
+        }
+    }
+}
+
+#[test]
+fn bad_setup_stops_possibly_enabled_channels() {
+    for bad in [
+        In(vec![2, 2, 8, 1]),
+        In(vec![2, 255, 8]),
+        In(vec![2, 255, 8, 0]),
+        Failure(Error::Timeout),
+    ] {
+        let mut script = Script::setup();
+        script.0.truncate(17);
+        script.0.push_back(bad);
+        script.stops();
+        let error = script.execute(Default::default(), Ok(())).unwrap_err();
+        assert!(error.to_string().starts_with("sample rate:"));
+    }
+    let mut script = Script::setup();
+    script.0.truncate(12);
+    script.0.extend([
+        ShortWrite,
+        Out(vec![2, 1, 16, 0, 0, 0, 0, 0]),
+        In(vec![2, 1, 16, 1]),
+    ]);
+    assert!(
+        script
+            .execute(Default::default(), Ok(()))
+            .unwrap_err()
+            .to_string()
+            .contains("incomplete")
+    );
+}
+
+#[test]
+fn partial_data_fails_even_when_drain_and_next_capture_succeed() {
+    for step in [
+        Samples(vec![]),
+        Samples(vec![1; 36864]),
+        Failure(Error::Interrupted),
+        Failure(Error::Timeout),
+        Failure(Error::Usb),
+    ] {
+        let mut script = Script::setup();
+        script
+            .0
+            .extend([Samples(vec![1]), step, Samples(vec![0; 36863])]);
+        script.stops();
+        let error = script.execute(Default::default(), Ok(())).unwrap_err();
+        assert!(error.to_string().starts_with("sample read:"));
+        Script::complete(512)
+            .execute(Default::default(), Ok(()))
+            .unwrap();
+    }
+}
+
+#[test]
+fn failed_drain_stops_and_release_are_visible_alongside_primary_error() {
+    let mut script = Script::setup();
+    script
+        .0
+        .extend([Failure(Error::Disconnected), Failure(Error::Disconnected)]);
+    script.stops();
+    let n = script.0.len();
+    script.0[n - 3] = Failure(Error::Timeout);
+    script.0[n - 1] = Failure(Error::Interrupted);
+    let message = script
+        .execute(Default::default(), Err(Error::Usb))
+        .unwrap_err()
+        .to_string();
+    for phase in [
+        "sample read: scope disconnected",
+        "drain:",
+        "CH2 off:",
+        "CH1 off:",
+        "release interface:",
+    ] {
+        assert!(message.contains(phase), "{message}");
+    }
+    let mut script = Script::complete(36864);
+    let n = script.0.len();
+    script.0[n - 3] = In(vec![2, 1, 16, 1]);
+    assert!(
+        script
+            .execute(Default::default(), Ok(()))
+            .unwrap_err()
+            .to_string()
+            .contains("CH2 off")
+    );
+    assert!(
+        Script::complete(36864)
+            .execute(Default::default(), Err(Error::Usb))
+            .unwrap_err()
+            .to_string()
+            .contains("release interface")
+    );
+}

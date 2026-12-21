@@ -1,9 +1,9 @@
 use crate::{
-    Capabilities, Error,
-    protocol::{self, Transport},
+    Error, finish,
+    protocol::{SampleTransport, Transport},
 };
 use rusb::{Context, DeviceHandle, UsbContext};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub(crate) fn select<T>(devices: impl IntoIterator<Item = ((u16, u16), T)>) -> Result<T, Error> {
     let mut candidate = None;
@@ -19,7 +19,9 @@ pub(crate) fn select<T>(devices: impl IntoIterator<Item = ((u16, u16), T)>) -> R
     candidate.ok_or(missing)
 }
 
-pub(crate) fn identify() -> Result<Capabilities, Error> {
+pub(crate) fn with_port<R>(
+    operation: impl FnOnce(&mut ControlPort) -> Result<R, Error>,
+) -> Result<R, Error> {
     let context = Context::new().map_err(usb_error)?;
     let devices = context.devices().map_err(usb_error)?;
     let candidates = devices
@@ -35,33 +37,53 @@ pub(crate) fn identify() -> Result<Capabilities, Error> {
     };
     port.handle.claim_interface(0).map_err(usb_error)?;
     port.event("Logic d4a2:5661 claimed interface", 0);
-    identify_claimed(port, |port| {
+    claimed(port, operation, |port| {
         port.handle.release_interface(0).map_err(usb_error)?;
         port.event("released interface", 0);
         Ok(())
     })
 }
 
-pub(crate) fn identify_claimed<T: Transport>(
+pub(crate) fn claimed<T: Transport, R>(
     mut port: T,
+    operation: impl FnOnce(&mut T) -> Result<R, Error>,
     release: impl FnOnce(T) -> Result<(), Error>,
-) -> Result<Capabilities, Error> {
-    let result = protocol::identify(&mut port, Instant::now() + Duration::from_secs(5));
-    let released = release(port);
-    result.and_then(|scope| released.map(|()| scope))
+) -> Result<R, Error> {
+    let result = operation(&mut port);
+    finish(
+        result,
+        release(port).map_err(|e| Error::Phase("release interface", Box::new(e))),
+    )
 }
 
 fn usb_error(error: rusb::Error) -> Error {
     match error {
         rusb::Error::Timeout => Error::Timeout,
         rusb::Error::Busy => Error::Busy,
+        rusb::Error::Interrupted => Error::Interrupted,
+        rusb::Error::NoDevice => Error::Disconnected,
         _ => Error::Usb,
     }
 }
 
-struct ControlPort {
+pub(crate) struct ControlPort {
     handle: DeviceHandle<Context>,
     trace: bool,
+}
+
+impl SampleTransport for ControlPort {
+    fn samples(&mut self, data: &mut [u8], timeout: Duration) -> Result<usize, Error> {
+        let count = self
+            .handle
+            .read_bulk(0x82, data, timeout)
+            .map_err(usb_error)?;
+        self.event("sample bytes", count);
+        Ok(count)
+    }
+
+    fn phase(&self, phase: &'static str) {
+        self.event(phase, 1);
+    }
 }
 
 impl ControlPort {

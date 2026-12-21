@@ -2,6 +2,8 @@ use super::*;
 use std::cell::RefCell;
 use std::time::Duration;
 
+mod capture;
+
 struct StalledPort;
 
 impl protocol::Transport for StalledPort {
@@ -44,10 +46,14 @@ fn competing_caller_never_reaches_usb_and_failure_releases_lock() {
     let result = with_owner(&lock, || {
         events.borrow_mut().push("first open");
         assert_eq!(attempt(), Err(Error::Busy));
-        usb::identify_claimed(StalledPort, |_| {
-            events.borrow_mut().push("first release");
-            Ok(())
-        })
+        usb::claimed(
+            StalledPort,
+            |port| protocol::identify(port, protocol::deadline()),
+            |_| {
+                events.borrow_mut().push("first release");
+                Ok(())
+            },
+        )
     });
     assert_eq!(result, Err(Error::Timeout));
     attempt().unwrap();

@@ -1,6 +1,13 @@
 use crate::{Capabilities, Error, profile};
 use std::time::{Duration, Instant};
 
+mod acquisition;
+pub use acquisition::{SampleTransport, capture};
+
+pub(crate) fn deadline() -> Instant {
+    Instant::now() + Duration::from_secs(5)
+}
+
 /// Bulk control transfers for the InstruStar handshake, independent of platform USB.
 pub trait Transport {
     fn write(&mut self, data: &[u8], timeout: Duration) -> Result<usize, Error>;

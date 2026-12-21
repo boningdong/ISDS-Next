@@ -1,4 +1,4 @@
-//! Scope identification and capability checks. No acquisition commands.
+//! Exclusive scope identification and single-frame raw acquisition.
 mod profile;
 pub mod protocol;
 mod usb;
@@ -6,6 +6,30 @@ mod usb;
 use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::path::Path;
+use std::time::Duration;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CaptureSettings {
+    pub channels: Vec<u8>,
+    pub rate_hz: u32,
+    pub samples_per_channel: usize,
+}
+
+impl Default for CaptureSettings {
+    fn default() -> Self {
+        profile::raw_settings()
+    }
+}
+
+#[derive(Debug)]
+pub struct RawCapture {
+    pub settings: CaptureSettings,
+    /// Host elapsed time from setup through sample receipt, excluding shutdown.
+    pub elapsed: Duration,
+    /// Interleaved unsigned ADC codes in settings channel order.
+    /// Within-frame sample continuity is unknown.
+    pub adc_codes: Vec<u8>,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Capabilities {
@@ -47,6 +71,12 @@ pub enum Error {
     Layout,
     Channels,
     Rate,
+    UnsupportedCapture,
+    Ack,
+    Interrupted,
+    Disconnected,
+    Phase(&'static str, Box<Error>),
+    Cleanup(Box<Error>, Box<Error>),
 }
 
 impl fmt::Display for Error {
@@ -58,13 +88,19 @@ impl fmt::Display for Error {
             Self::WrongMode => "possible Saleae mode; check the Logic switch",
             Self::Multiple => "multiple candidate scopes; connect only one",
             Self::Usb => "USB access failed; check connection and interface access",
-            Self::Timeout => "identification timed out; stop and check scope responsiveness",
+            Self::Timeout => "transfer timed out; stop and check scope responsiveness",
             Self::ShortTransfer => "incomplete USB transfer; check the connection",
             Self::Echo => "invalid identification echo; check device compatibility",
             Self::Revision => "unsupported model or descriptor revision; check supported hardware",
             Self::Layout => "unexpected descriptor layout; check firmware compatibility",
             Self::Channels => "select distinct available channels",
             Self::Rate => "select an advertised sample rate",
+            Self::UnsupportedCapture => "unsupported capture settings; use the raw capture preset",
+            Self::Ack => "invalid command acknowledgement; stop and check scope compatibility",
+            Self::Interrupted => "USB transfer interrupted; check scope state",
+            Self::Disconnected => "scope disconnected; check USB connection",
+            Self::Phase(phase, error) => return write!(f, "{phase}: {error}"),
+            Self::Cleanup(primary, cleanup) => return write!(f, "{primary}; cleanup: {cleanup}"),
         })
     }
 }
@@ -72,10 +108,26 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 pub fn identify() -> Result<Capabilities, Error> {
+    exclusive(|| usb::with_port(|port| protocol::identify(port, protocol::deadline())))
+}
+
+pub fn capture(settings: CaptureSettings) -> Result<RawCapture, Error> {
+    exclusive(|| usb::with_port(|port| protocol::capture(port, settings)))
+}
+
+fn exclusive<T>(operation: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
     let home = std::env::home_dir()
         .filter(|path| path.is_absolute())
         .ok_or(Error::Ownership)?;
-    with_owner(&home.join(".isds.lock"), usb::identify)
+    with_owner(&home.join(".isds.lock"), operation)
+}
+
+fn finish<T>(result: Result<T, Error>, cleanup: Result<(), Error>) -> Result<T, Error> {
+    match (result, cleanup) {
+        (result, Ok(())) => result,
+        (Ok(_), Err(error)) => Err(error),
+        (Err(primary), Err(error)) => Err(Error::Cleanup(Box::new(primary), Box::new(error))),
+    }
 }
 
 fn with_owner<T>(path: &Path, operation: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
