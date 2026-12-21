@@ -51,6 +51,34 @@ For the two-channel simulator this costs up to 2 MiB of sample payload at 65,536
 Budget separately for source storage and frames kept by the caller.
 The slot favors fresh data and cannot provide lossless recording.
 
+### Measure a slow reader offline
+
+Build the [stream soak example](acquisition/examples/stream_soak.rs) and run two short trials and a ten-minute trial on the same awake Mac:
+
+```sh
+cargo build --offline --locked --release -p isds-acquisition --example stream_soak
+/usr/bin/time -l target/release/examples/stream_soak --seconds 30
+/usr/bin/time -l target/release/examples/stream_soak --seconds 30
+/usr/bin/time -l target/release/examples/stream_soak --seconds 600
+```
+
+For each run, use the printed PID as `PID` in a second terminal and sample every five seconds until exit:
+
+```sh
+while ps -p "$PID" -o etime=,pid=,rss=,time=; do sleep 5; done
+```
+
+Read elapsed time, PID, resident memory (KiB) and cumulative CPU time from `ps`, and peak resident bytes and user/system seconds from `time`.
+Compare short runs and inspect the full trend for sustained growth.
+For the 600-second run compare median RSS in seconds 60–119 and 540–599; investigate growth over 8 MiB.
+
+Each run uses its PID as the simulator session ID and the deterministic PWM/RC signals above.
+The worker requests 1 MSa/s per channel at 16,384 samples per frame (512 KiB maximum combined sample payload in production and in the slot).
+The reader takes at 100 ms intervals and retains no history.
+The example checks delivered IDs, indices, skipped frames, continuity and counts, reports cumulative progress every five seconds, stops with unread data within a 500 ms budget and checks restart.
+Compare achieved rates per channel with the requested sample spacing separately.
+No display, recording or USB access is involved.
+
 ## Identify on Apple Silicon macOS
 
 Use a normal user account with Xcode Command Line Tools, Rust 1.89 or later, `pkg-config` and libusb 1.0 (tested with 1.0.30).
