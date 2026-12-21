@@ -1,5 +1,6 @@
 mod cells;
 mod display;
+mod input;
 mod plot;
 mod terminal;
 mod view;
@@ -30,7 +31,6 @@ pub fn execute() -> Result<Output, Failure> {
     }
     let stop = crate::interrupt::install()?;
     let source = Simulator::new(session_id()?);
-    source.capabilities().validate(SETTINGS)?;
     terminal::with_screen(io::stdout().lock(), |console| {
         run(source, console, stop).map(drop)
     })?;
@@ -52,6 +52,8 @@ fn run(
     console: &mut impl Console,
     stop: &AtomicBool,
 ) -> Result<StreamStats, Failure> {
+    source.capabilities().validate(SETTINGS)?;
+    let view = View::new(source.capabilities().rates_hz);
     let mut stream = Stream::new(source).map_err(|e| {
         Failure::new(
             "source_failed",
@@ -61,7 +63,7 @@ fn run(
     let result = match stream.start(SETTINGS) {
         Err(error) => Err(stream_error(error)),
         Ok(()) => {
-            let result = interact(&mut stream, console, stop);
+            let result = interact(&mut stream, console, stop, view);
             combine(result, stream.stop().map_err(stream_error))
         }
     };
@@ -120,31 +122,46 @@ fn interact(
     stream: &mut Stream,
     console: &mut impl Console,
     stop: &AtomicBool,
+    mut view: View,
 ) -> Result<(), Failure> {
-    let mut view = View::default();
+    let mut input = input::Input::default();
+    let mut active = SETTINGS;
+    let mut painted_size = None;
     let mut next = Instant::now();
     let mut refresh = Refresh::new(next);
     while !stop.load(Ordering::Relaxed) {
         let now = Instant::now();
         if now >= next {
+            view.configure(stream, &mut active)?;
             // stop() returns the retained terminal error even after worker exit.
             let Ok(delivery) = stream.take() else { break };
             if let Some(delivery) = delivery {
-                view.accept(delivery.frame)?;
+                view.deliver(delivery)?;
             }
             let size = console.size().map_err(terminal::error)?;
-            let screen = display::render(&view, size, refresh.fps);
-            let live = screen.usable() && !view.held && !view.help && view.snapshot.is_some();
+            if painted_size != Some(size) {
+                input = input::Input::default();
+                painted_size = Some(size);
+            }
+            let mut screen = display::render(&view, size, refresh.fps);
+            let live = screen.usable()
+                && !view.held
+                && !view.waiting
+                && !view.resuming
+                && !view.pending()
+                && !view.help
+                && view.snapshot.is_some();
+            input.targets = std::mem::take(&mut screen.targets);
             console.draw(screen).map_err(terminal::error)?;
             // Slow writes must not earn an immediate catch-up paint.
             let completed = Instant::now();
             refresh.completed(completed, live);
             next = completed + PERIOD;
         }
-        if let Some(key) = console
+        if let Some(event) = console
             .wait(next.saturating_duration_since(Instant::now()))
             .map_err(terminal::error)?
-            && view.key(key)
+            && input.event(&mut view, event)
         {
             break;
         }

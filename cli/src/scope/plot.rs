@@ -1,6 +1,7 @@
 use super::{
     cells::*,
-    view::{Lane, Snapshot, TRIGGER, View},
+    input::Action,
+    view::{Lane, Snapshot, View},
 };
 use isds_acquisition::{Samples, trigger::Position};
 
@@ -8,36 +9,52 @@ const LEFT: usize = 10;
 
 pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, width: usize, bottom: usize) {
     let cols = width - LEFT - 5;
-    let mid = LEFT + cols / 2;
+    let percent = usize::from(view.percent);
+    let mid = LEFT + ((cols - 1) * percent + 50) / 100;
     let rows = bottom - 3;
     let split = rows / 2;
     let span = view.time_us() * 10;
     let rate = snap.settings.rate_hz as usize;
-    let intervals = span * rate / 1_000_000;
+    let intervals = (span as u64 * rate as u64 / 1_000_000) as usize;
     let (indices, offset) = if let Some(event) = snap.event {
         // The snapshot owns the exact frame used by the detector.
-        let window = Position::default()
-            .place(event, &snap.frame, intervals + 1)
-            .expect("validated continuous frame and event");
+        let window = Position {
+            percent: view.percent,
+        }
+        .place(event, &snap.frame, intervals + 1)
+        .expect("validated continuous frame and event");
         (window.samples(), window.slots().start)
     } else {
-        let start = (snap.settings.samples_per_channel - intervals) / 2;
-        (start..start + intervals + 1, 0)
+        let zero = snap.settings.samples_per_channel / 2;
+        let slot = (intervals * percent + 50) / 100;
+        let end = (zero + intervals - slot + 1).min(snap.settings.samples_per_channel);
+        (zero.saturating_sub(slot)..end, slot.saturating_sub(zero))
     };
-    s.text(1, 1, DIM, &format!("{span} µs span"));
-    s.text(
-        mid - 2,
+    let partial = if indices.len() < intervals + 1 {
+        " · partial"
+    } else {
+        ""
+    };
+    let label = format!("{span} µs span{partial}");
+    let x = if mid > label.len() + 3 {
+        1
+    } else {
+        width - label.chars().count() - 1
+    };
+    s.text(x, 1, DIM, &label);
+    s.button(
+        mid,
         1,
         VIOLET,
-        if snap.event.is_some() {
-            "▼ 0 s"
-        } else {
-            "0 s"
+        "▼ 0 s",
+        Action::Origin {
+            left: LEFT,
+            last: LEFT + cols - 1,
         },
     );
     for n in (0..=10).step_by(2) {
         let x = LEFT + ((cols - 1) * n + 5) / 10;
-        let t = (n as i32 - 5) * view.time_us() as i32;
+        let t = (n as i32 * 10 - percent as i32) * view.time_us() as i32 / 10;
         let label = format!("{t} µs");
         s.text(x - label.chars().count() / 2, bottom - 1, DIM, &label);
     }
@@ -62,14 +79,12 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, width: usize, bottom: 
             }
         }
         s.text(width - 4, top + height / 2, color, &format!("CH{}", i + 1));
-        if snap.event.is_some() {
-            for row in top..top + height {
-                s.put(mid, row, VIOLET, '┊');
-            }
+        for row in top..top + height {
+            s.put(mid, row, VIOLET, '┊');
         }
-        if i == 0 {
+        if i + 1 == usize::from(view.config.source) {
             let last = (height * 4 - 1) as f64;
-            let level = lane.fraction(TRIGGER.level_v) * last;
+            let level = lane.fraction(view.config.level_v) * last;
             let row = top + level.clamp(0., last) as usize / 4;
             let marker = if level < 0. {
                 "↑"
@@ -81,11 +96,16 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, width: usize, bottom: 
                 }
                 "T"
             };
-            s.text(
+            s.text(0, row, VIOLET, "          ");
+            s.button(
                 0,
                 row,
                 VIOLET,
-                &format!("{marker} {:.2} V ", TRIGGER.level_v),
+                &format!("{marker} {:.2} V", view.config.level_v),
+                Action::Voltage {
+                    top,
+                    last: top + height - 1,
+                },
             );
         }
         let Samples::Volts(samples) = &snap.frame.channels()[i].samples else {

@@ -48,17 +48,44 @@ The display uses at most 512 columns by 256 rows and inherits your terminal font
 | `↑` / `↓`       | Move it in quarter divisions, up to two either way.           |
 | `=` / `-`       | Increase / decrease time per division for both traces.        |
 | `+` / `_`       | Increase / decrease volts per division for the selected lane. |
+| `f`             | Cycle shared sampling frequency: 1, 4, 8, 16, 48 MSa/s.       |
+| `g` / `s` / `t` | Cycle trigger mode, source or edge, respectively.              |
+| `[` / `]`       | Lower / raise trigger level by 0.05 V.                        |
+| `e`             | Edit volts; Enter applies, Esc cancels, Backspace deletes.      |
+| `←` / `→`       | Move time zero by two percentage points within 0–100%.        |
+| `0`             | Center time zero at 50%.                                      |
+| `a`             | Arm Single again.                                             |
 | Space           | Freeze the display or resume at the latest capture.           |
 | `?` / Esc       | Open help / close help.                                       |
 | `q` or Ctrl-C   | Quit, including from help and the resize prompt.              |
 
-The [simulator](#simulate-a-frame-offline) generates 16,000 samples per channel at 1 MSa/s.
-Each capture contains exactly 40 PWM cycles, so the traces look stationary while the capture number advances.
-The violet T marks 1.65 V on CH1; an arrow replaces T if the level is outside the lane.
-The first rising crossing found by `Trigger::find_in_frame` starting one sample before the midpoint sets time zero for both lanes.
-This search primes within one frame and leaves streaming trigger state unchanged.
-Without a crossing the view runs freely around the midpoint.
-The trigger is fixed.
+Click the rate, mode, source or edge to cycle choices, and the minus/plus or arrow buttons to step values.
+Clicking a channel's controls leaves the keyboard target and trigger source alone.
+Drag the violet `T` vertically in the source lane, or click the level to enter up to eight decimal characters (rounded to hundredths and limited to ±10 V).
+An arrow replaces `T` outside the lane.
+Drag `▼` horizontally, or click the pre-trigger percentage to center it.
+Click Live/Frozen to toggle hold and Arm single to rearm.
+
+Mouse input depends on terminal mouse reporting and uses whole character cells.
+Native text selection may require a terminal-specific override.
+If a release outside the window or a focus change goes unreported, press Esc to cancel the drag.
+Use the characters your terminal sends: Shift with `=` / `-` usually sends `+` / `_`; a terminal that sends only the unshifted character cannot distinguish the two shortcuts.
+`r` and `R` are reserved for recording and have no action here.
+
+The [simulator](#simulate-a-frame-offline) generates 16,000 samples per channel, initially 40 PWM cycles at 1 MSa/s.
+The [shared trigger](#trigger-on-delivered-samples) starts in Auto at 1.65 V on CH1 rising with zero hysteresis.
+The first confirmed edge qualifies a capture.
+For more pre-trigger history, the plot searches again from one sample before the midpoint with fresh priming, using the first decision edge if this search misses.
+Both traces share that zero and ten divisions of time.
+The scope leaves unavailable portions blank and marks the span `partial`.
+At 48 MSa/s even the shortest span exceeds the 333 µs capture, which can miss an edge and cannot contain a full PWM cycle.
+
+On a miss, Auto runs freely with the frame midpoint as zero.
+Normal and armed Single wait for an edge and retain any previous capture.
+Single freezes its first qualifying capture.
+While frozen, rate and detector edits are pending until resume, rearm or a mode change, which also resumes acquisition display.
+The trigger controls and level guide preview the requested settings; `Shown` identifies the retained frame's rate, source, edge and level.
+Scale, position, timebase and time zero adjust the view immediately.
 
 The [measurements](#measure-a-frame-offline) cover the entire displayed capture at original resolution, even when zoomed or frozen.
 Duty is the fraction above the measured midpoint over complete cycles, including on the RC response.
@@ -75,9 +102,10 @@ Forced termination or loss of the terminal can prevent restoration.
 
 For terminal integration tests, `cargo test --release --locked -p isds --bin isds --no-run` prints the test executable path.
 Run that executable with `--ignored --exact scope::tests::pty::exercise --nocapture` on a disposable pseudo-terminal, with stderr captured separately.
-Set `ISDS_PTY_CASE` to `setup`, `start`, `read`, `draw`, `unwind`, `disconnect`, `held`, `stop` or `cost`.
+Set `ISDS_PTY_CASE` to `setup`, `mouse_setup`, `mouse_cleanup`, `start`, `configure`, `read`, `draw`, `unwind`, `disconnect`, `held`, `stop` or `cost`.
 For `held` send Space once the first frame appears, before the injected disconnect at pull 40.
-For `stop` send `q` after startup.
+For `stop` or `mouse_cleanup` send `q` after startup; for `configure` send `f`.
+The mouse cases simulate a writer failure after enabling mouse reports or during their removal; check the remaining cleanup attempts separately.
 For `cost` use 120×30, send Space at 5 and 10 seconds and `q` at 30 seconds; the test delays draws by 100 ms from seconds 15 to 25.
 The harness checks expected errors and emits timing data on successful runs.
 Compare terminal settings and screen restoration before and after each case.

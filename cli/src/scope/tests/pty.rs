@@ -1,6 +1,6 @@
 //! Opt-in fault injection and timing on a disposable pseudo-terminal.
 use super::super::*;
-use crossterm::event::KeyEvent;
+use crossterm::event::Event;
 use isds_acquisition::{Capabilities, Frame, SourceError};
 use std::io::Write;
 
@@ -20,8 +20,11 @@ impl Source for Probe {
         }
         self.sim.start(settings)
     }
-    fn configure(&mut self, _: Settings) -> Result<(), SourceError> {
-        unreachable!()
+    fn configure(&mut self, settings: Settings) -> Result<(), SourceError> {
+        if self.case == "configure" {
+            return Err(SourceError::UnsupportedRate);
+        }
+        self.sim.configure(settings)
     }
     fn pull(&mut self) -> Result<Frame, SourceError> {
         self.pulls += 1;
@@ -50,7 +53,7 @@ impl<C: Console> Console for Observed<'_, C> {
     fn size(&self) -> io::Result<(u16, u16)> {
         self.console.size()
     }
-    fn wait(&mut self, d: Duration) -> io::Result<Option<KeyEvent>> {
+    fn wait(&mut self, d: Duration) -> io::Result<Option<Event>> {
         if self.case == "read" {
             return Err(io::Error::other("test read failure"));
         }
@@ -71,9 +74,13 @@ impl<C: Console> Console for Observed<'_, C> {
     }
 }
 
-struct Setup<W>(W, bool);
+struct Setup<W>(W, bool, &'static str);
 impl<W: Write> Write for Setup<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if !self.2.is_empty() && bytes.windows(self.2.len()).any(|s| s == self.2.as_bytes()) {
+            self.2 = "";
+            return Err(io::Error::other("test mouse failure"));
+        }
         self.0.write(bytes)
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -90,7 +97,12 @@ impl<W: Write> Write for Setup<W> {
 fn exercise() {
     let case = std::env::var("ISDS_PTY_CASE").unwrap();
     let result = std::panic::catch_unwind(|| {
-        let writer = Setup(io::stdout().lock(), case == "setup");
+        let marker = match case.as_str() {
+            "mouse_setup" => "\x1b[?1004h",
+            "mouse_cleanup" => "\x1b[?1006l",
+            _ => "",
+        };
+        let writer = Setup(io::stdout().lock(), case == "setup", marker);
         terminal::with_screen(writer, |terminal| {
             let mut observed = Observed {
                 case: &case,
@@ -130,8 +142,10 @@ fn exercise() {
     }
     let error = result.unwrap_err();
     eprintln!("application status {}: {}", error.status(), error.message);
-    assert_eq!(error.status(), 1);
+    assert_eq!(error.status(), if case == "configure" { 3 } else { 1 });
     match case.as_str() {
+        "mouse_setup" | "mouse_cleanup" => assert!(error.message.contains("test mouse failure")),
+        "configure" => assert!(error.message.contains("rate")),
         "start" | "stop" => assert_eq!(error.code, "timeout"),
         "disconnect" | "held" => {
             assert_eq!(error.code, "disconnected");

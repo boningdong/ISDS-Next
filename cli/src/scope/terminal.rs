@@ -5,7 +5,7 @@ use super::{
 };
 use crossterm::{
     cursor,
-    event::{self, Event, KeyEvent, KeyEventKind},
+    event::{self, Event},
     execute, queue, style, terminal,
 };
 use std::{
@@ -22,7 +22,7 @@ pub fn error(e: io::Error) -> Failure {
 
 pub trait Console {
     fn size(&self) -> io::Result<(u16, u16)>;
-    fn wait(&mut self, timeout: Duration) -> io::Result<Option<KeyEvent>>;
+    fn wait(&mut self, timeout: Duration) -> io::Result<Option<Event>>;
     fn draw(&mut self, next: Screen) -> io::Result<()>;
 }
 
@@ -48,7 +48,9 @@ pub fn with_screen<W: Write>(
         term.out,
         terminal::EnterAlternateScreen,
         cursor::Hide,
-        style::SetAttribute(style::Attribute::Reset)
+        style::SetAttribute(style::Attribute::Reset),
+        event::EnableMouseCapture,
+        event::EnableFocusChange
     )
     .map_err(error)
     .and_then(|_| body(&mut term));
@@ -63,6 +65,8 @@ impl<W: Write> Terminal<W> {
         self.active = false;
         let mut result = terminal::disable_raw_mode().map_err(error);
         for attempt in [
+            execute!(self.out, event::DisableFocusChange),
+            execute!(self.out, event::DisableMouseCapture),
             execute!(self.out, style::SetAttribute(style::Attribute::Reset)),
             execute!(self.out, terminal::LeaveAlternateScreen),
             execute!(self.out, cursor::Show),
@@ -91,13 +95,13 @@ impl<W: Write> Console for Terminal<W> {
     fn size(&self) -> io::Result<(u16, u16)> {
         terminal::size()
     }
-    fn wait(&mut self, timeout: Duration) -> io::Result<Option<KeyEvent>> {
+    fn wait(&mut self, timeout: Duration) -> io::Result<Option<Event>> {
         if event::poll(timeout)? {
-            match event::read()? {
-                Event::Key(k) if k.kind != KeyEventKind::Release => return Ok(Some(k)),
-                Event::Resize(..) => self.previous = Screen::default(),
-                _ => {}
+            let event = event::read()?;
+            if matches!(event, Event::Resize(..)) {
+                self.previous = Screen::default()
             }
+            return Ok(Some(event));
         }
         Ok(None)
     }

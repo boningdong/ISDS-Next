@@ -16,6 +16,7 @@ pub struct Cell {
 
 #[derive(Default)]
 pub struct Screen {
+    pub targets: super::input::Targets,
     pub w: usize,
     pub h: usize,
     pub cells: Vec<Cell>,
@@ -26,6 +27,7 @@ impl Screen {
         let w = usize::from(width.min(512));
         let h = usize::from(height.min(256));
         Self {
+            targets: Default::default(),
             w,
             h,
             cells: vec![
@@ -40,6 +42,12 @@ impl Screen {
     }
     pub fn usable(&self) -> bool {
         self.w >= 80 && self.h >= 24
+    }
+    pub fn button(&mut self, x: usize, y: usize, fg: Ink, text: &str, a: super::input::Action) {
+        let n = text.chars().count();
+        self.fill(x, y, n, 0x243748);
+        self.text(x, y, fg, text);
+        self.targets.add(x, y, n, a);
     }
     pub fn fill(&mut self, x: usize, y: usize, width: usize, bg: Ink) {
         for cell in &mut self.cells[y * self.w + x..y * self.w + x + width] {

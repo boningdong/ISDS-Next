@@ -1,39 +1,41 @@
 use super::{Failure, SETTINGS};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use isds_acquisition::{
-    Continuity, Frame, Samples,
-    trigger::{Config, Edge, Event, Mode, Trigger},
+    Continuity, Delivery, Frame, Samples, Settings, Stream,
+    trigger::{Config, Decision, Edge, Event, Mode, Trigger},
 };
 use isds_analysis::{Clipping, Measurement, measure};
 
-pub const TRIGGER: Config = Config {
+const TRIGGER: Config = Config {
     mode: Mode::Auto,
     source: 1,
     edge: Edge::Rising,
     level_v: 1.65,
     hysteresis_v: 0.,
 };
-const TIMES_US: [usize; 5] = [50, 100, 200, 500, 1000];
-const SCALES: [f64; 4] = [0.5, 1., 2., 5.];
+pub const TIMES_US: [usize; 5] = [50, 100, 200, 500, 1000];
+pub const SCALES: [f64; 4] = [0.5, 1., 2., 5.];
 
 pub struct Snapshot {
     pub frame: Frame,
-    pub settings: isds_acquisition::Settings,
+    pub settings: Settings,
+    pub config: Config,
     pub event: Option<Event>,
+    pub first: Option<usize>,
     pub readings: [Measurement; 2],
 }
 
+fn trigger_error(error: isds_acquisition::trigger::Error) -> Failure {
+    Failure::new(
+        "invalid_frame",
+        format!("cannot trigger on this capture: {error:?}"),
+    )
+}
+
 impl Snapshot {
-    fn new(frame: Frame) -> Result<Self, Failure> {
+    fn validate(frame: &Frame, expected: Settings) -> Result<(), Failure> {
         let meta = frame.metadata();
-        let invalid = || {
-            Failure::new(
-                "invalid_frame",
-                "expected two continuous simulated voltage channels at the requested settings",
-            )
-        };
-        let settings = meta.applied.ok_or_else(invalid)?;
-        if settings != SETTINGS
+        if meta.applied != Some(expected)
+            || meta.requested != expected
             || meta.within != Continuity::Continuous
             || frame.channels().len() != 2
             || !frame
@@ -42,11 +44,29 @@ impl Snapshot {
                 .enumerate()
                 .all(|(i, c)| usize::from(c.id) == i + 1 && matches!(c.samples, Samples::Volts(_)))
         {
-            return Err(invalid());
+            return Err(Failure::new(
+                "invalid_frame",
+                "expected two continuous simulated voltage channels at the requested settings",
+            ));
         }
-        let event = Trigger::new(TRIGGER)
-            .and_then(|t| t.find_in_frame(&frame, settings.samples_per_channel / 2 - 1))
-            .map_err(|_| invalid())?;
+        Ok(())
+    }
+
+    fn new(
+        frame: Frame,
+        config: Config,
+        first: Option<Event>,
+        detector: &Trigger,
+    ) -> Result<Self, Failure> {
+        let settings = frame.metadata().requested;
+        // Prefer an edge with pre-trigger history without changing Single's decision.
+        let event = match first {
+            Some(hit) => detector
+                .find_in_frame(&frame, settings.samples_per_channel / 2 - 1)
+                .map_err(trigger_error)?
+                .or(Some(hit)),
+            None => None,
+        };
         let read = |id| {
             measure(
                 &frame,
@@ -65,17 +85,18 @@ impl Snapshot {
         Ok(Self {
             frame,
             settings,
+            config,
             event,
+            first: first.map(|hit| hit.index),
             readings,
         })
     }
 }
 
 pub struct Lane {
-    scale: usize,
-    quarters: i8,
+    pub scale: usize,
+    pub quarters: i8,
 }
-
 impl Lane {
     pub fn fraction(&self, volts: f64) -> f64 {
         0.5 - (self.position() + (volts - 1.5) / self.volts()) / 4.
@@ -92,13 +113,21 @@ pub struct View {
     pub snapshot: Option<Snapshot>,
     pub target: usize,
     pub lanes: [Lane; 2],
-    time: usize,
+    pub time: usize,
     pub held: bool,
     pub help: bool,
+    pub rates: Vec<u32>,
+    pub settings: Settings,
+    pub config: Config,
+    pub percent: u8,
+    pub edit: Option<String>,
+    pub waiting: bool,
+    pub resuming: bool,
+    detector: Trigger,
 }
 
-impl Default for View {
-    fn default() -> Self {
+impl View {
+    pub fn new(rates: &[u32]) -> Self {
         Self {
             snapshot: None,
             target: 0,
@@ -109,48 +138,81 @@ impl Default for View {
             time: 2,
             held: false,
             help: false,
+            rates: rates.to_vec(),
+            settings: SETTINGS,
+            config: TRIGGER,
+            percent: 50,
+            edit: None,
+            waiting: false,
+            resuming: false,
+            detector: Trigger::new(TRIGGER).expect("valid default trigger"),
         }
-    }
-}
-
-impl View {
-    pub fn accept(&mut self, frame: Frame) -> Result<(), Failure> {
-        if !self.held {
-            self.snapshot = Some(Snapshot::new(frame)?);
-        }
-        Ok(())
     }
     pub fn time_us(&self) -> usize {
         TIMES_US[self.time]
     }
-    pub fn key(&mut self, key: KeyEvent) -> bool {
-        use KeyCode::*;
-        if key.modifiers.contains(KeyModifiers::CONTROL) {
-            return key.code == Char('c');
+    pub fn resume(&mut self) {
+        self.held = false;
+        self.waiting = false;
+        self.resuming = true;
+        self.detector.reset_adjacency();
+        self.detector.arm_single();
+    }
+    pub fn pending(&self) -> bool {
+        self.snapshot
+            .as_ref()
+            .is_some_and(|s| s.settings != self.settings || s.config != self.config)
+    }
+    pub fn deliver(&mut self, delivery: Delivery) -> Result<(), Failure> {
+        if self.held {
+            return Ok(());
         }
-        if key
-            .modifiers
-            .intersects(KeyModifiers::ALT | KeyModifiers::SUPER)
-        {
-            return false;
+        Snapshot::validate(&delivery.frame, self.settings)?;
+        self.resuming = false;
+        self.detector
+            .configure(self.config)
+            .map_err(trigger_error)?;
+        let hit = match self.detector.inspect(&delivery).map_err(trigger_error)? {
+            Decision::Waiting => {
+                self.waiting = true;
+                return Ok(());
+            }
+            Decision::Frozen(_) => return Ok(()),
+            Decision::Triggered(hit) => Some(hit),
+            Decision::FreeRun => None,
+        };
+        self.snapshot = Some(Snapshot::new(
+            delivery.frame,
+            self.config,
+            hit,
+            &self.detector,
+        )?);
+        self.waiting = false;
+        self.held = self.config.mode == Mode::Single;
+        Ok(())
+    }
+    #[cfg(test)]
+    pub fn accept(&mut self, frame: Frame) -> Result<(), Failure> {
+        self.deliver(Delivery { frame, skipped: 0 })
+    }
+    pub fn configure(&mut self, stream: &mut Stream, active: &mut Settings) -> Result<(), Failure> {
+        if !self.held && self.settings != *active {
+            stream
+                .configure(self.settings)
+                .map_err(super::stream_error)?;
+            self.detector.reset_adjacency();
+            self.waiting = false;
+            self.resuming = true;
+            *active = self.settings;
         }
-        let lane = &mut self.lanes[self.target];
-        match key.code {
-            Char('q') => return true,
-            Char('?') => self.help = !self.help,
-            Esc => self.help = false,
-            _ if self.help => {}
-            Char('1') => self.target = 0,
-            Char('2') => self.target = 1,
-            Up => lane.quarters = (lane.quarters + 1).min(8),
-            Down => lane.quarters = (lane.quarters - 1).max(-8),
-            Char('+') => lane.scale = (lane.scale + 1).min(SCALES.len() - 1),
-            Char('_') => lane.scale = lane.scale.saturating_sub(1),
-            Char('=') => self.time = (self.time + 1).min(TIMES_US.len() - 1),
-            Char('-') => self.time = self.time.saturating_sub(1),
-            Char(' ') if self.snapshot.is_some() => self.held = !self.held,
-            _ => {}
-        }
-        false
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+impl Default for View {
+    fn default() -> Self {
+        use isds_acquisition::{Simulator, Source};
+        Self::new(Simulator::new(1).capabilities().rates_hz)
     }
 }

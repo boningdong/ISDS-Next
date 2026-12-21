@@ -1,0 +1,222 @@
+use super::view::{SCALES, TIMES_US, View};
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+};
+use isds_acquisition::trigger::{Edge, Mode};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    Rate,
+    Time(i8),
+    Scale(usize, i8),
+    Move(usize, i8),
+    Mode,
+    Source,
+    Edge,
+    Level(i8),
+    Edit,
+    Shift(i8),
+    Center,
+    Arm,
+    Hold,
+    Origin { left: usize, last: usize },
+    Voltage { top: usize, last: usize },
+}
+
+#[derive(Default)]
+pub struct Targets(Vec<(usize, usize, usize, Action)>);
+impl Targets {
+    pub fn add(&mut self, x: usize, y: usize, len: usize, a: Action) {
+        self.0.push((x, y, len, a))
+    }
+    pub fn at(&self, x: usize, y: usize) -> Option<Action> {
+        self.0
+            .iter()
+            .find(|&&(left, row, n, _)| row == y && (left..left + n).contains(&x))
+            .map(|t| t.3)
+    }
+}
+
+#[derive(Default)]
+pub struct Input {
+    pub targets: Targets,
+    drag: Option<Action>,
+}
+impl Input {
+    pub fn event(&mut self, v: &mut View, event: Event) -> bool {
+        use MouseEventKind::*;
+        match event {
+            Event::Resize(..) => *self = Self::default(),
+            Event::FocusLost => self.drag = None,
+            Event::Key(key) if key.kind != KeyEventKind::Release => {
+                self.drag = None;
+                let modal = (v.help, v.edit.is_some());
+                let quit = v.key(key);
+                if modal != (v.help, v.edit.is_some()) {
+                    self.targets = Targets::default()
+                }
+                return quit;
+            }
+            Event::Mouse(m) if !v.help && v.edit.is_none() => {
+                let (x, y) = (usize::from(m.column), usize::from(m.row));
+                match m.kind {
+                    Down(MouseButton::Left) => {
+                        self.drag = None;
+                        if let Some(a) = self.targets.at(x, y) {
+                            match a {
+                                Action::Origin { .. } | Action::Voltage { .. } => {
+                                    self.drag = Some(a)
+                                }
+                                _ => v.apply(a),
+                            }
+                        }
+                    }
+                    Drag(MouseButton::Left) => match self.drag {
+                        Some(Action::Origin { left, last }) => {
+                            v.percent = (((x.clamp(left, last) - left) * 100 + (last - left) / 2)
+                                / (last - left)) as u8;
+                        }
+                        Some(Action::Voltage { top, last }) => {
+                            let lane = &v.lanes[usize::from(v.config.source - 1)];
+                            let fraction = (y.clamp(top, last) - top) as f64 / (last - top) as f64;
+                            v.set_level(
+                                1.5 + (2. - 4. * fraction - lane.position()) * lane.volts(),
+                            );
+                        }
+                        _ => {}
+                    },
+                    _ => self.drag = None,
+                }
+            }
+            _ => {}
+        }
+        false
+    }
+}
+
+fn step(index: &mut usize, delta: i8, len: usize) {
+    *index = index.saturating_add_signed(delta.into()).min(len - 1)
+}
+
+pub fn decimal(text: &str) -> Option<f64> {
+    text.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && !text.contains(['e', 'E']))
+}
+impl View {
+    fn set_level(&mut self, v: f64) {
+        self.config.level_v = (v.clamp(-10., 10.) * 100.).round() / 100.;
+    }
+    fn apply(&mut self, a: Action) {
+        match a {
+            Action::Rate => {
+                let current = self
+                    .rates
+                    .iter()
+                    .position(|r| *r == self.settings.rate_hz)
+                    .expect("validated rate");
+                self.settings.rate_hz = self.rates[(current + 1) % self.rates.len()];
+            }
+            Action::Time(d) => step(&mut self.time, d, TIMES_US.len()),
+            Action::Scale(i, d) => step(&mut self.lanes[i].scale, d, SCALES.len()),
+            Action::Move(i, d) => {
+                self.lanes[i].quarters = (self.lanes[i].quarters + d).clamp(-8, 8)
+            }
+            Action::Mode => {
+                self.config.mode = match self.config.mode {
+                    Mode::Auto => Mode::Normal,
+                    Mode::Normal => Mode::Single,
+                    Mode::Single => Mode::Auto,
+                };
+                self.resume();
+            }
+            Action::Source => self.config.source = 3 - self.config.source,
+            Action::Edge => {
+                self.config.edge = match self.config.edge {
+                    Edge::Rising => Edge::Falling,
+                    Edge::Falling => Edge::Rising,
+                }
+            }
+            Action::Level(d) => self.set_level(self.config.level_v + f64::from(d) * 0.05),
+            Action::Edit => self.edit = Some(String::new()),
+            Action::Shift(d) => self.percent = self.percent.saturating_add_signed(d * 2).min(100),
+            Action::Center => self.percent = 50,
+            Action::Arm if self.config.mode == Mode::Single => self.resume(),
+            Action::Hold if self.held => self.resume(),
+            Action::Hold if self.snapshot.is_some() => self.held = true,
+            _ => {}
+        }
+    }
+    pub fn key(&mut self, key: KeyEvent) -> bool {
+        use KeyCode::*;
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            return key.code == Char('c');
+        }
+        if key
+            .modifiers
+            .intersects(KeyModifiers::ALT | KeyModifiers::SUPER)
+        {
+            return false;
+        }
+        if key.code == Char('q') {
+            return true;
+        }
+        if let Some(text) = &mut self.edit {
+            match key.code {
+                Esc => self.edit = None,
+                Enter => {
+                    if let Some(level) = decimal(text) {
+                        self.set_level(level);
+                        self.edit = None
+                    }
+                }
+                Backspace => {
+                    text.pop();
+                }
+                Char(c) if text.len() < 8 && c.is_ascii_graphic() => {
+                    text.push(c);
+                }
+                Char(_) if text.len() == 8 => text.push('!'),
+                _ => {}
+            }
+            return false;
+        }
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        let i = self.target;
+        match key.code {
+            Char('?') => self.help = !self.help,
+            Esc => self.help = false,
+            _ if self.help => {}
+            Char('1') => self.target = 0,
+            Char('2') => self.target = 1,
+            Up => self.apply(Action::Move(i, 1)),
+            Down => self.apply(Action::Move(i, -1)),
+            Char('=' | '+' | '-' | '_') => {
+                let d = if matches!(key.code, Char('=' | '+')) {
+                    1
+                } else {
+                    -1
+                };
+                self.apply(if shift || matches!(key.code, Char('+' | '_')) {
+                    Action::Scale(i, d)
+                } else {
+                    Action::Time(d)
+                })
+            }
+            Char('f') => self.apply(Action::Rate),
+            Char('g') => self.apply(Action::Mode),
+            Char('s') => self.apply(Action::Source),
+            Char('t' | 'T') => self.apply(Action::Edge),
+            Char('[') => self.apply(Action::Level(-1)),
+            Char(']') => self.apply(Action::Level(1)),
+            Char('e') => self.apply(Action::Edit),
+            Left => self.apply(Action::Shift(-1)),
+            Right => self.apply(Action::Shift(1)),
+            Char('0') => self.apply(Action::Center),
+            Char('a') => self.apply(Action::Arm),
+            Char(' ') => self.apply(Action::Hold),
+            _ => {}
+        }
+        false
+    }
+}

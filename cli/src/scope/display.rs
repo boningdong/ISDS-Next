@@ -1,10 +1,12 @@
 use super::{
     cells::*,
+    input::{Action, decimal},
     plot,
-    view::{Snapshot, TRIGGER, View},
+    view::View,
 };
+use isds_acquisition::trigger::Mode;
 
-pub fn render(view: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
+pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
     let mut s = Screen::new(size);
     if !s.usable() {
         s.text(0, s.h / 2, TEXT, "q Quit   Resize to at least 80×24");
@@ -16,100 +18,215 @@ pub fn render(view: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
     s.text(1, 0, TRACE[1], "┌─┐┌─");
     s.text(7, 0, TEXT, "ISDS Next / Scope");
     s.text(26, 0, VIOLET, "Simulated");
-    if view.help {
+    if v.help {
         help(&mut s);
         return s;
     }
-    let Some(snapshot) = &view.snapshot else {
-        s.text(1, 2, DIM, "Waiting for the first capture   q Quit");
-        return s;
-    };
-    let id = snapshot.frame.metadata().id.number;
-    s.text(37, 0, DIM, &format!("#{id}"));
-    if view.held {
-        s.text(w - 9, 0, TRACE[0], "Frozen");
-    } else {
-        if let Some(rate) = fps {
-            s.text(w - 21, 0, DIM, &format!("{rate:4.1} fps"));
-        }
-        s.text(w - 9, 0, 0x82e7bd, "Live");
+    if let Some(snap) = &v.snapshot {
+        let id = snap.frame.metadata().id.number;
+        s.text(37, 0, DIM, &format!("#{id}"));
     }
-    let action = if view.held { "Resume" } else { "Freeze" };
-    s.text(
-        1,
-        h - 1,
-        TEXT,
-        &format!(
-            "Space {action}  1 2 CH{}  ↑↓ Position  = - Time/div  + _ V/div",
-            view.target + 1
-        ),
-    );
-    s.text(w - 15, h - 1, DIM, "? Help  q Quit");
-    let rate = snapshot.settings.rate_hz / 1_000_000;
-    let acquisition = format!("{rate} MSa/s    {} µs/div", view.time_us());
-    let status = if snapshot.event.is_some() {
-        "Triggered"
+    if v.held {
+        s.button(w - 10, 0, TRACE[0], " Frozen ", Action::Hold)
     } else {
-        "Free run"
+        if let Some(rate) = fps.filter(|_| !v.waiting) {
+            s.text(w - 21, 0, DIM, &format!("{rate:4.1} fps"))
+        }
+        s.button(w - 10, 0, 0x82e7bd, " Live ", Action::Hold);
+    }
+    footer(&mut s, v);
+    let wide = w >= 108;
+    let (width, bottom) = if wide { (w - 38, h - 1) } else { (w, h - 10) };
+    if let Some(snap) = &v.snapshot {
+        plot::draw(&mut s, v, snap, width, bottom);
+    } else {
+        s.text(2, 3, DIM, "Waiting for the first capture")
+    }
+    let status = if v.held && v.pending() {
+        "Pending"
+    } else if v.held {
+        "Frozen"
+    } else if v.waiting {
+        "Waiting for edge"
+    } else if v.pending() || v.resuming {
+        "Pending"
+    } else {
+        match &v.snapshot {
+            Some(a) if a.first.is_some() => "Triggered",
+            Some(_) => "Auto · Free run",
+            None => "Armed",
+        }
     };
-    let trigger = format!(
-        "Auto  CH{} ↑  {:.2} V  50%",
-        TRIGGER.source, TRIGGER.level_v
-    );
-    if w >= 108 {
-        let x = w - 38;
-        plot::draw(&mut s, view, snapshot, x, h - 1);
-        for y in 1..h - 1 {
-            s.fill(x, y, 38, PANEL);
-            s.put(x, y, GRID, '│');
-        }
-        let roomy = h >= 48;
-        let gap = if roomy { 3 } else { 0 };
-        let start = if roomy { 3 } else { 1 };
-        s.text(x + 2, start, TEXT, "Acquisition");
-        s.text(x + 2, start + 1 + gap / 3, DIM, &acquisition);
-        for i in 0..2 {
-            channel(
-                &mut s,
-                view,
-                snapshot,
-                i,
-                (x + 1, start + 3 + gap + i * (7 + gap)),
-                roomy,
-            );
-        }
-        let y = start + 17 + 3 * gap;
-        s.text(x + 2, y, VIOLET, "Trigger");
-        s.text(x + 25, y, VIOLET, status);
-        s.text(x + 2, y + 1 + gap / 3, DIM, &trigger);
-        s.text(x + 2, y + 2 + gap / 3, DIM, "Rising edge   ·   centered");
+    if wide {
+        rail(&mut s, v, status)
     } else {
-        plot::draw(&mut s, view, snapshot, w, h - 9);
-        s.fill(0, h - 9, w, PANEL);
-        s.text(1, h - 9, DIM, &acquisition);
-        s.text(w - 43, h - 9, VIOLET, &format!("{status}   {trigger}"));
-        for i in 0..2 {
-            channel(&mut s, view, snapshot, i, (1 + i * (w / 2), h - 8), false);
-        }
+        below(&mut s, v, status)
     }
     s
 }
 
-fn channel(
-    s: &mut Screen,
-    view: &View,
-    snapshot: &Snapshot,
-    i: usize,
-    (x, y): (usize, usize),
-    roomy: bool,
-) {
-    let selected = view.target == i;
+fn rail(s: &mut Screen, v: &View, status: &str) {
+    let h = s.h;
+    let width = s.w - 38;
+    for y in 1..h - 1 {
+        s.fill(width, y, 38, PANEL);
+        s.put(width, y, GRID, '│')
+    }
+    let roomy = h >= 48;
+    let gap = if roomy { 4 } else { 0 };
+    let x = width + 2;
+    let start = if roomy { 3 } else { 1 };
+    s.text(x, start, TEXT, "Acquisition");
+    acquisition(s, v, x, start + 1 + gap / 4);
+    for i in 0..2 {
+        channel(s, v, i, x - 1, start + 2 + gap + i * (6 + gap), roomy);
+    }
+    let y = start + 14 + gap * 3;
+    s.text(x, y, VIOLET, "Trigger");
+    s.text(x + 18, y, VIOLET, status);
+    let stride = if roomy { 2 } else { 1 };
+    for (j, (label, value, a)) in selectors(v).into_iter().enumerate() {
+        let row = y + (j + 1) * stride;
+        s.text(x, row, DIM, label);
+        s.button(x + 20, row, TEXT, &format!(" {value:<12} "), a);
+    }
+    s.text(x, y + 4 * stride, DIM, "Level");
+    level(s, v, x + 16, y + 4 * stride);
+    s.text(x, y + 5 * stride, DIM, "Pre-trigger");
+    origin(s, v, x + 20, y + 5 * stride);
+    arm(s, v, x, y + 6 * stride);
+    retained(s, v, x, y + 7 * stride);
+}
+fn below(s: &mut Screen, v: &View, status: &str) {
+    let (w, h, bottom) = (s.w, s.h, s.h - 10);
+    for y in bottom..h - 1 {
+        s.fill(0, y, w, PANEL)
+    }
+    acquisition(s, v, 1, bottom);
+    s.text(38, bottom, VIOLET, "Trigger");
+    s.text(47, bottom, VIOLET, status);
+    arm(s, v, 65, bottom);
+    for (x, (_, value, a)) in [1, 10, 16].into_iter().zip(selectors(v)) {
+        s.button(x, bottom + 1, TEXT, &format!(" {value} "), a);
+    }
+    level(s, v, 26, bottom + 1);
+    s.text(46, bottom + 1, DIM, "Pre-trigger");
+    origin(s, v, 59, bottom + 1);
+    retained(s, v, 1, bottom + 2);
+    for i in 0..2 {
+        channel(s, v, i, 1 + i * (w / 2), h - 7, false)
+    }
+}
+fn footer(s: &mut Screen, v: &View) {
+    let (w, h) = (s.w, s.h);
+    if let Some(edit) = &v.edit {
+        s.text(
+            1,
+            h - 1,
+            VIOLET,
+            if decimal(edit).is_some() {
+                "Enter Apply   Esc Cancel   Level clamps to ±10 V"
+            } else {
+                "Enter a decimal voltage   Backspace Delete   Esc Cancel"
+            },
+        );
+        return;
+    }
+    let action = if v.held { "Resume" } else { "Freeze" };
+    s.button(1, h - 1, TEXT, &format!("Space {action}"), Action::Hold);
+    s.text(
+        16,
+        h - 1,
+        TRACE[v.target],
+        &format!("1 2 CH{}", v.target + 1),
+    );
+    s.text(25, h - 1, TEXT, "↑↓ Position  = - Time/div  + _ V/div");
+    if w >= 108 {
+        s.text(64, h - 1, VIOLET, "←→ Time  [ ] Level  f Rate")
+    }
+    s.text(w - 15, h - 1, DIM, "? Help  q Quit");
+}
+
+fn selectors(v: &View) -> [(&'static str, String, Action); 3] {
+    [
+        ("Mode", format!("{:?}", v.config.mode), Action::Mode),
+        ("Source", format!("CH{}", v.config.source), Action::Source),
+        ("Edge", format!("{:?}", v.config.edge), Action::Edge),
+    ]
+}
+fn acquisition(s: &mut Screen, v: &View, x: usize, y: usize) {
+    s.button(
+        x,
+        y,
+        TEXT,
+        &format!(" f {} MSa/s ", v.settings.rate_hz / 1_000_000),
+        Action::Rate,
+    );
+    s.button(x + 15, y, TEXT, " − ", Action::Time(-1));
+    s.text(x + 19, y, DIM, &format!("{} µs/div", v.time_us()));
+    s.button(x + 31, y, TEXT, " + ", Action::Time(1));
+}
+fn level(s: &mut Screen, v: &View, x: usize, y: usize) {
+    s.button(x, y, VIOLET, " − ", Action::Level(-1));
+    let value = v
+        .edit
+        .as_ref()
+        .map(|t| {
+            if t.len() > 8 {
+                "Too long".to_owned()
+            } else {
+                format!("{t}▏")
+            }
+        })
+        .unwrap_or_else(|| format!("{:.2}", v.config.level_v));
+    s.button(x + 4, y, VIOLET, &format!("{value:>9} V"), Action::Edit);
+    s.button(x + 16, y, VIOLET, " + ", Action::Level(1));
+}
+fn origin(s: &mut Screen, v: &View, x: usize, y: usize) {
+    s.button(x, y, VIOLET, " ← ", Action::Shift(-1));
+    s.button(
+        x + 4,
+        y,
+        VIOLET,
+        &format!(" {:3}% ", v.percent),
+        Action::Center,
+    );
+    s.button(x + 11, y, VIOLET, " → ", Action::Shift(1));
+}
+fn arm(s: &mut Screen, v: &View, x: usize, y: usize) {
+    if v.config.mode == Mode::Single {
+        s.button(x, y, VIOLET, " Arm single ", Action::Arm)
+    }
+}
+fn retained(s: &mut Screen, v: &View, x: usize, y: usize) {
+    if let Some(a) = &v.snapshot
+        && (v.pending() || v.waiting)
+    {
+        let edge = if a.config.edge == isds_acquisition::trigger::Edge::Rising {
+            '↑'
+        } else {
+            '↓'
+        };
+        s.text(
+            x,
+            y,
+            TRACE[0],
+            &format!(
+                "Shown: {} MSa/s CH{}{edge} {:.2} V",
+                a.settings.rate_hz / 1_000_000,
+                a.config.source,
+                a.config.level_v
+            ),
+        );
+    }
+}
+
+fn channel(s: &mut Screen, v: &View, i: usize, x: usize, y: usize, roomy: bool) {
     let color = TRACE[i];
-    let lane = &view.lanes[i];
+    let lane = &v.lanes[i];
     let shift = usize::from(roomy);
-    let height = 6 + shift * 2;
-    if selected {
-        for row in y..y + height {
+    if v.target == i {
+        for row in y..y + 6 + shift * 2 {
             s.fill(x, row, 37, [0x262424, 0x152932][i]);
             s.put(x, row, color, '▏');
         }
@@ -119,21 +236,17 @@ fn channel(
     let controls = y + 1 + shift;
     s.text(x + 2, controls, DIM, "Scale");
     s.text(x + 20, controls, DIM, "Position");
-    s.text(
-        x + 2,
-        controls + 1,
-        color,
-        &format!("{} V/div", lane.volts()),
-    );
-    s.text(
-        x + 20,
-        controls + 1,
-        color,
-        &format!("{:+.2} div", lane.position()),
-    );
+    let row = controls + 1;
+    s.button(x + 2, row, color, " − ", Action::Scale(i, -1));
+    s.text(x + 6, row, color, &format!("{} V/div", lane.volts()));
+    s.button(x + 15, row, color, " + ", Action::Scale(i, 1));
+    s.button(x + 20, row, color, " ↓ ", Action::Move(i, -1));
+    s.text(x + 24, row, color, &format!("{:+.2} div", lane.position()));
+    s.button(x + 33, row, color, " ↑ ", Action::Move(i, 1));
     let line = controls + 2 + shift;
     s.text(x + 2, line, GRID, "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄");
-    let measurement = &snapshot.readings[i];
+    let Some(a) = &v.snapshot else { return };
+    let measurement = &a.readings[i];
     let stats = measurement.statistics;
     let (freq, duty) = match measurement.pulse {
         Ok(p) => (
@@ -159,23 +272,29 @@ fn channel(
 }
 
 fn help(s: &mut Screen) {
-    let x = (s.w - 62) / 2;
-    let y = (s.h - 15) / 2;
+    let x = (s.w - 68) / 2;
+    let y = (s.h - 20) / 2;
     for (row, line) in [
         "Scope keys",
         "",
-        "1  2        Select CH1 or CH2",
+        "1  2        Select CH1 or CH2 for keyboard controls",
         "↑  ↓        Move selected trace by 0.25 div",
         "=  -        Increase / decrease time per division",
-        "+  _        Increase / decrease volts per division",
+        "+  _        Increase / decrease volts per division (Shift = / -)",
+        "f           Cycle shared sampling frequency",
+        "g  s  t     Cycle mode, source or edge",
+        "[  ]  e     Lower / raise by 0.05 V or edit level (Enter applies)",
+        "←  →  0     Move time zero by 2% or center it",
+        "a           Arm Single again",
         "Space       Freeze / resume display; simulation continues",
-        "?  Esc      Close help",
         "q  Ctrl-C   Quit",
         "",
-        "Readings cover all 16,000 samples per channel.",
-        "Zoom changes only the display. Clipping is unverified.",
-        "Trigger: CH1 rising at 1.65 V; arrows indicate off scale.",
+        "Drag ▼ horizontally or T vertically. Click % to center.",
+        "While frozen, rate and trigger changes wait for resume or arm.",
+        "Shown: retained capture settings. Blank span: no samples.",
+        "Readings cover all 16,000 samples. Clipping is unverified.",
         "fps counts live paints. MSa/s describes sample spacing.",
+        "r / R reserved for recording (unavailable).",
     ]
     .iter()
     .enumerate()
