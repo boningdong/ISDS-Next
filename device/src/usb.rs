@@ -33,7 +33,7 @@ pub(crate) fn with_port<R>(
         .collect::<Result<Vec<_>, Error>>()?;
     let port = ControlPort {
         handle: select(candidates)?.open().map_err(usb_error)?,
-        trace: std::env::var_os("ISDS_USB_TRACE").is_some(),
+        trace: trace_enabled(std::env::var_os("ISDS_USB_TRACE").as_deref()),
     };
     port.handle.claim_interface(0).map_err(usb_error)?;
     port.event("Logic d4a2:5661 claimed interface", 0);
@@ -71,6 +71,10 @@ pub(crate) struct ControlPort {
     trace: bool,
 }
 
+pub(crate) fn trace_enabled(setting: Option<&std::ffi::OsStr>) -> bool {
+    setting == Some(std::ffi::OsStr::new("1"))
+}
+
 impl SampleTransport for ControlPort {
     fn samples(&mut self, data: &mut [u8], timeout: Duration) -> Result<usize, Error> {
         let count = self
@@ -84,14 +88,18 @@ impl SampleTransport for ControlPort {
     fn phase(&self, phase: &'static str) {
         self.event(phase, 1);
     }
+
+    fn diagnostic(&self, message: std::fmt::Arguments<'_>) {
+        if self.trace {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "{message}");
+        }
+    }
 }
 
 impl ControlPort {
     fn event(&self, label: &str, count: usize) {
-        if self.trace {
-            use std::io::Write;
-            let _ = writeln!(std::io::stderr(), "{label}: {count}");
-        }
+        self.diagnostic(format_args!("{label}: {count}"));
     }
 }
 

@@ -175,6 +175,22 @@ impl protocol::SampleTransport for Script {
 }
 
 #[test]
+fn observed_rate_reply_allows_the_same_retained_pairs() {
+    for size in [36864, 512, 511, 1] {
+        let mut script = Script::complete(size);
+        script.0[17] = In(vec![2, 255, 8, 16]);
+        script.0.insert(17, In(vec![0, 255, 254, 16]));
+        script.0.insert(18, Out(vec![0, 0, 254, 0, 0, 0, 2, 0]));
+        let frame = script.execute(Default::default(), Ok(())).unwrap();
+        assert_eq!(frame.settings.rate_hz, 1_000_000);
+        assert_eq!(frame.adc_codes.len(), 32768);
+        for (i, &bytes) in frame.adc_codes.as_chunks::<2>().0.iter().enumerate() {
+            assert_eq!(bytes, pair(1028 + i));
+        }
+    }
+}
+
+#[test]
 fn unsupported_requests_and_unrecognized_descriptors_never_start() {
     for (channels, rate_hz, samples_per_channel) in [
         (vec![], 1_000_000, 16384),
@@ -241,6 +257,11 @@ fn whole_packet_and_odd_splits_preserve_every_retained_pair() {
 #[test]
 fn bad_setup_stops_possibly_enabled_channels() {
     for bad in [
+        In(vec![1, 255, 8, 16]),
+        In(vec![2, 1, 8, 16]),
+        In(vec![2, 255, 9, 16]),
+        In(vec![2, 255, 8, 16, 0]),
+        In(vec![2, 255, 8, 17]),
         In(vec![2, 2, 8, 1]),
         In(vec![2, 255, 8]),
         In(vec![2, 255, 8, 0]),
@@ -267,6 +288,54 @@ fn bad_setup_stops_possibly_enabled_channels() {
             .to_string()
             .contains("incomplete")
     );
+}
+
+#[test]
+fn provisional_status_is_rejected_on_every_other_setup_and_stop_command() {
+    for i in [11, 13, 15, 19, 21, 23, 25, 27, 29] {
+        let mut script = Script::setup();
+        script.0.truncate(i + 1);
+        let In(reply) = &mut script.0[i] else {
+            panic!("fixture expected ACK")
+        };
+        reply[3] = 16;
+        if i == 13 {
+            script
+                .0
+                .extend([Out(vec![2, 1, 16, 0, 0, 0, 0, 0]), In(vec![2, 1, 16, 1])]);
+        } else if i > 13 {
+            script.stops();
+        }
+        assert!(
+            script
+                .execute(Default::default(), Ok(()))
+                .unwrap_err()
+                .to_string()
+                .contains("invalid command acknowledgement")
+        );
+    }
+    for from_end in [3, 1] {
+        let mut script = Script::complete(36864);
+        let i = script.0.len() - from_end;
+        let In(reply) = &mut script.0[i] else {
+            panic!("fixture expected stop ACK")
+        };
+        reply[3] = 16;
+        assert!(
+            script
+                .execute(Default::default(), Ok(()))
+                .unwrap_err()
+                .to_string()
+                .contains("invalid command acknowledgement")
+        );
+    }
+}
+
+#[test]
+fn trace_requires_explicit_opt_in() {
+    assert!(!usb::trace_enabled(None));
+    assert!(!usb::trace_enabled(Some("0".as_ref())));
+    assert!(usb::trace_enabled(Some("1".as_ref())));
 }
 
 #[test]

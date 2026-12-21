@@ -15,6 +15,11 @@ pub(crate) const FINE_GAIN: [u8; 2] = [0, 0x77];
 const MODEL: &str = "ISDS205C(1.1)";
 pub(crate) const LENGTH: usize = 299;
 
+// Called after descriptor validation, which admits only revision 0x08.
+pub(crate) fn observed_rate_reply(scope: &Capabilities) -> bool {
+    scope.model == MODEL
+}
+
 pub(crate) fn decode(bytes: &[u8; LENGTH]) -> Result<Capabilities, Error> {
     let model = bytes[0x11..0x21].split(|b| *b == 0).next();
     if bytes[0] != 8 || model != Some(MODEL.as_bytes()) {

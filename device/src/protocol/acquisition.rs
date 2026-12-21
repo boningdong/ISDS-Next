@@ -1,10 +1,11 @@
 use super::{Exchange, Transport, deadline, identify};
-use crate::{CaptureSettings, Error, RawCapture, finish, profile};
+use crate::{Capabilities, CaptureSettings, Error, RawCapture, finish, profile};
 use std::time::{Duration, Instant};
 
 pub trait SampleTransport: Transport {
     fn samples(&mut self, data: &mut [u8], timeout: Duration) -> Result<usize, Error>;
     fn phase(&self, _phase: &'static str) {}
+    fn diagnostic(&self, _message: std::fmt::Arguments<'_>) {}
 }
 
 const DEVICE: u8 = 0xff;
@@ -35,7 +36,7 @@ pub fn capture(
         port,
         deadline: deadline(),
     };
-    let result = exchange.acquire(&mut frame, settings.rate_hz, pairs);
+    let result = exchange.acquire(&scope, &mut frame, settings.rate_hz, pairs);
     let elapsed = start.elapsed();
     finish(result, exchange.shutdown(&mut frame))?;
 
@@ -65,37 +66,93 @@ fn value(target: u8, command: u8, value: u32) -> [u8; 8] {
 
 impl<T: SampleTransport> Exchange<'_, T> {
     fn command(&mut self, name: &'static str, bytes: &[u8]) -> Result<(), Error> {
+        self.checked_command(name, bytes, None)
+    }
+
+    fn checked_command(
+        &mut self,
+        name: &'static str,
+        bytes: &[u8],
+        rate_scope: Option<&Capabilities>,
+    ) -> Result<(), Error> {
         self.send(bytes)
-            .and_then(|_| self.ack([bytes[0], bytes[1], bytes[2], 1]))
+            .and_then(|_| self.ack(name, bytes, rate_scope))
             .map_err(|e| Error::Phase(name, Box::new(e)))?;
         self.port.phase(name);
         Ok(())
     }
 
-    fn ack(&mut self, expected: [u8; 4]) -> Result<(), Error> {
+    fn ack(
+        &mut self,
+        name: &'static str,
+        request: &[u8],
+        rate_scope: Option<&Capabilities>,
+    ) -> Result<(), Error> {
+        let header = &request[..3];
         loop {
-            let mut reply = [0; 4];
-            self.receive(&mut reply)
-                .map_err(|e| if e == Error::Echo { Error::Ack } else { e })?;
-            if reply == expected {
-                self.remaining()?;
-                return Ok(());
+            let mut packet = [0; 512];
+            let count = self.port.read(&mut packet, self.remaining()?)?;
+            if count != 4 {
+                self.port.diagnostic(format_args!(
+                    "{name} expected={header:02x?} length={count} rejected"
+                ));
+                return Err(if count == 0 {
+                    Error::ShortTransfer
+                } else {
+                    Error::Ack
+                });
             }
-            if reply != [0, 255, 254, 16] {
+            if packet[..4] == [0, 255, 254, 16] {
+                self.send(&[0, 0, 254, 0, 0, 0, 2, 0])?;
+                continue;
+            }
+            if header != &packet[..3] {
+                for (i, field) in ["type", "target", "command"].iter().enumerate() {
+                    if packet[i] != header[i] {
+                        self.port.diagnostic(format_args!(
+                            "{name} expected={header:02x?} length=4 mismatch={field} rejected"
+                        ));
+                    }
+                }
                 return Err(Error::Ack);
             }
-            self.send(&[0, 0, 254, 0, 0, 0, 2, 0])?;
+            let status = packet[3];
+            // Observed only for this exact 1 MSa/s request. It does not confirm the effective rate.
+            let (disposition, result) = match status {
+                1 => ("ordinary", Ok(())),
+                0x10 if rate_scope.is_some_and(profile::observed_rate_reply)
+                    && request == [2, 255, 8, 0, 0, 0, 4, 0, 15, 66, 64] =>
+                {
+                    ("provisional", Ok(()))
+                }
+                _ => ("rejected", Err(Error::Ack)),
+            };
+            self.port.diagnostic(format_args!(
+                "{name} expected={header:02x?} length=4 matched status={status:02x} {disposition}"
+            ));
+            result?;
+            return self.remaining().map(|_| ());
         }
     }
 
-    fn acquire(&mut self, frame: &mut Frame, hz: u32, pairs: usize) -> Result<(), Error> {
+    fn acquire(
+        &mut self,
+        scope: &Capabilities,
+        frame: &mut Frame,
+        hz: u32,
+        pairs: usize,
+    ) -> Result<(), Error> {
         self.command("scope start", &value(DEVICE, 0x12, 0))?;
         for channel in 1..=2 {
             frame.enabled = channel;
             self.command("channel enable", &value(channel, 1, 0))?;
         }
         let [a, b, c, d] = hz.to_be_bytes();
-        self.command("sample rate", &[2, DEVICE, 8, 0, 0, 0, 4, a, b, c, d])?;
+        self.checked_command(
+            "sample rate",
+            &[2, DEVICE, 8, 0, 0, 0, 4, a, b, c, d],
+            Some(scope),
+        )?;
         for (command, [hi, lo]) in [(6, profile::WIDE_GAIN), (4, profile::FINE_GAIN)] {
             for channel in 1..=2 {
                 self.command("input gain", &[2, channel, command, 0, 0, 0, 2, hi, lo])?;
@@ -162,6 +219,76 @@ impl<T: SampleTransport> Exchange<'_, T> {
 mod tests {
     use super::*;
 
+    struct Reply(Vec<u8>, std::cell::RefCell<String>);
+
+    impl Transport for Reply {
+        fn read(&mut self, data: &mut [u8], _: Duration) -> Result<usize, Error> {
+            data[..self.0.len()].copy_from_slice(&self.0);
+            Ok(self.0.len())
+        }
+        fn write(&mut self, _: &[u8], _: Duration) -> Result<usize, Error> {
+            panic!("unexpected write");
+        }
+    }
+
+    impl SampleTransport for Reply {
+        fn samples(&mut self, _: &mut [u8], _: Duration) -> Result<usize, Error> {
+            panic!("unexpected samples");
+        }
+        fn diagnostic(&self, message: std::fmt::Arguments<'_>) {
+            self.1.borrow_mut().push_str(&message.to_string());
+        }
+    }
+
+    #[test]
+    fn only_exact_rate_request_and_profile_admit_observed_status() {
+        let mut scope = Capabilities {
+            model: "ISDS205C(1.1)".into(),
+            channels: 2,
+            advertised_hz: vec![1_000_000],
+        };
+        let rate = [2, 255, 8, 0, 0, 0, 4, 0, 15, 66, 64];
+        let check = |request: &[u8], scope: &Capabilities, bytes: &[u8]| {
+            let mut port = Reply(bytes.to_vec(), Default::default());
+            let mut exchange = Exchange {
+                port: &mut port,
+                deadline: deadline(),
+            };
+            let result = exchange.ack("sample rate", request, Some(scope));
+            let diagnostic = port.1.into_inner();
+            println!("{diagnostic}");
+            (result, diagnostic)
+        };
+        for (status, expected) in [(1, "ordinary"), (16, "provisional"), (17, "rejected")] {
+            let (result, line) = check(&rate, &scope, &[2, 255, 8, status]);
+            assert_eq!(result.is_ok(), status != 17);
+            assert_eq!(
+                line,
+                format!(
+                    "sample rate expected=[02, ff, 08] length=4 matched status={status:02x} {expected}"
+                )
+            );
+        }
+        for i in 3..rate.len() {
+            let mut wrong = rate;
+            wrong[i] ^= 1;
+            assert_eq!(check(&wrong, &scope, &[2, 255, 8, 16]).0, Err(Error::Ack));
+        }
+        for bytes in [&b"PRIVATE"[..], b"PRIV", b"P"] {
+            let (result, line) = check(&rate, &scope, bytes);
+            assert_eq!(result, Err(Error::Ack));
+            assert!(line.contains(&format!("length={}", bytes.len())));
+            assert!(!line.contains("PRIV") && !line.contains("50") && !line.contains("status="));
+            if bytes.len() == 4 {
+                for field in ["type", "target", "command"] {
+                    assert!(line.contains(&format!("mismatch={field}")));
+                }
+            }
+        }
+        scope.model = "different".into();
+        assert_eq!(check(&rate, &scope, &[2, 255, 8, 16]).0, Err(Error::Ack));
+    }
+
     struct Heartbeats(usize);
 
     impl Transport for Heartbeats {
@@ -192,7 +319,10 @@ mod tests {
             port: &mut port,
             deadline: Instant::now() + Duration::from_millis(25),
         };
-        assert_eq!(exchange.ack([2, 255, 18, 1]), Err(Error::Timeout));
+        assert_eq!(
+            exchange.ack("start", &[2, 255, 18], None),
+            Err(Error::Timeout)
+        );
         assert!(port.0 > 0);
     }
 }

@@ -64,7 +64,10 @@ These illustrative rows use zero-based indices and unsigned ADC codes (0–255).
 Host elapsed microseconds cover setup through data receipt, excluding identification, shutdown and printing.
 Capture creates no recording; shell redirection saves output explicitly.
 Check exit status before using redirected data because output errors can leave a partial file.
-`ISDS_USB_TRACE=1` adds phase and byte counts on stderr.
+`ISDS_USB_TRACE=1` adds phases, byte counts and command reply diagnostics on stderr.
+Matching scope replies show the command header and hexadecimal status; malformed replies expose only length or mismatched field names.
+For the 205C(1.1) revision `0x08` and this exact 1 MSa/s request only, the driver provisionally continues on status `0x10` as well as the usual `0x01`.
+The effective sampling rate and the meaning of `0x10` remain unconfirmed by the reply alone.
 Transfer budgets are five seconds each for identification and acquisition, plus two seconds for cleanup; OS interface release is separate.
 On timeout or failed shutdown, preserve the trace and check the scope before further work.
 
