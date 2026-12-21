@@ -150,7 +150,7 @@ fn interact(
                 && !view.resuming
                 && !view.pending()
                 && !view.help
-                && view.snapshot.is_some();
+                && view.snapshot().is_some();
             input.targets = std::mem::take(&mut screen.targets);
             console.draw(screen).map_err(terminal::error)?;
             // Slow writes must not earn an immediate catch-up paint.

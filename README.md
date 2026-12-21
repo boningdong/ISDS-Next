@@ -56,6 +56,7 @@ The display uses at most 512 columns by 256 rows and inherits your terminal font
 | `0`             | Center time zero at 50%.                                      |
 | `a`             | Arm Single again.                                             |
 | Space           | Freeze the display or resume at the latest capture.           |
+| PgUp / PgDn     | Inspect older / newer captures in memory.                     |
 | `?` / Esc       | Open help / close help.                                       |
 | `q` or Ctrl-C   | Quit, including from help and the resize prompt.              |
 
@@ -94,7 +95,14 @@ For comparison run `./target/debug/isds measure --simulate --samples 16000 --cha
 
 The [stream](#stream-the-latest-frame) keeps running during freeze.
 The scope takes the newest available frame and skips older ones, without joining frames.
-The worker, pending slot, incoming delivery and display together hold at most 1,024,000 bytes of sample payload, plus metadata and terminal buffers.
+History keeps the last 32 accepted captures in RAM, evicting the oldest first.
+Page Up holds an older capture when available; History shows the position from oldest to newest and `#` identifies the capture.
+Page Down stops at the newest capture (Frozen).
+While inspecting or frozen, incoming deliveries are drained and discarded, so the selection stays stable.
+Space returns to live acquisition; the retained capture remains visible until a new one qualifies.
+History disappears on exit and never writes a recording.
+At two channels × 16,000 samples × 8 bytes, history holds at most 8,192,000 bytes of sample payload, including the selected frame.
+With the worker, pending slot and incoming delivery the total is at most 8,960,000 sample bytes, plus metadata, analysis and terminal buffers.
 The fps counter measures completed live paints over host time, capped at 30 per second independently of simulator sample spacing.
 On a source error the scope exits and reports the failure after cleanup; restart with the same command.
 Quit normally or use SIGINT to let the scope restore the terminal.

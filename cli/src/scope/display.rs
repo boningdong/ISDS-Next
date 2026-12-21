@@ -22,11 +22,19 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
         help(&mut s);
         return s;
     }
-    if let Some(snap) = &v.snapshot {
+    if let Some(snap) = v.snapshot() {
         let id = snap.frame.metadata().id.number;
         s.text(37, 0, DIM, &format!("#{id}"));
     }
-    if v.held {
+    if let Some((index, count)) = v.history_position() {
+        s.button(
+            w - 20,
+            0,
+            TRACE[0],
+            &format!(" History {index}/{count} "),
+            Action::Hold,
+        )
+    } else if v.held {
         s.button(w - 10, 0, TRACE[0], " Frozen ", Action::Hold)
     } else {
         if let Some(rate) = fps.filter(|_| !v.waiting) {
@@ -37,13 +45,15 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
     footer(&mut s, v);
     let wide = w >= 108;
     let (width, bottom) = if wide { (w - 38, h - 1) } else { (w, h - 10) };
-    if let Some(snap) = &v.snapshot {
+    if let Some(snap) = v.snapshot() {
         plot::draw(&mut s, v, snap, width, bottom);
     } else {
         s.text(2, 3, DIM, "Waiting for the first capture")
     }
     let status = if v.held && v.pending() {
         "Pending"
+    } else if v.held && v.history_position().is_some() {
+        "History"
     } else if v.held {
         "Frozen"
     } else if v.waiting {
@@ -51,7 +61,7 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
     } else if v.pending() || v.resuming {
         "Pending"
     } else {
-        match &v.snapshot {
+        match v.snapshot() {
             Some(a) if a.first.is_some() => "Triggered",
             Some(_) => "Auto · Free run",
             None => "Armed",
@@ -199,8 +209,8 @@ fn arm(s: &mut Screen, v: &View, x: usize, y: usize) {
     }
 }
 fn retained(s: &mut Screen, v: &View, x: usize, y: usize) {
-    if let Some(a) = &v.snapshot
-        && (v.pending() || v.waiting)
+    if let Some(a) = v.snapshot()
+        && (v.pending() || v.waiting || v.history_position().is_some())
     {
         let edge = if a.config.edge == isds_acquisition::trigger::Edge::Rising {
             '↑'
@@ -245,7 +255,7 @@ fn channel(s: &mut Screen, v: &View, i: usize, x: usize, y: usize, roomy: bool) 
     s.button(x + 33, row, color, " ↑ ", Action::Move(i, 1));
     let line = controls + 2 + shift;
     s.text(x + 2, line, GRID, "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄");
-    let Some(a) = &v.snapshot else { return };
+    let Some(a) = v.snapshot() else { return };
     let measurement = &a.readings[i];
     let stats = measurement.statistics;
     let (freq, duty) = match measurement.pulse {
@@ -287,8 +297,8 @@ fn help(s: &mut Screen) {
         "←  →  0     Move time zero by 2% or center it",
         "a           Arm Single again",
         "Space       Freeze / resume display; simulation continues",
+        "PgUp PgDn   Inspect older / newer captures; Space returns live",
         "q  Ctrl-C   Quit",
-        "",
         "Drag ▼ horizontally or T vertically. Click % to center.",
         "While frozen, rate and trigger changes wait for resume or arm.",
         "Shown: retained capture settings. Blank span: no samples.",

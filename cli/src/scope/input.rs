@@ -143,7 +143,7 @@ impl View {
             Action::Center => self.percent = 50,
             Action::Arm if self.config.mode == Mode::Single => self.resume(),
             Action::Hold if self.held => self.resume(),
-            Action::Hold if self.snapshot.is_some() => self.held = true,
+            Action::Hold if self.snapshot().is_some() => self.held = true,
             _ => {}
         }
     }
@@ -187,6 +187,8 @@ impl View {
             Char('?') => self.help = !self.help,
             Esc => self.help = false,
             _ if self.help => {}
+            PageUp => self.browse(-1),
+            PageDown => self.browse(1),
             Char('1') => self.target = 0,
             Char('2') => self.target = 1,
             Up => self.apply(Action::Move(i, 1)),

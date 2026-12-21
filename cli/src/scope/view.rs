@@ -4,6 +4,9 @@ use isds_acquisition::{
     trigger::{Config, Decision, Edge, Event, Mode, Trigger},
 };
 use isds_analysis::{Clipping, Measurement, measure};
+use std::collections::VecDeque;
+
+const HISTORY_LIMIT: usize = 32;
 
 const TRIGGER: Config = Config {
     mode: Mode::Auto,
@@ -110,7 +113,8 @@ impl Lane {
 }
 
 pub struct View {
-    pub snapshot: Option<Snapshot>,
+    history: VecDeque<Snapshot>,
+    selected: usize,
     pub target: usize,
     pub lanes: [Lane; 2],
     pub time: usize,
@@ -129,7 +133,8 @@ pub struct View {
 impl View {
     pub fn new(rates: &[u32]) -> Self {
         Self {
-            snapshot: None,
+            history: VecDeque::with_capacity(HISTORY_LIMIT),
+            selected: 0,
             target: 0,
             lanes: std::array::from_fn(|_| Lane {
                 scale: 1,
@@ -151,6 +156,22 @@ impl View {
     pub fn time_us(&self) -> usize {
         TIMES_US[self.time]
     }
+    pub fn snapshot(&self) -> Option<&Snapshot> {
+        self.history.get(self.selected)
+    }
+    pub fn history_position(&self) -> Option<(usize, usize)> {
+        let position = self.selected + 1;
+        (position < self.history.len()).then_some((position, self.history.len()))
+    }
+    pub fn browse(&mut self, step: isize) {
+        let next = self.selected.saturating_add_signed(step);
+        if next != self.selected && next < self.history.len() {
+            self.selected = next;
+            self.held = true;
+            self.waiting = false;
+            self.resuming = false;
+        }
+    }
     pub fn resume(&mut self) {
         self.held = false;
         self.waiting = false;
@@ -159,8 +180,7 @@ impl View {
         self.detector.arm_single();
     }
     pub fn pending(&self) -> bool {
-        self.snapshot
-            .as_ref()
+        self.snapshot()
             .is_some_and(|s| s.settings != self.settings || s.config != self.config)
     }
     pub fn deliver(&mut self, delivery: Delivery) -> Result<(), Failure> {
@@ -181,12 +201,12 @@ impl View {
             Decision::Triggered(hit) => Some(hit),
             Decision::FreeRun => None,
         };
-        self.snapshot = Some(Snapshot::new(
-            delivery.frame,
-            self.config,
-            hit,
-            &self.detector,
-        )?);
+        let snapshot = Snapshot::new(delivery.frame, self.config, hit, &self.detector)?;
+        if self.history.len() == HISTORY_LIMIT {
+            self.history.pop_front();
+        }
+        self.selected = self.history.len();
+        self.history.push_back(snapshot);
         self.waiting = false;
         self.held = self.config.mode == Mode::Single;
         Ok(())

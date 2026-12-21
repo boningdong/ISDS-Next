@@ -161,6 +161,100 @@ fn steps(number: u64, edges: &[usize]) -> Frame {
 }
 
 #[test]
+fn history_evicts_oldest_and_holds_only_accepted_captures() {
+    use KeyCode::{PageDown, PageUp};
+    let mut v = View::default();
+    for n in 1..=65 {
+        if n <= 2 {
+            key(&mut v, PageUp);
+            key(&mut v, PageDown);
+            assert!(!v.held);
+        }
+        v.accept(steps(n, &[8000 + n as usize])).unwrap();
+    }
+    chars(&mut v, "g");
+    v.accept(steps(66, &[])).unwrap();
+    assert!(v.waiting);
+    let mut bytes = 0;
+    for n in (34..=65).rev() {
+        let a = v.snapshot().unwrap();
+        assert_eq!(a.event.unwrap().index, 8000 + n as usize);
+        assert_eq!(a.frame.metadata().id.number, n);
+        for ch in a.frame.channels() {
+            let Samples::Volts(values) = &ch.samples else {
+                panic!()
+            };
+            bytes += values.capacity() * size_of::<f64>();
+        }
+        key(&mut v, PageUp);
+    }
+    assert_eq!(bytes, 8_192_000);
+    assert_eq!(v.history_position(), Some((1, 32)));
+    assert_eq!(v.snapshot().unwrap().frame.metadata().id.number, 34);
+    for _ in 0..33 {
+        key(&mut v, PageDown)
+    }
+    assert!(v.held);
+    assert_eq!(v.snapshot().unwrap().frame.metadata().id.number, 65);
+    chars(&mut v, " ");
+    v.deliver(Delivery {
+        frame: steps(80, &[42]),
+        skipped: 13,
+    })
+    .unwrap();
+    key(&mut v, PageUp);
+    assert_eq!(v.snapshot().unwrap().frame.metadata().id.number, 65);
+    assert_eq!(v.history_position(), Some((31, 32)));
+    assert!(View::default().snapshot().is_none());
+}
+
+#[test]
+fn mixed_history_preserves_readings_and_trigger_until_fresh_single_hit() {
+    let mut v = View::default();
+    v.accept(fixture()).unwrap();
+    let original = display::render(&v, (120, 30), None);
+    chars(&mut v, "fst]");
+    let f = steps(2, &[8500]);
+    let mut meta = f.metadata().clone();
+    meta.applied = Some(v.settings);
+    meta.requested = v.settings;
+    v.accept(Frame::new(meta, f.channels().to_vec()).unwrap())
+        .unwrap();
+    assert!(v.snapshot().unwrap().readings[0].statistics.mean < 0.01);
+    key(&mut v, KeyCode::PageUp);
+    chars(&mut v, "]");
+    let held = display::render(&v, (120, 30), Some(28.));
+    for expected in [
+        "History 1/2",
+        "#1 ",
+        "1.32 V",
+        "Shown: 1 MSa/s CH1↑ 1.65 V",
+        "Pending",
+    ] {
+        assert!(text(&held).contains(expected));
+    }
+    assert!(!text(&held).contains("fps"));
+    for (i, c) in original.cells.iter().enumerate() {
+        if ('\u{2800}'..='\u{28ff}').contains(&c.ch) {
+            assert_eq!(held.cells[i].ch, c.ch)
+        }
+    }
+    v.accept(steps(3, &[])).unwrap();
+    assert!(held.cells == display::render(&v, (120, 30), None).cells);
+    chars(&mut v, "ffffst[[gg");
+    v.accept(steps(4, &[])).unwrap();
+    assert!(v.waiting && !v.held);
+    assert_eq!(v.snapshot().unwrap().event.unwrap().index, 8000);
+    v.accept(steps(5, &[45])).unwrap();
+    assert!(v.held && v.history_position().is_none());
+    assert_eq!(v.snapshot().unwrap().frame.metadata().id.number, 5);
+    key(&mut v, KeyCode::PageUp);
+    chars(&mut v, "a");
+    v.accept(steps(6, &[60])).unwrap();
+    assert_eq!(v.snapshot().unwrap().event.unwrap().index, 60);
+}
+
+#[test]
 fn first_hit_and_displayed_zero_follow_distinct_search_origins() {
     for (source, edge) in [(1, Edge::Rising), (2, Edge::Falling)] {
         for (edges, first, zero) in [
@@ -172,7 +266,7 @@ fn first_hit_and_displayed_zero_follow_distinct_search_origins() {
             v.config.source = source;
             v.config.edge = edge;
             v.accept(steps(1, &edges)).unwrap();
-            let a = v.snapshot.unwrap();
+            let a = v.snapshot().unwrap();
             assert_eq!(a.first, Some(first));
             assert_eq!(a.event.unwrap().index, zero);
         }
@@ -182,7 +276,7 @@ fn first_hit_and_displayed_zero_follow_distinct_search_origins() {
         v.config.source = source;
         v.config.edge = edge;
         v.accept(fixture()).unwrap();
-        let a = v.snapshot.unwrap();
+        let a = v.snapshot().unwrap();
         let Samples::Volts(samples) = &a.frame.channels()[source as usize - 1].samples else {
             panic!()
         };
@@ -199,7 +293,7 @@ fn misses_rearm_and_pending_settings_preserve_snapshot_identity() {
         v.config.mode = mode;
         v.accept(steps(1, &[])).unwrap();
         assert_eq!(v.waiting, mode != Mode::Auto);
-        assert_eq!(v.snapshot.is_some(), mode == Mode::Auto);
+        assert_eq!(v.snapshot().is_some(), mode == Mode::Auto);
         v.accept(steps(2, &[4])).unwrap();
         assert_eq!(v.held, mode == Mode::Single);
         if mode == Mode::Single {
@@ -214,11 +308,11 @@ fn misses_rearm_and_pending_settings_preserve_snapshot_identity() {
         }
         v.accept(steps(4, &[])).unwrap();
         let id = if mode == Mode::Auto { 4 } else { 2 };
-        for m in &v.snapshot.as_ref().unwrap().readings {
+        for m in &v.snapshot().unwrap().readings {
             assert_eq!(m.capture.number, id)
         }
         v.accept(steps(5, &[7])).unwrap();
-        assert_eq!(v.snapshot.as_ref().unwrap().readings[0].capture.number, 5);
+        assert_eq!(v.snapshot().unwrap().readings[0].capture.number, 5);
         chars(&mut v, "g");
         assert!(!v.held);
     }
@@ -245,7 +339,7 @@ fn malformed_or_stale_deliveries_cannot_replace_the_display() {
                 .code,
             "invalid_frame"
         );
-        assert_eq!(v.snapshot.as_ref().unwrap().readings[0].capture.number, 1)
+        assert_eq!(v.snapshot().unwrap().readings[0].capture.number, 1)
     }
 }
 
@@ -259,7 +353,7 @@ fn every_rate_and_span_keeps_both_lanes_on_the_same_partial_window() {
         sim.configure(v.settings).unwrap();
         v.accept(sim.pull().unwrap()).unwrap();
         if rate == 48 {
-            let a = v.snapshot.as_ref().unwrap();
+            let a = v.snapshot().unwrap();
             assert!(a.first.is_none() && a.readings.iter().all(|r| r.pulse.is_err()));
             sim.pull().unwrap();
             v.deliver(Delivery {
@@ -267,7 +361,7 @@ fn every_rate_and_span_keeps_both_lanes_on_the_same_partial_window() {
                 skipped: 1,
             })
             .unwrap();
-            assert_eq!(v.snapshot.as_ref().unwrap().first, Some(6400));
+            assert_eq!(v.snapshot().unwrap().first, Some(6400));
         }
         for (index, span) in [500, 1000, 2000, 5000, 10000].into_iter().enumerate() {
             v.time = index;
@@ -281,7 +375,7 @@ fn every_rate_and_span_keeps_both_lanes_on_the_same_partial_window() {
                 );
                 let n = span * rate as usize;
                 let before = n * percent as usize / 100;
-                let zero = v.snapshot.as_ref().unwrap().event.unwrap().index;
+                let zero = v.snapshot().unwrap().event.unwrap().index;
                 let partial = before > zero || n - before >= 16000 - zero;
                 assert_eq!(text(&s).contains("partial"), partial);
                 for x in 0..67 {

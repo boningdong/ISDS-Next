@@ -40,7 +40,7 @@ fn scope_rejects_ambiguous_sources_before_any_device_operation() {
 fn centered_trigger_and_readings_match_the_full_pwm_and_rc_frame() {
     let mut v = View::default();
     v.accept(fixture()).unwrap();
-    let snapshot = v.snapshot.as_ref().unwrap();
+    let snapshot = v.snapshot().unwrap();
     let event = snapshot.event.unwrap();
     assert_eq!(event.index, 8000);
     let [pwm, rc] = &snapshot.readings;
