@@ -37,6 +37,64 @@ impl Drop for Directory {
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
 #[test]
+fn raw_failure_aborts_the_interval_and_new_session_preserves_existing_files() {
+    use isds_device::{DeviceSource, RawCapture, UnverifiedInputs};
+    let dir = Directory::new();
+    let recorder = Recorder::default();
+    let mut library = Library::default();
+    for session in 1..=3 {
+        let mut calls = 0;
+        let (device, errors) = DeviceSource::new(session, move |settings| {
+            calls += 1;
+            let mut adc_codes = [3, 25].repeat(16384);
+            if session == 1 && calls == 2 {
+                adc_codes.pop();
+            }
+            Ok(RawCapture {
+                settings,
+                adc_codes,
+                elapsed: Duration::from_millis(3),
+                unverified_inputs: UnverifiedInputs {
+                    requested_gain: "wide",
+                    requested_coupling: "DC",
+                },
+            })
+        });
+        let settings = device.settings();
+        let mut source = recorder.wrap(device);
+        source.start(settings).unwrap();
+        let path = dir.arm(&recorder, &mut library, session);
+        let first = source.pull().unwrap();
+        if session == 1 {
+            assert!(source.pull().is_err());
+            assert!(errors.try_recv().is_ok());
+            assert_eq!(
+                library.close(&recorder, false, &RUNNING).unwrap_err().code,
+                "recording_incomplete"
+            );
+            assert!(!path.exists());
+        } else {
+            source.stop().unwrap();
+            if session == 2 {
+                fs::write(&path, b"existing").unwrap();
+                assert_eq!(
+                    library.close(&recorder, true, &RUNNING).unwrap_err().code,
+                    "recording_exists"
+                );
+                assert_eq!(fs::read(&path).unwrap(), b"existing");
+            } else {
+                library.close(&recorder, true, &RUNNING).unwrap();
+                let mut reader = Reader::open(fs::File::open(path).unwrap()).unwrap();
+                assert_eq!(reader.next_frame().unwrap(), Some(first));
+                assert_eq!(reader.next_frame().unwrap(), None);
+            }
+        }
+        assert_eq!(library.saved.len(), usize::from(session == 3));
+    }
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 2);
+}
+
+#[test]
 fn append_failure_keeps_search_modal_and_invalidates_painted_stop() {
     use crate::scope::{
         display,

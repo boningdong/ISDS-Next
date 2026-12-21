@@ -5,6 +5,8 @@ pub struct Palette {
     pub replay: bool,
     pub failed: bool,
     ready: bool,
+    adjustable: bool,
+    indexed: bool,
     offline: bool,
     playing: bool,
     recording: bool,
@@ -23,6 +25,8 @@ impl Palette {
             playing: view.player.as_ref().is_some_and(|p| p.transport.playing()),
             failed: false,
             ready: view.snapshot().is_some(),
+            adjustable: view.adjustable(),
+            indexed: view.indexed(),
             query: String::new(),
             selected: 0,
         }
@@ -70,13 +74,13 @@ impl Palette {
         ]
         .into_iter()
         .filter(|(_, _, action)| match action {
-            Action::Span(_) => self.tab == Tab::Spectrum,
+            Action::Span(_) => !self.indexed && self.tab == Tab::Spectrum,
             Action::Hold | Action::NextView => true,
             Action::Play(_) => self.ready,
             Action::Return => self.replay && !self.offline,
             Action::Record => !self.replay,
-            Action::Edge | Action::Level(_) => !self.replay && self.tab == Tab::Scope,
-            Action::Rate => !self.replay && !self.recording && self.tab != Tab::Recordings,
+            Action::Edge | Action::Level(_) => self.adjustable && self.tab == Tab::Scope,
+            Action::Rate => self.adjustable && !self.recording && self.tab != Tab::Recordings,
             Action::Target(_) => self.tab != Tab::Recordings,
             _ => self.tab == Tab::Scope,
         })

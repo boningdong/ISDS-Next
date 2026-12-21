@@ -11,7 +11,7 @@ The aim is to add future oscilloscopes, including other brands, without rewritin
 ## Run the standalone CLI offline
 
 Follow the [macOS build instructions](#identify-on-apple-silicon-macos), then run these commands from the workspace root.
-Keep `--simulate` on live commands for offline use: omitting it selects the device and never falls back to simulation, except that `scope` requires `--simulate` or `--input PATH`.
+Keep `--simulate` on live commands for offline use: omitting it selects the device and never falls back to simulation, except that `scope` requires an explicit source.
 The [replay command](#replay-a-recording-offline) reads only a file and takes no `--simulate` flag.
 
 ```sh
@@ -35,7 +35,8 @@ After `cargo build --workspace --locked`, run this in a UTF-8 terminal with inte
 ./target/debug/isds scope --simulate
 ```
 
-The interactive command requires either `--simulate` or [offline playback](#play-a-recording-in-the-terminal) and never opens a device.
+Choose exactly one: `--simulate`, [offline playback](#play-a-recording-in-the-terminal) with `--input PATH`, or [raw device input](#raw-device-input) with `--device`.
+Only the last selection attempts hardware access.
 Viewing alone writes no files.
 Use a true-color terminal with a font or fallback supporting Braille dots, arrows and box drawing.
 Crossterm honors `NO_COLOR`; remove it from the environment to see the amber CH1 and cyan CH2 traces.
@@ -136,6 +137,29 @@ Empty intervals and failed writes are reported; see Recordings for details and r
 An outstanding recording error is reported on exit.
 Once finish starts, check the actual destination: even a staging cleanup error can follow [successful publication](docs/recording.md#publishing-a-file).
 
+#### Raw device input
+
+**Physical testing is suspended after a shutdown timeout.**
+The explicit `scope --device` selection is experimental; integration checks use injected captures only.
+The process holds one exclusive owner across pulls, including while frozen or replaying a saved clip.
+Each pull opens the port, requests both channels at 1 MSa/s with 16,384 retained samples each, then attempts shutdown and release.
+The first failure ends the session without retry or fallback.
+Exit waits for any synchronous transfer and cleanup, which can delay terminal restoration.
+On failure preserve the diagnostic and pause for an operator to check device state before further use.
+
+The Device header distinguishes live raw input from Simulated and Replay.
+`Req` shows the requested rate in Hz; fps counts completed live paints.
+The applied rate, gain, coupling, absolute sample index and continuity are unconfirmed.
+Host elapsed time measures acquisition work, not sample spacing.
+The plot uses zero-based indices within each capture and a fixed ADC scale.
+Use `=`/`-` for samples per division, ←/→ to move the midpoint, `1`/`2` for channel focus and ↑/↓ for position.
+`C` shows A and B indices and signed B minus A in codes for the selected channel.
+`Tab` switches cursors and Shift arrows move the active one.
+Peak-to-peak and mean use both complete channel buffers independently.
+Rate changes, calibrated voltage, pulse timing, triggering and FFT are unavailable.
+Layouts, overlay, freeze, history and explicit recording work as above.
+The 32-capture history holds at most 1,048,576 raw sample bytes, excluding the worker, delivery slot, replay, metadata, analysis and screen buffers.
+
 #### Play a recording in the terminal
 
 After Stop, press Enter on the selected file in Recordings or click Replay in Scope.
@@ -151,22 +175,22 @@ Playback stops on the last frame; Space there starts again at the first.
 This is a viewing cadence independent of the sampling clock.
 In Scope or Spectrum use PgUp/PgDn for one step or Home/End for the first/last frame.
 Click or drag Frame in Scope to seek.
-The midpoint is time zero; drag ▼ or press ←/→ to reposition it, `0` to center.
-The plot locates each sample by its time relative to that midpoint, even when the visible span covers a fraction of a sample interval.
+Drag ▼ or press ←/→ to reposition the midpoint, `0` to center.
+For voltage frames the plot locates each sample by its time relative to that midpoint, even when the visible span covers a fraction of a sample interval.
 For cursor readouts, the cursor and origin positions round separately to the nearest sample slot, with ties rounded up.
 Shift arrows move cursors independently.
 Rate and trigger settings are read-only during replay.
-In a simulator session `R` returns to live Scope and resumes with the live trigger settings.
+In a live session `R` returns to the original source and resumes with its live settings.
 Offline sessions have no live source or recording controls.
 Press `q` to quit, including during validation.
 
 Readings and Spectrum use the entire selected frame.
-ADC codes have a fixed scale and no voltage FFT.
-`Hz?` means the time axis uses the requested rate as a nominal scale; the clock is unconfirmed.
+ADC frames use the same sample-index axes and code cursors as [raw device input](#raw-device-input), regardless of the requested rate.
+On voltage frames `Hz?` means the time axis uses the requested rate as a nominal scale; the clock is unconfirmed.
 The preceding boundary is separate from gaps or unknown continuity within a frame.
 Unavailable measurements show a dash; recorded frames are never joined.
 The [seek index](docs/recording.md) uses at most 512 KiB.
-Playback retains one selected frame and its analysis in addition to bounded decoder, temporary render and FFT storage and any existing simulator history.
+Playback retains one selected frame and its analysis in addition to bounded decoder, temporary render and FFT storage and any existing live history.
 Validation and long seeks yield between batches of records; a blocked local read can delay exit.
 
 #### Read the simulated display
@@ -211,13 +235,21 @@ History disappears on exit and never writes a recording.
 At two channels × 16,000 samples × 8 bytes, history holds at most 8,192,000 bytes of sample payload, including the selected frame.
 With the worker, pending slot and incoming delivery the total is at most 8,960,000 sample bytes, plus metadata, analysis and terminal buffers.
 The fps counter measures completed live paints over host time, capped at 30 per second independently of simulator sample spacing.
-On a source error the scope exits and reports the failure after cleanup; restart with the same command.
+On a source error the scope exits and reports the failure after cleanup.
 Quit normally or use SIGINT to let the scope restore the terminal.
 Forced termination or loss of the terminal can prevent restoration.
 
 For terminal integration tests, `cargo test --release --locked -p isds --bin isds --no-run` prints the test executable path.
 Run that executable with `--ignored --exact scope::tests::pty::exercise --nocapture` on a disposable pseudo-terminal, with stderr captured separately.
 Set `ISDS_PTY_CASE` to `setup`, `mouse_setup`, `mouse_cleanup`, `start`, `configure`, `read`, `record_read`, `draw`, `spectrum_draw`, `unwind`, `disconnect`, `held`, `stop` or `cost`.
+The same **test executable** has an injected owner for raw cases; never substitute the production binary.
+Use an empty temporary directory for each run.
+`raw_cost` uses the cost sequence below; `raw_quit`, `raw_sim` and `raw_resize` end with `q`.
+For `raw_ctrl` and `raw_sig` freeze then interrupt with Ctrl-C or SIGINT.
+`raw_busy`, `raw_missing`, `raw_file`, `raw_read` and `raw_draw` fail without input; run `raw_redirect` with redirected streams instead of a terminal.
+`raw_record` and `raw_finish` accept `R` to start, then `R` to finish or `q` to save and quit; interrupt during `raw_abort`.
+`raw_fail`, `raw_hold_fail` and `raw_replay_fail` disconnect on pull 50 and report a stop timeout.
+Start recording, freeze, or record a short clip and open it before that pull, respectively.
 For `record_read` use an empty temporary working directory and send `R` after startup, before the read fault at 600 ms.
 For `spectrum_draw`, send `v` after startup to inject a failure drawing Spectrum.
 For `held` send `C` and Page Up after several paints, before the injected disconnect at pull 40; verify History and the cursor row appear before failure.
@@ -612,7 +644,6 @@ Voltage accuracy and sample continuity still need verification against a known s
 
 ## Planned interfaces
 
-- Interactive terminal: device input and playback.
 - Android: standalone operation through USB host mode, with layouts for phones and foldables.
 - Automation: shared access to the current session, with one controller at a time.
 

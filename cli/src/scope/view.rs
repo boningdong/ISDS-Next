@@ -16,6 +16,7 @@ const TRIGGER: Config = Config {
     hysteresis_v: 0.,
 };
 pub const TIMES_US: [usize; 5] = [50, 100, 200, 500, 1000];
+const SAMPLE_STEPS: [usize; TIMES_US.len()] = [10, 50, 200, 800, 2000];
 pub const SCALES: [f64; 4] = [0.5, 1., 2., 5.];
 
 pub struct Snapshot {
@@ -35,6 +36,12 @@ fn trigger_error(error: isds_acquisition::trigger::Error) -> Failure {
 }
 
 impl Snapshot {
+    pub fn indexed(&self) -> bool {
+        self.frame
+            .channels()
+            .iter()
+            .any(|c| matches!(c.samples, Samples::AdcCodes(_)))
+    }
     pub fn recorded(frame: Frame) -> Self {
         let meta = frame.metadata();
         let settings = meta.applied.unwrap_or(meta.requested);
@@ -186,6 +193,7 @@ pub enum Tab {
 pub const SPANS_KHZ: [usize; 3] = [10, 25, 50];
 
 pub struct View {
+    pub device: bool,
     pub player: Option<super::playback::Player>,
     pub offline: bool,
     pub library: super::recording::Library,
@@ -220,6 +228,7 @@ impl View {
     }
     pub fn new(rates: &[u32]) -> Self {
         Self {
+            device: false,
             player: None,
             offline: false,
             tab: Tab::Scope,
@@ -258,6 +267,16 @@ impl View {
     pub fn time_us(&self) -> usize {
         TIMES_US[self.time]
     }
+    pub fn samples_per_div(&self) -> usize {
+        SAMPLE_STEPS[self.time]
+    }
+    pub fn adjustable(&self) -> bool {
+        !self.device && self.player.is_none()
+    }
+    pub fn indexed(&self) -> bool {
+        self.snapshot()
+            .map_or(self.device && self.player.is_none(), Snapshot::indexed)
+    }
     pub fn snapshot(&self) -> Option<&Snapshot> {
         if let Some(p) = &self.player {
             return p.snapshot.as_ref();
@@ -266,10 +285,15 @@ impl View {
     }
     pub fn raw(&self, lane: usize) -> bool {
         self.snapshot()
-            .is_some_and(|s| matches!(s.samples(lane), Samples::AdcCodes(_)))
+            .map_or(self.device && self.player.is_none(), |s| {
+                matches!(s.samples(lane), Samples::AdcCodes(_))
+            })
     }
     pub fn spectra(&self) -> Option<&super::spectrum::Channels> {
         let snapshot = self.snapshot()?;
+        if snapshot.indexed() {
+            return None;
+        }
         Some(
             self.spectra
                 .get_or_init(|| super::spectrum::analyze(snapshot)),
@@ -309,6 +333,11 @@ impl View {
         if self.held {
             return Ok(());
         }
+        if self.device {
+            self.resuming = false;
+            self.retain(Snapshot::recorded(delivery.frame));
+            return Ok(());
+        }
         Snapshot::validate(&delivery.frame, self.settings)?;
         self.resuming = false;
         self.detector
@@ -324,14 +353,17 @@ impl View {
             Decision::FreeRun => None,
         };
         let snapshot = Snapshot::new(delivery.frame, self.config, hit, &self.detector)?;
+        self.retain(snapshot);
+        self.held = self.config.mode == Mode::Single;
+        Ok(())
+    }
+    fn retain(&mut self, snapshot: Snapshot) {
         if self.history.len() == HISTORY_LIMIT {
             self.history.pop_front();
         }
         self.select(self.history.len());
         self.history.push_back(snapshot);
         self.waiting = false;
-        self.held = self.config.mode == Mode::Single;
-        Ok(())
     }
     #[cfg(test)]
     pub fn accept(&mut self, frame: Frame) -> Result<(), Failure> {

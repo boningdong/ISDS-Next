@@ -26,9 +26,13 @@ fn run(
     identify: impl FnOnce() -> Result<Capabilities, Error>,
     capture: impl FnOnce(CaptureSettings) -> Result<RawCapture, Error>,
 ) -> Response {
-    dispatch(args, identify, capture, |_, _| {
-        panic!("unexpected recording")
-    })
+    dispatch(
+        args,
+        identify,
+        capture,
+        |_, _| panic!("unexpected recording"),
+        || panic!("unexpected device owner"),
+    )
 }
 
 fn dispatch(
@@ -36,12 +40,15 @@ fn dispatch(
     identify: impl FnOnce() -> Result<Capabilities, Error>,
     capture: impl FnOnce(CaptureSettings) -> Result<RawCapture, Error>,
     record: impl FnOnce(arguments::Request, Backend) -> Result<Output, Failure>,
+    owner: impl FnOnce() -> Result<scope::Capture, Error>,
 ) -> Response {
     let context = Context::inspect(args);
     let result = context
         .parse(args)
         .and_then(|request| match (request.command, context.source) {
-            (arguments::Command::Scope, _) => scope::execute(request.input),
+            (arguments::Command::Scope, Some(source)) => {
+                scope::execute(source, request.input, owner)
+            }
             (arguments::Command::Record, Some(source)) => record(request, source),
             _ => operation::execute(request, context.source, identify, capture),
         })
@@ -95,6 +102,10 @@ fn main() -> ExitCode {
             isds_device::identify,
             isds_device::capture,
             record::execute,
+            || {
+                let mut owner = isds_device::CaptureOwner::acquire()?;
+                Ok(Box::new(move |settings| owner.capture(settings)))
+            },
         ),
         std::io::stdout().lock(),
         std::io::stderr(),

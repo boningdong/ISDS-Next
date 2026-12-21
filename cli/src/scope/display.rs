@@ -9,6 +9,20 @@ use isds_acquisition::trigger::Mode;
 pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
     let mut s = Screen::new(size);
     if !s.usable() {
+        if s.h >= 2 {
+            s.text(
+                0,
+                0,
+                VIOLET,
+                if v.player.is_some() {
+                    "Replay"
+                } else if v.device {
+                    "Device"
+                } else {
+                    "Simulated"
+                },
+            );
+        }
         if v.palette.is_some() {
             s.text(
                 0,
@@ -91,7 +105,12 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
         }
         w
     } else {
-        s.text(source, 0, VIOLET, "Simulated");
+        s.text(
+            source,
+            0,
+            VIOLET,
+            if v.device { "Device" } else { "Simulated" },
+        );
         library::button(&mut s, &v.library)
     };
     if v.help {
@@ -201,7 +220,12 @@ fn scope(s: &mut Screen, v: &View) {
             }
         }
         if v.cursors.visible {
-            plot::cursor_bar(s, v, bottom - 1, plot::window(v, snap).difference(v, snap));
+            let window = plot::window(v, snap);
+            if snap.indexed() {
+                window.code_cursors(s, v, snap, bottom - 1);
+            } else {
+                plot::cursor_bar(s, v, bottom - 1, window.difference(v, snap));
+            }
         }
         if let Some(p) = &v.player {
             let left = if v.cursors.visible { 43 } else { 8 };
@@ -225,7 +249,7 @@ fn scope(s: &mut Screen, v: &View) {
         }
     } else {
         s.text(2, origin + 1, DIM, "Waiting for the first capture");
-        if v.cursors.visible {
+        if v.cursors.visible && !v.indexed() {
             plot::cursor_bar(s, v, bottom - 1, None);
         }
     }
@@ -347,10 +371,22 @@ fn rail(s: &mut Screen, v: &View, status: &str) {
     } else {
         start + 4 + gap
     };
-    if v.player.is_some() {
-        s.text(x, y, VIOLET, "Time zero");
+    if !v.adjustable() {
+        s.text(
+            x,
+            y,
+            VIOLET,
+            if v.indexed() {
+                "Sample origin"
+            } else {
+                "Time zero"
+            },
+        );
         origin(s, v, x + 20, y);
         context(s, v, x, y + 2);
+        if v.indexed() {
+            s.text(x, y + 4, DIM, "Raw · no trigger or voltage FFT");
+        }
         return;
     }
     s.text(x, y, VIOLET, "Trigger");
@@ -394,9 +430,18 @@ fn below(s: &mut Screen, v: &View, status: &str, bottom: usize) {
         s.fill(0, y, w, PANEL)
     }
     acquisition(s, v, 1, bottom);
-    if v.player.is_some() {
+    if !v.adjustable() {
         context(s, v, 38, bottom);
-        s.text(1, bottom + 1, VIOLET, "Time zero");
+        s.text(
+            1,
+            bottom + 1,
+            VIOLET,
+            if v.indexed() {
+                "Sample origin"
+            } else {
+                "Time zero"
+            },
+        );
         origin(s, v, 17, bottom + 1);
     } else {
         s.text(38, bottom, VIOLET, "Trigger");
@@ -500,7 +545,18 @@ fn footer(s: &mut Screen, v: &View) {
             TRACE[v.target],
             &format!("1 2 CH{}", v.target + 1),
         );
-        if v.tab == Tab::Spectrum {
+        if v.indexed() {
+            s.text(
+                25,
+                h - 1,
+                TEXT,
+                if v.tab == Tab::Spectrum {
+                    "V View"
+                } else {
+                    "↑↓ Pos  =- Zoom  C Cursors"
+                },
+            );
+        } else if v.tab == Tab::Spectrum {
             s.text(25, h - 1, TEXT, "=− Span   V View   f Rate");
         } else {
             s.text(25, h - 1, TEXT, "↑↓ Pos  =- Time  +_ V/div");
@@ -523,10 +579,23 @@ fn selectors(v: &View) -> [(&'static str, String, Action); 3] {
 fn acquisition(s: &mut Screen, v: &View, x: usize, y: usize) {
     rate(s, v, x, y);
     s.button(x + 15, y, TEXT, " − ", Action::Time(-1));
-    s.text(x + 19, y, DIM, &format!("{} µs/div", v.time_us()));
+    let step = if v.indexed() {
+        format!("{} Sa/div", v.samples_per_div())
+    } else {
+        format!("{} µs/div", v.time_us())
+    };
+    s.text(x + 19, y, DIM, &step);
     s.button(x + 31, y, TEXT, " + ", Action::Time(1));
 }
 pub(super) fn rate(s: &mut Screen, v: &View, x: usize, y: usize) {
+    if v.indexed() {
+        let hz = v
+            .snapshot()
+            .map_or(v.settings, |a| a.frame.metadata().requested)
+            .rate_hz;
+        s.text(x, y, DIM, &format!("Req {hz}Hz"));
+        return;
+    }
     if v.player.is_some()
         && let Some(a) = v.snapshot()
     {
@@ -719,6 +788,36 @@ fn readout(s: &mut Screen, v: &View, i: usize, width: usize, y: usize) {
 fn help(s: &mut Screen, v: &View) {
     let x = (s.w - 68) / 2;
     let y = (s.h - 22) / 2;
+    if v.indexed() {
+        for (row, line) in [
+            "ADC codes · fixed scale. Req = requested rate only.",
+            "No voltage calibration, trigger, pulse timing or FFT.",
+            "Indices start at 0 per frame. Continuity may be unknown.",
+            "1 2 select channel   ↑ ↓ position   L layout   M overlay",
+            "= - samples/div   ← → move midpoint   0 center",
+            "C cursors   Tab switch   Shift ← → move   Δ = B minus A",
+            "V next tab   : commands   PgUp PgDn browse captures",
+            if v.player.is_some() {
+                "Space play/pause   Home End first/last   Drag Frame to seek"
+            } else {
+                "Space freeze/resume   R start/stop recording both channels"
+            },
+            if v.offline {
+                "Offline file only"
+            } else if v.player.is_some() {
+                "R return to live"
+            } else {
+                "Recordings: ↑ ↓ select   Enter replay after Stop"
+            },
+        ]
+        .iter()
+        .enumerate()
+        {
+            s.text(x, y + row, TEXT, line);
+        }
+        s.text(1, s.h - 1, DIM, "Esc Close help   q Quit");
+        return;
+    }
     if v.player.is_some() {
         for (row, line) in [
             "Replay     V switches tabs   Space plays or pauses",

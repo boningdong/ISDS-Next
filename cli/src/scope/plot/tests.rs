@@ -97,3 +97,90 @@ fn fractional_spans_keep_the_midpoint_and_leave_missing_margins_blank() {
     v.cursors.percent = [0, 100];
     assert!(window(&v, &snap).difference(&v, &snap).is_none());
 }
+
+fn raw_edges(n: usize, hz: u32) -> Frame {
+    let snap = pulses(hz, n);
+    let mut meta = snap.frame.metadata().clone();
+    meta.requested = Settings {
+        rate_hz: hz,
+        samples_per_channel: n,
+    };
+    meta.applied = None;
+    meta.id.origin = isds_acquisition::Origin::Device;
+    meta.first_index = None;
+    meta.within = isds_acquisition::Continuity::Unknown;
+    let mut channels = snap.frame.channels().to_vec();
+    for channel in &mut channels {
+        let mut codes = vec![0; n];
+        codes[n / 2 + usize::from(channel.id) * 10] = 255;
+        channel.samples = Samples::AdcCodes(codes);
+    }
+    Frame::new(meta, channels).unwrap()
+}
+
+#[test]
+fn raw_edges_and_cursors_use_indices_even_at_unrelated_requested_rates() {
+    for (n, hz) in [
+        (16_384, 1_000_000),
+        (101, 1_000),
+        (101, 48_000_000),
+        (100, 5_000),
+    ] {
+        let mut v = View::default();
+        v.cursors.visible = true;
+        if n == 16_384 {
+            v.device = true;
+            v.accept(raw_edges(n, hz)).unwrap();
+            v.accept(raw_edges(n, hz)).unwrap();
+        } else {
+            let path =
+                std::env::temp_dir().join(format!("raw-axis-{:x}.isds", getrandom::u64().unwrap()));
+            let mut writer =
+                isds_recording::Writer::begin(std::fs::File::create_new(&path).unwrap()).unwrap();
+            writer.append(&raw_edges(n, hz)).unwrap();
+            writer.finish().unwrap();
+            v.open_offline(path.display().to_string()).unwrap();
+            while v.advance_playback().unwrap() {}
+            std::fs::remove_file(path).unwrap();
+        }
+        for history in [false, true] {
+            if history {
+                if v.offline {
+                    break;
+                }
+                v.browse(-1);
+            }
+            for (zoom, origin, x1, x2, step) in
+                [(0, 50, 49, 56, 10), (0, 30, 36, 43, 10), (1, 30, 31, 33, 2)]
+            {
+                v.time = zoom;
+                v.percent = origin;
+                v.cursors.percent = [origin, origin + step];
+                let snap = v.snapshot().unwrap();
+                let screen = render(&v, snap);
+                for (lane, (row, expected)) in [(4, x1), (18, x2)].into_iter().enumerate() {
+                    let actual = dots(&screen, row..row + 1, lane);
+                    eprintln!(
+                        "n={n} Hz request={hz} history={history} zoom={zoom} origin={origin} CH{} expected={expected} observed={actual:?}",
+                        lane + 1
+                    );
+                    assert!(actual[0].abs_diff(expected) <= 1);
+                }
+                assert_eq!(
+                    window(&v, snap).codes(&v, snap),
+                    Some((n / 2, n / 2 + 10, 255))
+                );
+                if n <= 101 && zoom == 1 {
+                    v.cursors.percent = [0, 100];
+                    assert!(
+                        window(&v, v.snapshot().unwrap())
+                            .codes(&v, v.snapshot().unwrap())
+                            .is_none()
+                    );
+                    let visible = dots(&screen, 4..18, 0);
+                    assert!(*visible.first().unwrap() > 10 && *visible.last().unwrap() < 76);
+                }
+            }
+        }
+    }
+}

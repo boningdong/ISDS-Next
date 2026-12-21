@@ -1,7 +1,7 @@
 use super::{
     cells::*,
     input::Action,
-    view::{Lane, Layout, Snapshot, View},
+    view::{Layout, Snapshot, View},
 };
 use isds_acquisition::{Samples, trigger::Position};
 use isds_analysis::{Clipping, CursorDifference, Input, Reciprocal, cursor_difference};
@@ -29,6 +29,14 @@ struct TimeAxis {
 }
 
 impl TimeAxis {
+    fn samples(zero: usize, intervals: usize, percent: u8) -> Self {
+        let span = intervals as u64 * INTERVAL;
+        Self {
+            zero,
+            span,
+            origin: span / 100 * u64::from(percent),
+        }
+    }
     fn new(zero: usize, span_us: usize, rate_hz: u32, percent: u8) -> Self {
         let scale = span_us as u64 * u64::from(rate_hz);
         Self {
@@ -53,6 +61,21 @@ impl TimeAxis {
 }
 
 impl Window {
+    fn codes(&self, view: &View, snap: &Snapshot) -> Option<(usize, usize, i16)> {
+        let Samples::AdcCodes(codes) = snap.samples(view.target) else {
+            return None;
+        };
+        let [a, b] = view.cursors.percent.map(|p| self.sample(p));
+        let (a, b) = (a?, b?);
+        Some((a, b, i16::from(codes[b]) - i16::from(codes[a])))
+    }
+    pub(super) fn code_cursors(&self, s: &mut Screen, view: &View, snap: &Snapshot, y: usize) {
+        let active = ["A", "B"][view.cursors.active];
+        let value = self
+            .codes(view, snap)
+            .map_or_else(|| "—".into(), |(a, b, d)| format!("A:{a} B:{b} Δ{d:+} ADC"));
+        s.text(1, y, VIOLET, &format!("{active} {value}"));
+    }
     fn sample(&self, percent: u8) -> Option<usize> {
         // The origin and each cursor independently select nearest slots, ties up.
         let nearest = |t: u64| ((t + INTERVAL / 2) / INTERVAL) as usize;
@@ -74,12 +97,16 @@ impl Window {
 pub(super) fn window(view: &View, snap: &Snapshot) -> Window {
     let count = snap.settings.samples_per_channel;
     let zero = snap.event.map_or(count / 2, |event| event.index);
-    let axis = TimeAxis::new(
-        zero,
-        view.time_us() * 10,
-        snap.settings.rate_hz,
-        view.percent,
-    );
+    let axis = if snap.indexed() {
+        TimeAxis::samples(zero, view.samples_per_div() * 10, view.percent)
+    } else {
+        TimeAxis::new(
+            zero,
+            view.time_us() * 10,
+            snap.settings.rate_hz,
+            view.percent,
+        )
+    };
     let mut indices = axis.visible(count);
     if let Some(event) = snap.event {
         // Also respect the detector's source window. Its rounded edge slots
@@ -186,11 +213,12 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
     let percent = usize::from(view.percent);
     let mid = LEFT + ((cols - 1) * percent + 50) / 100;
     let span = view.time_us() * 10;
+    let window = window(view, snap);
     let Window {
-        indices,
-        axis,
+        ref indices,
+        ref axis,
         count,
-    } = window(view, snap);
+    } = window;
     let partial = if axis.origin > axis.zero as u64 * INTERVAL
         || axis.span - axis.origin > (count - 1 - axis.zero) as u64 * INTERVAL
     {
@@ -203,7 +231,11 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
     } else {
         "midpoint"
     };
-    let label = format!("{span} µs{partial} · 0: {zero}");
+    let label = if snap.indexed() {
+        format!("{} Sa{partial}", view.samples_per_div() * 10)
+    } else {
+        format!("{span} µs{partial} · 0: {zero}")
+    };
     let x = if mid > label.chars().count() + 1 {
         1
     } else {
@@ -214,7 +246,7 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
         mid,
         area.origin,
         VIOLET,
-        "▼ 0 s",
+        if snap.indexed() { "▼ mid" } else { "▼ 0 s" },
         Action::Origin {
             left: LEFT,
             last: LEFT + cols - 1,
@@ -223,11 +255,18 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
     for n in (0..=10).step_by(2) {
         let x = LEFT + ((cols - 1) * n + 5) / 10;
         let t = (n as i32 * 10 - percent as i32) * view.time_us() as i32 / 10;
-        let label = format!("{t} µs");
+        let label = if snap.indexed() {
+            let Some(index) = window.sample((n * 10) as u8) else {
+                continue;
+            };
+            index.to_string()
+        } else {
+            format!("{t} µs")
+        };
         s.text(x - label.chars().count() / 2, bottom - 1, DIM, &label);
     }
     let divisions = view.divisions();
-    let source = if view.player.is_some() {
+    let source = if !view.adjustable() {
         view.target
     } else {
         usize::from(view.config.source - 1)
@@ -275,7 +314,7 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
         for row in top..top + height {
             s.put(mid, row, VIOLET, '┊');
         }
-        if view.player.is_none() && i + 1 == usize::from(view.config.source) {
+        if view.adjustable() && i + 1 == usize::from(view.config.source) {
             let last = (height * 4 - 1) as f64;
             let level = lane.fraction(view.config.level_v, divisions) * last;
             let row = top + level.clamp(0., last) as usize / 4;
@@ -306,17 +345,7 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
         let top = area.lanes[i].start;
         let height = area.lanes[i].len();
         let lane = &view.lanes[i];
-        let normalized;
-        let samples = match snap.samples(i) {
-            Samples::Volts(samples) => samples.as_slice(),
-            Samples::AdcCodes(codes) => {
-                normalized = codes
-                    .iter()
-                    .map(|&c| 1.5 + (f64::from(c) / 255. - 0.5) * divisions as f64 * lane.volts())
-                    .collect::<Vec<_>>();
-                &normalized
-            }
-        };
+        let samples = snap.samples(i);
         let mut raster = vec![0; cols * height];
         let breaks: &[usize] = match &snap.frame.metadata().within {
             isds_acquisition::Continuity::Breaks(b) => b,
@@ -329,15 +358,13 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
             .filter(|e| indices.contains(e))
             .chain([indices.end])
         {
-            rasterize(
-                &mut raster,
-                &samples[start..end],
-                start,
-                &axis,
-                cols,
-                lane,
-                divisions,
-            );
+            let fractions = (start..end).map(|j| match samples {
+                Samples::Volts(values) => lane.fraction(values[j], divisions),
+                Samples::AdcCodes(codes) => {
+                    1. - f64::from(codes[j]) / 255. - lane.position() / divisions as f64
+                }
+            });
+            rasterize(&mut raster, fractions, start, axis, cols);
             start = end;
         }
         for (index, dots) in raster.into_iter().enumerate() {
@@ -364,19 +391,17 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
 // values vertically so even a one-sample excursion survives column reduction.
 fn rasterize(
     cells: &mut [u8],
-    samples: &[f64],
+    fractions: impl Iterator<Item = f64>,
     start: usize,
     axis: &TimeAxis,
     cols: usize,
-    lane: &Lane,
-    divisions: usize,
 ) {
     let height = cells.len() / cols;
     let last = (height * 4 - 1) as i32;
     let mut previous = None;
-    for (j, v) in samples.iter().enumerate() {
+    for (j, fraction) in fractions.enumerate() {
         let x = axis.dot(start + j, cols);
-        let y = (lane.fraction(*v, divisions) * f64::from(last)).round() as i32;
+        let y = (fraction * f64::from(last)).round() as i32;
         let (px, py) = previous.unwrap_or((x, y));
         for col in px + 1..x {
             dot(cells, cols, col, py, last);
@@ -408,7 +433,13 @@ fn a_one_sample_spike_survives_reduction_at_both_voltage_limits() {
             values[intervals / 2] = 1.5 + 2. * volts;
             let mut cells = vec![0; 610];
             let axis = TimeAxis::new(intervals / 2, intervals, 1_000_000, 50);
-            rasterize(&mut cells, &values, 0, &axis, 61, &v.lanes[0], 4);
+            rasterize(
+                &mut cells,
+                values.iter().map(|&n| v.lanes[0].fraction(n, 4)),
+                0,
+                &axis,
+                61,
+            );
             for row in 0..10 {
                 assert_ne!(cells[row * 61 + 30], 0);
             }

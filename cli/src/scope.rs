@@ -11,12 +11,15 @@ mod terminal;
 mod view;
 
 use crate::{
+    arguments::Backend,
     failure::Failure,
     operation::{Output, session_id},
 };
 use isds_acquisition::{Settings, Simulator, Source, Stream, StreamError, StreamStats};
+use isds_device::{CaptureFailure, CaptureSettings, DeviceSource, Error, RawCapture};
 use std::io::{self, IsTerminal};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use terminal::Console;
 use view::View;
@@ -27,16 +30,23 @@ const SETTINGS: Settings = Settings {
 };
 const PERIOD: Duration = Duration::from_nanos(33_333_334);
 
-pub fn execute(input: Option<String>) -> Result<Output, Failure> {
+pub type Capture = Box<dyn FnMut(CaptureSettings) -> Result<RawCapture, Error> + Send>;
+
+pub fn execute(
+    source: Backend,
+    input: Option<String>,
+    owner: impl FnOnce() -> Result<Capture, Error>,
+) -> Result<Output, Failure> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(Failure::new(
             "terminal_failed",
-            "run isds scope --simulate or isds scope --input PATH with terminal input and output",
+            "scope requires terminal input and output",
         ));
     }
     let stop = crate::interrupt::install()?;
     terminal::with_screen(io::stdout().lock(), |console| {
-        if let Some(path) = input {
+        if matches!(source, Backend::Replay) {
+            let path = input.ok_or_else(Failure::usage)?;
             let mut view = View::new(&[]);
             view.open_offline(path)?;
             return interact(
@@ -49,9 +59,45 @@ pub fn execute(input: Option<String>) -> Result<Output, Failure> {
             );
         }
         let session = session_id()?;
-        run(Simulator::new(session), session, console, stop).map(drop)
+        if matches!(source, Backend::Device) {
+            run_device(owner()?, session, console, stop).map(drop)
+        } else {
+            run(
+                Simulator::new(session),
+                session,
+                console,
+                stop,
+                SETTINGS,
+                None,
+            )
+            .map(drop)
+        }
     })?;
     Ok(Output::Interactive)
+}
+
+fn run_device(
+    capture: Capture,
+    session: u64,
+    console: &mut impl Console,
+    stop: &AtomicBool,
+) -> Result<StreamStats, Failure> {
+    let (source, errors) = DeviceSource::new(session, capture);
+    let settings = source.settings();
+    run(source, session, console, stop, settings, Some(errors))
+}
+
+fn capture_error(cause: CaptureFailure) -> Failure {
+    let mut failure = match cause {
+        CaptureFailure::Device(error) => Failure::from(error),
+        CaptureFailure::Invalid(error) => {
+            Failure::new("invalid_frame", format!("check raw capture: {error:?}"))
+        }
+    };
+    failure
+        .message
+        .push_str("; device state uncertain; pause and check the scope before further use");
+    failure
 }
 
 fn stream_error(error: StreamError) -> Failure {
@@ -64,14 +110,27 @@ fn stream_error(error: StreamError) -> Failure {
     }
 }
 
+fn live_view(source: &impl Source, settings: Settings, device: bool) -> Result<View, Failure> {
+    let capabilities = source.capabilities();
+    capabilities.validate(settings)?;
+    if capabilities.channels != [1, 2] {
+        return Err(Failure::unsupported());
+    }
+    let mut view = View::new(capabilities.rates_hz);
+    view.device = device;
+    view.settings = settings;
+    Ok(view)
+}
+
 fn run(
     source: impl Source + Send + 'static,
     session: u64,
     console: &mut impl Console,
     stop: &AtomicBool,
+    settings: Settings,
+    errors: Option<Receiver<CaptureFailure>>,
 ) -> Result<StreamStats, Failure> {
-    source.capabilities().validate(SETTINGS)?;
-    let mut view = View::new(source.capabilities().rates_hz);
+    let mut view = live_view(&source, settings, errors.is_some())?;
     let recorder = recording::Recorder::default();
     let mut stream = Stream::new(recorder.wrap(source)).map_err(|e| {
         Failure::new(
@@ -79,7 +138,7 @@ fn run(
             format!("cannot start acquisition worker: {e}"),
         )
     })?;
-    let result = match stream.start(SETTINGS) {
+    let result = match stream.start(settings) {
         Err(error) => Err(stream_error(error)),
         Ok(()) => {
             let result = interact(
@@ -90,10 +149,18 @@ fn run(
                 &recorder,
                 session,
             );
-            combine(result, stream.stop().map_err(stream_error))
+            let shutdown = stream.stop().map_err(|error| {
+                errors
+                    .as_ref()
+                    .and_then(|rx| rx.try_recv().ok())
+                    .map(capture_error)
+                    .unwrap_or_else(|| stream_error(error))
+            });
+            combine(result, shutdown)
         }
     };
     let stats = stream.stats();
+    drop(stream);
     let mut result = result;
     if let Some(error) = stats.cleanup_error {
         result = combine(result, Err(error.into()));
@@ -156,7 +223,7 @@ fn interact(
     session: u64,
 ) -> Result<(), Failure> {
     let mut input = input::Input::default();
-    let mut active = SETTINGS;
+    let mut active = view.settings;
     let mut painted_size = None;
     let mut next = Instant::now();
     let mut refresh = Refresh::new(next);

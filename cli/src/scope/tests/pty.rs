@@ -12,9 +12,14 @@ struct Probe {
 
 impl Source for Probe {
     fn capabilities(&self) -> Capabilities<'_> {
-        self.sim.capabilities()
+        let mut caps = self.sim.capabilities();
+        if self.case == "mono" {
+            caps.channels = &[1];
+        }
+        caps
     }
     fn start(&mut self, settings: Settings) -> Result<(), SourceError> {
+        assert_ne!(self.case, "mono", "unsupported channels reached start");
         if self.case == "start" {
             return Err(SourceError::Timeout);
         }
@@ -40,6 +45,19 @@ impl Source for Probe {
         }
         Ok(())
     }
+}
+
+#[test]
+fn incompatible_channels_rejected_before_start() {
+    let source = Probe {
+        case: "mono".into(),
+        sim: Simulator::new(1),
+        pulls: 0,
+    };
+    assert_eq!(
+        live_view(&source, SETTINGS, false).err().unwrap().code,
+        "unsupported_settings"
+    );
 }
 
 struct Observed<'a, C> {
@@ -74,7 +92,7 @@ impl<C: Console> Console for Observed<'_, C> {
             }
             "draw" => return Err(io::Error::other("test draw failure")),
             "unwind" => panic!("test unwind"),
-            "cost" if (15..25).contains(&self.start.elapsed().as_secs()) => {
+            "cost" | "raw_cost" if (15..25).contains(&self.start.elapsed().as_secs()) => {
                 std::thread::sleep(Duration::from_millis(100))
             }
             _ => {}
@@ -107,6 +125,9 @@ impl<W: Write> Write for Setup<W> {
 #[ignore = "requires disposable PTY, ISDS_PTY_CASE and external input; see README"]
 fn exercise() {
     let case = std::env::var("ISDS_PTY_CASE").unwrap();
+    if case.starts_with("raw_") && !matches!(case.as_str(), "raw_cost" | "raw_draw" | "raw_read") {
+        return device_dispatch(&case);
+    }
     let result = std::panic::catch_unwind(|| {
         let marker = match case.as_str() {
             "mouse_setup" => "\x1b[?1004h",
@@ -116,7 +137,11 @@ fn exercise() {
         let writer = Setup(io::stdout().lock(), case == "setup", marker);
         terminal::with_screen(writer, |terminal| {
             let mut observed = Observed {
-                case: &case,
+                case: match case.as_str() {
+                    "raw_draw" => "draw",
+                    "raw_read" => "read",
+                    _ => &case,
+                },
                 console: terminal,
                 start: Instant::now(),
                 draws: vec![],
@@ -126,7 +151,23 @@ fn exercise() {
                 sim: Simulator::new(11),
                 pulls: 0,
             };
-            let stats = run(source, 11, &mut observed, &AtomicBool::new(false))?;
+            let stats = if case.starts_with("raw_") {
+                run_device(
+                    injected(case.clone()),
+                    11,
+                    &mut observed,
+                    &AtomicBool::new(false),
+                )?
+            } else {
+                run(
+                    source,
+                    11,
+                    &mut observed,
+                    &AtomicBool::new(false),
+                    SETTINGS,
+                    None,
+                )?
+            };
             assert!(
                 observed
                     .draws
@@ -147,7 +188,7 @@ fn exercise() {
         return;
     }
     let result = result.unwrap();
-    if case == "cost" {
+    if matches!(case.as_str(), "cost" | "raw_cost") {
         result.unwrap();
         return;
     }
@@ -166,9 +207,93 @@ fn exercise() {
             );
         }
         "record_read" => assert!(error.message.contains("test read failure")),
+        "raw_draw" | "raw_read" => assert_eq!(error.code, "terminal_failed"),
         "setup" | "read" | "draw" | "spectrum_draw" => {
             assert!(error.message.contains(&format!("test {case} failure")))
         }
         _ => panic!("unknown case"),
     }
+}
+
+struct Owner(usize);
+impl Owner {
+    fn pull(&mut self) {
+        self.0 += 1;
+    }
+}
+impl Drop for Owner {
+    fn drop(&mut self) {
+        eprintln!("released after {} pulls", self.0);
+    }
+}
+
+fn injected(case: String) -> Capture {
+    let mut owner = Owner(0);
+    Box::new(move |settings| {
+        owner.pull();
+        if case != "raw_cost" {
+            eprintln!("pull {}", owner.0);
+        }
+        if owner.0 == 50
+            && matches!(
+                case.as_str(),
+                "raw_fail" | "raw_replay_fail" | "raw_hold_fail"
+            )
+        {
+            return Err(Error::Cleanup(
+                Box::new(Error::Disconnected),
+                Box::new(Error::Phase("stop", Box::new(Error::Timeout))),
+            ));
+        }
+        Ok(super::device::raw(settings))
+    })
+}
+
+fn device_dispatch(case: &str) {
+    let mut opens = 0;
+    let tokens = match case {
+        "raw_sim" => vec!["scope".into(), "--simulate".into()],
+        "raw_file" => vec!["scope".into(), "--input".into(), "missing.isds".into()],
+        _ => vec!["scope".into(), "--device".into()],
+    };
+    let response = crate::dispatch(
+        &tokens,
+        || panic!(),
+        |_| panic!(),
+        |_, _| panic!(),
+        || {
+            opens += 1;
+            eprintln!("open {opens}");
+            match case {
+                "raw_busy" => Err(Error::Busy),
+                "raw_missing" => Err(Error::Missing),
+                _ => Ok(injected(case.to_owned())),
+            }
+        },
+    );
+    assert_eq!(
+        opens,
+        usize::from(!matches!(case, "raw_sim" | "raw_file" | "raw_redirect"))
+    );
+    eprintln!("args={tokens:?} opens={opens}");
+    let expected = match case {
+        "raw_busy" => Some("device_busy"),
+        "raw_missing" => Some("device_missing"),
+        "raw_abort" => Some("recording_incomplete"),
+        "raw_file" => Some("recording_io"),
+        "raw_redirect" => Some("terminal_failed"),
+        "raw_fail" | "raw_hold_fail" | "raw_replay_fail" => Some("disconnected"),
+        _ => None,
+    };
+    assert_eq!(response.result.as_ref().err().map(|e| e.code), expected);
+    if let Err(e) = &response.result {
+        eprintln!("application status {}: {}", e.status(), e.message);
+    }
+    let mut out = vec![];
+    let status = crate::report(response, &mut out, io::stderr());
+    assert_eq!(
+        status,
+        std::process::ExitCode::from(u8::from(expected.is_some()))
+    );
+    assert!(out.is_empty());
 }

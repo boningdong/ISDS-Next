@@ -130,7 +130,7 @@ impl Input {
                             v.percent = (((x.clamp(left, last) - left) * 100 + (last - left) / 2)
                                 / (last - left)) as u8;
                         }
-                        Some(Action::Voltage { top, last }) => {
+                        Some(Action::Voltage { top, last }) if v.adjustable() => {
                             let lane = &v.lanes[usize::from(v.config.source - 1)];
                             let fraction = (y.clamp(top, last) - top) as f64 / (last - top) as f64;
                             v.set_level(lane.voltage(fraction, v.divisions()));
@@ -182,7 +182,7 @@ impl View {
         self.config.level_v = (v.clamp(-10., 10.) * 100.).round() / 100.;
     }
     fn apply(&mut self, a: Action) {
-        if self.player.is_some()
+        if !self.adjustable()
             && matches!(
                 a,
                 Action::Rate
@@ -192,7 +192,6 @@ impl View {
                     | Action::Level(_)
                     | Action::Edit
                     | Action::Arm
-                    | Action::Record
             )
         {
             return;
@@ -212,7 +211,7 @@ impl View {
                     p.transport.toggle(std::time::Instant::now())
                 }
             }
-            Action::Record => self.library.requested = true,
+            Action::Record if self.player.is_none() => self.library.requested = true,
             Action::NextView => {
                 self.tab = match self.tab {
                     ViewTab::Scope => ViewTab::Spectrum,
@@ -221,7 +220,7 @@ impl View {
                 }
             }
             Action::Tab(tab) => self.tab = tab,
-            Action::Span(d) => step(&mut self.span, d, SPANS_KHZ.len()),
+            Action::Span(d) if !self.indexed() => step(&mut self.span, d, SPANS_KHZ.len()),
             Action::Commands => self.palette = Some(super::palette::Palette::new(self)),
             Action::Choose(index) => {
                 if let Some(action) = self

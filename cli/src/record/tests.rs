@@ -158,6 +158,7 @@ fn device_preflight_ownership_and_failure_cleanup() {
                     })
                 })
             },
+            || panic!("unexpected scope owner"),
         );
         let mut out = vec![];
         let mut err = vec![];

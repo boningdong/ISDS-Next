@@ -81,7 +81,7 @@ pub fn draw(s: &mut Screen, library: &Library) {
         x,
         4,
         DIM,
-        "Record both simulator channels in the current directory.",
+        "Record both live channels here. Rates are requests.",
     );
     s.text(
         x,

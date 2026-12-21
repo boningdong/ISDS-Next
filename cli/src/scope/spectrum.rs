@@ -78,6 +78,17 @@ impl Channel {
 }
 
 pub fn draw(s: &mut Screen, v: &View, status: &str) {
+    if v.indexed() {
+        s.text(2, 2, TEXT, "FFT unavailable · raw ADC codes");
+        s.text(
+            2,
+            4,
+            DIM,
+            "No calibrated voltage spectrum. Use Scope for code statistics.",
+        );
+        display::context(s, v, 2, 6);
+        return;
+    }
     let wide = s.w >= 108;
     let width = if wide { s.w - 36 } else { s.w };
     let table_y = s.h - if wide { 4 } else { 7 };
@@ -180,10 +191,6 @@ fn controls(s: &mut Screen, v: &View, width: usize, below: usize, span: usize) {
     let row = if wide { 13 } else { y + 1 };
     if v.player.is_some() && wide {
         display::context(s, v, x, row + 6);
-    }
-    if v.raw(v.target) {
-        s.text(x, row, DIM, "ADC codes · no voltage FFT");
-        return;
     }
     if v.snapshot()
         .is_some_and(|a| a.frame.metadata().applied.is_none())

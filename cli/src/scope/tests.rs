@@ -3,6 +3,7 @@ use cells::Screen;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use isds_acquisition::{Continuity, Frame, Samples};
 mod controls;
+mod device;
 mod layouts;
 mod palette;
 mod playback;
@@ -28,6 +29,13 @@ fn text(s: &Screen) -> String {
 fn scope_rejects_ambiguous_sources_before_any_device_operation() {
     for args in [
         "scope",
+        "scope --device --json",
+        "scope --device --device",
+        "scope --device --rate 1000000",
+        "scope --simulate --device",
+        "scope --device --input x",
+        "scope --input --device",
+        "identify --device",
         "scope --simulate --json",
         "scope --simulate --simulate",
         "scope --rate 1000000",
@@ -43,7 +51,17 @@ fn scope_rejects_ambiguous_sources_before_any_device_operation() {
             .map(String::from)
             .collect::<Vec<_>>();
         let response = crate::run(&args, || panic!("identify"), |_| panic!("capture"));
-        assert_eq!(response.result.err().unwrap().status(), 2);
+        let mut out = vec![];
+        let mut err = vec![];
+        let json = response.context.json;
+        let status = crate::report(response, &mut out, &mut err);
+        eprintln!(
+            "{args:?} opens=0 status={status:?} stdout={} stderr={}",
+            String::from_utf8_lossy(&out),
+            String::from_utf8_lossy(&err)
+        );
+        assert_eq!(status, std::process::ExitCode::from(2));
+        assert_eq!((out.is_empty(), err.is_empty()), (!json, json));
     }
 }
 
