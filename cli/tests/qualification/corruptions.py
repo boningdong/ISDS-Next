@@ -1,0 +1,103 @@
+"""Challenge the validator with altered successful evidence from this run."""
+
+import copy
+import json
+import struct
+import zlib
+
+from oracle import output, recording, require, screen, transaction
+
+
+def rejects(check, *args):
+    try:
+        check(*args)
+    except (ValueError, IndexError):
+        return
+    raise AssertionError(f"accepted mutation: {check.__name__}")
+
+
+def messages(directory, phase):
+    for item in sorted(directory.glob("[0-9][0-9].json")):
+        obj = json.loads(item.read_bytes())
+        if obj["key"][6] == phase:
+            yield obj
+
+
+def challenge(directory):
+    record_dir = directory / "record"
+    inputs = list(messages(record_dir, "transaction"))
+    session = inputs[0]["key"][3]
+    originals = [message["data"]["raw"] for message in inputs]
+    trace = inputs[0]["data"]["trace"]
+    for target in (
+        "descriptor accepted",
+        "matched status=01",
+        "released interface",
+        "port dropped",
+        "CH2 off",
+        "Samples",
+        "Stop1",
+    ):
+        damaged = copy.deepcopy(trace)
+        rows = damaged["rows"]
+        rows.pop(next(i for i, row in enumerate(rows) if target in row))
+        rejects(transaction, damaged, False)
+    damaged = copy.deepcopy(trace)
+    damaged["rows"][3:5] = reversed(damaged["rows"][3:5])
+    rejects(transaction, damaged, False)
+    rejects(transaction, dict(trace, truncated=True), False)
+    rejects(transaction, dict(trace, rows=trace["rows"] * 2), False)
+
+    for span, other, period, good in [
+        (20, 5, 950, True),
+        (20, 5, 1050, True),
+        (19, 0, 1000, False),
+        (20, 6, 1000, False),
+        (20, 0, 949, False),
+        (20, 0, 1051, False),
+    ]:
+        codes = bytes(
+            x
+            for i in range(16384)
+            for x in (100 + span * (i % period >= period // 2), 120 + other * (i == 0))
+        )
+        if good:
+            screen(codes)
+        else:
+            rejects(screen, codes)
+    codes = bytes(originals[0]["codes"])
+    rejects(screen, bytes([0]) + codes[1:])
+    rejects(screen, bytes([255]) + codes[1:])
+    rejects(screen, bytes(reversed(codes)))
+    rejects(screen, codes[:-2])
+
+    blob = (record_dir / "committed").read_bytes()
+    rejects(recording, blob[:-1], session, originals)
+    rejects(recording, blob, session + 1, originals)
+    rejects(recording, blob, session, originals + [originals[-1]])
+    offset = 10
+    for expected in (1, 1, 2):
+        tag, size = struct.unpack_from("<BI", blob, offset)
+        end = offset + 5 + size
+        require(
+            tag == expected and zlib.crc32(blob[offset:end]) == struct.unpack_from("<I", blob, end)[0],
+            "record framing",
+        )
+        if tag == 1:
+            for position in (offset + 6, offset + 24, end - 1):
+                altered = bytearray(blob)
+                altered[position] ^= 1
+                struct.pack_into("<I", altered, end, zlib.crc32(altered[offset:end]))
+                rejects(recording, altered, session, originals)
+        offset = end + 4
+    require(offset == len(blob), "trailing data")
+    measured = json.loads((directory / "measure/out").read_bytes())["result"]
+    original = next(messages(directory / "measure", "transaction"))["data"]["raw"]
+    sid = int(measured["capture_id"]["session"])
+    for field in ("mean", "rms", "peak_to_peak"):
+        wrong = copy.deepcopy(measured)
+        wrong["measurement"]["statistics"][field] += 0.01
+        rejects(output, wrong, sid, 1, original, 1)
+    rejects(output, measured, sid, 2, original, 1)
+    rejects(output, measured, sid, 1, original, 2)
+    rejects(output, dict(measured, within="continuous"), sid, 1, original, 1)

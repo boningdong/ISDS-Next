@@ -1,4 +1,5 @@
 """Independent fixed-preset wire, signal, v1, and JSON checks."""
+
 import itertools
 import struct
 import zlib
@@ -11,10 +12,21 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-COMMANDS = """02ff120000000000 0201010000000000 0202010000000000
-02ff080400000040420f00 020106020000002e05 020206020000002e05
-020104020000006e00 020204020000006e00 0201190000000000 0202190000000000
-02ff020048000000 0202100000000000 0201100000000000""".split()
+COMMANDS = [
+    "02ff120000000000",
+    "0201010000000000",
+    "0202010000000000",
+    "02ff080400000040420f00",
+    "020106020000002e05",
+    "020206020000002e05",
+    "020104020000006e00",
+    "020204020000006e00",
+    "0201190000000000",
+    "0202190000000000",
+    "02ff020048000000",
+    "0202100000000000",
+    "0201100000000000",
+]
 SETTINGS = {"rate_hz": 1000000, "samples_per_channel": 16384}
 
 
@@ -39,12 +51,14 @@ def screen(codes):
             elif armed and level > width * 7:
                 rises.append(n)
                 armed = False
-        periods = [950 <= y - x <= 1050 for x, y in zip(rises, rises[1:])]
+        periods = [950 <= y - x <= 1050 for x, y in itertools.pairwise(rises)]
         if i == 0:
             require(len(periods) >= 8 and all(periods), "reference")
         else:
-            require(all(len(list(g)) < 8 for good, g in itertools.groupby(periods) if good),
-                    "competing reference")
+            require(
+                all(len(list(g)) < 8 for good, g in itertools.groupby(periods) if good),
+                "competing reference",
+            )
 
 
 def transaction(trace, identify):
@@ -65,8 +79,10 @@ def transaction(trace, identify):
         def timing(event, remaining):
             t, line = events.popleft()
             fields = line.split()
-            require(fields[:4] == ["transfer", phase, route, str(remaining)] and
-                    fields[5:] == [event], "transfer")
+            require(
+                fields[:4] == ["transfer", phase, route, str(remaining)] and fields[5:] == [event],
+                "transfer",
+            )
             left = int(fields[4])
             budget = {"Stop2": 1250000000, "Stop1": 2000000000}.get(phase, 5000000000)
             require(1000000 <= left <= budget, "budget")
@@ -82,7 +98,7 @@ def transaction(trace, identify):
         _, row = events.popleft()
         prefix = {"Write": "sent", "Read": "received", "Samples": "sample"}[route] + " bytes: "
         require(row.startswith(prefix), "endpoint")
-        n = int(row[len(prefix):])
+        n = int(row[len(prefix) :])
         require(n > 0 and (size is None or n == size), "length")
         timing(f"Complete({n})", pending - n if route == "Samples" else pending)
         return start, n
@@ -105,16 +121,29 @@ def transaction(trace, identify):
     handshake = False
     if not identify:
         expect("gain qualification=true")
-        names = ["scope start", "channel enable", "channel enable", "sample rate",
-                 "coarse gain", "coarse gain", "fine gain", "fine gain",
-                 "DC coupling", "DC coupling", None, "CH2 off", "CH1 off"]
-        for i, (command, name) in enumerate(zip(COMMANDS, names)):
+        names = [
+            "scope start",
+            "channel enable",
+            "channel enable",
+            "sample rate",
+            "coarse gain",
+            "coarse gain",
+            "fine gain",
+            "fine gain",
+            "DC coupling",
+            "DC coupling",
+            None,
+            "CH2 off",
+            "CH1 off",
+        ]
+        settled = None
+        for i, (command, name) in enumerate(zip(COMMANDS, names, strict=True)):
             phase = {10: "Request", 11: "Stop2", 12: "Stop1"}.get(i, "Setup")
             if i >= 11:
                 expect(f"attempt {name}: 1")
-            start, _ = transfer("Write", len(command)//2, phase, 36864 if i == 10 else 0, command)
+            start, _ = transfer("Write", len(command) // 2, phase, 36864 if i == 10 else 0, command)
             if i == 10:
-                require(start - settled >= 5000000, "settle")
+                require(settled is not None and start - settled >= 5000000, "settle")
                 expect("capture requested: 1")
                 pending = 36864
                 while pending > 0:
@@ -140,6 +169,7 @@ def transaction(trace, identify):
 
 def recording(blob, session, originals):
     """Require exactly the v1 bytes for both original inputs, including EOF."""
+
     def record(kind, payload):
         data = struct.pack("<BI", kind, len(payload)) + payload
         return data + struct.pack("<I", zlib.crc32(data))
@@ -148,41 +178,71 @@ def recording(blob, session, originals):
     require(len(originals) == 2, "original count")
     for n, raw in enumerate(originals, 1):
         sec, ns = divmod(raw["elapsed_ns"], 10**9)
-        body = struct.pack("<BQQIIBBBQIBBI", 1, session, n, 1000000, 16384, 0, 0, 1,
-                           sec, ns, 3, 1, 2)
+        body = struct.pack("<BQQIIBBBQIBBI", 1, session, n, 1000000, 16384, 0, 0, 1, sec, ns, 3, 1, 2)
         for ch in (1, 2):
             body += struct.pack("<BI", ch, 3) + f"CH{ch}".encode()
-            body += b"\1\4\0\0\0wide\2\0\0\0DC\0\0" + bytes(raw["codes"][ch-1::2])
+            body += b"\1\4\0\0\0wide\2\0\0\0DC\0\0" + bytes(raw["codes"][ch - 1 :: 2])
         expected += record(1, body)
     expected += record(2, struct.pack("<Q", 2))
     require(blob == expected, "v1 content")
 
 
 def output(result, session, n, raw, channel=None, replay=False):
-    common = dict(capture_id=dict(origin="device", session=str(session), number=str(n)),
-                  requested=SETTINGS, applied=None, first_index=None,
-                  host_elapsed_us=raw["elapsed_ns"]//1000, preceding="unknown", within="unknown")
+    common = {
+        "capture_id": {"origin": "device", "session": str(session), "number": str(n)},
+        "requested": SETTINGS,
+        "applied": None,
+        "first_index": None,
+        "host_elapsed_us": raw["elapsed_ns"] // 1000,
+        "preceding": "unknown",
+        "within": "unknown",
+    }
     if replay:
         sec, ns = divmod(raw["elapsed_ns"], 10**9)
-        common.update(frame=str(n), frames="2", format_version=1,
-                      host_elapsed=dict(seconds=str(sec), nanoseconds=ns))
-    channels = [dict(id=i, label=f"CH{i}", requested=dict(gain="wide", coupling="DC"),
-                     applied=None, unit="adc_code") for i in (1, 2)]
+        common.update(
+            frame=str(n),
+            frames="2",
+            format_version=1,
+            host_elapsed={"seconds": str(sec), "nanoseconds": ns},
+        )
+    channels = [
+        {
+            "id": i,
+            "label": f"CH{i}",
+            "requested": {"gain": "wide", "coupling": "DC"},
+            "applied": None,
+            "unit": "adc_code",
+        }
+        for i in (1, 2)
+    ]
     if channel is None:
         common["channels"] = [dict(c, samples=raw["codes"][i::2]) for i, c in enumerate(channels)]
     else:
-        values = raw["codes"][channel-1::2]
+        values = raw["codes"][channel - 1 :: 2]
         with localcontext() as ctx:
             ctx.prec = 50
             stats = result["measurement"]["statistics"]
-            mean = Decimal(sum(values))/len(values)
-            rms = (Decimal(sum(v*v for v in values))/len(values)).sqrt()
+            mean = Decimal(sum(values)) / len(values)
+            rms = (Decimal(sum(v * v for v in values)) / len(values)).sqrt()
             for key, expected in [("mean", mean), ("rms", rms)]:
-                require(abs(Decimal(str(stats[key]))-expected) <= Decimal("1e-9"), key)
-        common.update(channel=channels[channel-1], measurement=dict(
-            interval=[0, 16384], pulse=dict(unavailable="raw_codes"),
-            quality=dict(clipping="unknown", rail_hit=0 in values or 255 in values,
-                         clock_unconfirmed=True, continuity_unknown=True),
-            statistics=dict(unit="adc_code", mean=stats["mean"], rms=stats["rms"],
-                            peak_to_peak=max(values)-min(values))))
+                require(abs(Decimal(str(stats[key])) - expected) <= Decimal("1e-9"), key)
+        common.update(
+            channel=channels[channel - 1],
+            measurement={
+                "interval": [0, 16384],
+                "pulse": {"unavailable": "raw_codes"},
+                "quality": {
+                    "clipping": "unknown",
+                    "rail_hit": 0 in values or 255 in values,
+                    "clock_unconfirmed": True,
+                    "continuity_unknown": True,
+                },
+                "statistics": {
+                    "unit": "adc_code",
+                    "mean": stats["mean"],
+                    "rms": stats["rms"],
+                    "peak_to_peak": max(values) - min(values),
+                },
+            },
+        )
     require(result == common, "JSON result")
