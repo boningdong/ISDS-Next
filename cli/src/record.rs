@@ -46,7 +46,12 @@ pub fn execute(request: Request, backend: Backend) -> Result<Output, Failure> {
             None => result,
         };
         #[cfg(isds_qualification)]
-        run().event("released");
+        {
+            run().event("released");
+            if result.is_ok() {
+                run().before_finish()?;
+            }
+        }
         result
     })
 }

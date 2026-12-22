@@ -297,6 +297,16 @@ impl Run {
                 && (self.record || s.control.progress())
         })
     }
+    pub fn before_finish(&self) -> Result<(), Failure> {
+        require(self.with(|s| {
+            s.ledger.charged == 2
+                && s.ledger.success == 2
+                && s.ledger.verified == 2
+                && s.ledger.appended == 2
+                && STATE.load(SeqCst) == (FINISHED | CLOSED)
+                && s.control.check()
+        }))
+    }
     pub fn reported(&self) -> bool {
         self.event("reported");
         self.with(|s| s.control.ask("report", Value::Null, false))

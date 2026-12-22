@@ -24,14 +24,29 @@ impl Original {
     pub fn matches(&self, frame: &Frame, session: u64, number: u64) -> bool {
         let m = frame.metadata();
         let preset = CaptureSettings::default();
-        m.id.origin==Origin::Device && m.id.session==session && m.id.number==number &&
-        m.requested.rate_hz==preset.rate_hz && m.requested.samples_per_channel==preset.samples_per_channel &&
-        m.applied.is_none() && m.first_index.is_none() && m.host_elapsed==Some(self.elapsed) &&
-        m.preceding==Boundary::Unknown && m.within==Continuity::Unknown &&
-        frame.channels().len()==2 && frame.channels().iter().enumerate().all(|(i,c)|{
-            c.id==preset.channels[i] && c.label==format!("CH{}",c.id) && c.applied.is_none()
-            && c.requested.as_ref().is_some_and(|r|r.gain=="wide" && r.coupling=="DC")
-            && matches!(&c.samples,Samples::AdcCodes(samples) if samples.iter().eq(self.codes.iter().skip(i).step_by(2)))
-        })
+        let metadata_matches = m.id.origin == Origin::Device
+            && m.id.session == session
+            && m.id.number == number
+            && m.requested.rate_hz == preset.rate_hz
+            && m.requested.samples_per_channel == preset.samples_per_channel
+            && m.applied.is_none()
+            && m.first_index.is_none()
+            && m.host_elapsed == Some(self.elapsed)
+            && m.preceding == Boundary::Unknown
+            && m.within == Continuity::Unknown;
+        metadata_matches
+            && frame.channels().len() == 2
+            && frame.channels().iter().enumerate().all(|(i, c)| {
+                let Samples::AdcCodes(samples) = &c.samples else {
+                    return false;
+                };
+                c.id == preset.channels[i]
+                    && c.label == format!("CH{}", c.id)
+                    && c.applied.is_none()
+                    && c.requested
+                        .as_ref()
+                        .is_some_and(|r| r.gain == "wide" && r.coupling == "DC")
+                    && samples.iter().eq(self.codes.iter().skip(i).step_by(2))
+            })
     }
 }

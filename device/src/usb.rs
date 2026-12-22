@@ -116,7 +116,12 @@ pub(crate) fn with_port<R>(
     };
     #[cfg(isds_qualification)]
     port.event("claim attempt", 0);
-    port.handle.claim_interface(0).map_err(usb_error)?;
+    if let Err(error) = port.handle.claim_interface(0) {
+        drop(port);
+        #[cfg(isds_qualification)]
+        crate::observations::event(format_args!("port dropped without claim"));
+        return Err(usb_error(error));
+    }
     port.event("Logic d4a2:5661 claimed interface", 0);
     let result = claimed(port, operation, |port| {
         #[cfg(isds_qualification)]
