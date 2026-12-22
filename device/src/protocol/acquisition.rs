@@ -28,44 +28,61 @@ pub(crate) fn capture_timed(
     settings: CaptureSettings,
     timing: Timing<'_>,
 ) -> Result<RawCapture, Error> {
-    let (scope, preset) = handshake(port, deadline())?;
-    scope.validate(&settings.channels, settings.rate_hz)?;
-    if settings != profile::raw_settings() {
-        return Err(Error::UnsupportedCapture);
+    Qualified::open(port, settings)?.frame(timing)
+}
+
+/// Qualification is valid only for this exclusive borrow of the claimed port.
+pub(crate) struct Qualified<'a, T> {
+    port: &'a mut T,
+    settings: CaptureSettings,
+}
+
+impl<'a, T: SampleTransport> Qualified<'a, T> {
+    pub(crate) fn open(port: &'a mut T, settings: CaptureSettings) -> Result<Self, Error> {
+        let (scope, preset) = handshake(port, deadline())?;
+        scope.validate(&settings.channels, settings.rate_hz)?;
+        if settings != profile::raw_settings() {
+            return Err(Error::UnsupportedCapture);
+        }
+
+        port.diagnostic(format_args!("gain qualification={}", preset.is_some()));
+        preset.ok_or(Error::GainLayout)?;
+        Ok(Self { port, settings })
     }
 
-    port.diagnostic(format_args!("gain qualification={}", preset.is_some()));
-    preset.ok_or(Error::GainLayout)?;
-    let pairs = (PREFIX + settings.samples_per_channel).next_multiple_of(1024);
-    let mut frame = Frame {
-        bytes: vec![0; pairs * PAIR_BYTES + PACKET - 1],
-        enabled: 0,
-    };
-    let start = timing.now();
-    let mut exchange = Exchange {
-        port,
-        deadline: timing.now() + super::TRANSFER_WINDOW,
-        timing,
-        pending: 0,
-    };
-    let result = exchange.acquire(&mut frame, settings.rate_hz, pairs);
-    let elapsed = exchange.timing.now().duration_since(start);
-    finish(result, exchange.shutdown(&mut frame))?;
+    pub(crate) fn frame(&mut self, timing: Timing<'_>) -> Result<RawCapture, Error> {
+        let settings = self.settings.clone();
+        let pairs = (PREFIX + settings.samples_per_channel).next_multiple_of(1024);
+        let mut frame = Frame {
+            bytes: vec![0; pairs * PAIR_BYTES + PACKET - 1],
+            enabled: 0,
+        };
+        let start = timing.now();
+        let mut exchange = Exchange {
+            port: self.port,
+            deadline: timing.now() + super::TRANSFER_WINDOW,
+            timing,
+            pending: 0,
+        };
+        let result = exchange.acquire(&mut frame, settings.rate_hz, pairs);
+        let elapsed = exchange.timing.now().duration_since(start);
+        finish(result, exchange.shutdown(&mut frame))?;
 
-    let retained = settings.samples_per_channel * PAIR_BYTES;
-    frame
-        .bytes
-        .copy_within(PREFIX * PAIR_BYTES..PREFIX * PAIR_BYTES + retained, 0);
-    frame.bytes.truncate(retained);
-    Ok(RawCapture {
-        settings,
-        unverified_inputs: UnverifiedInputs {
-            requested_gain: "wide",
-            requested_coupling: "DC",
-        },
-        elapsed,
-        adc_codes: frame.bytes,
-    })
+        let retained = settings.samples_per_channel * PAIR_BYTES;
+        frame
+            .bytes
+            .copy_within(PREFIX * PAIR_BYTES..PREFIX * PAIR_BYTES + retained, 0);
+        frame.bytes.truncate(retained);
+        Ok(RawCapture {
+            settings,
+            unverified_inputs: UnverifiedInputs {
+                requested_gain: "wide",
+                requested_coupling: "DC",
+            },
+            elapsed,
+            adc_codes: frame.bytes,
+        })
+    }
 }
 
 struct Frame {

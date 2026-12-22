@@ -458,6 +458,20 @@ fn trace_requires_explicit_opt_in() {
 mod shutdown;
 
 #[test]
+fn qualified_port_restarts_setup_after_both_stops_without_second_handshake() {
+    let mut script = Script::complete(511);
+    script.0.extend(Script::complete(512).0.into_iter().skip(8));
+    let mut port = protocol::acquisition::Qualified::open(&mut script, Default::default()).unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            port.frame(Default::default()).unwrap().adc_codes.len(),
+            32768
+        );
+    }
+    assert!(script.0.is_empty());
+}
+
+#[test]
 fn partial_data_fails_even_when_drain_and_next_capture_succeed() {
     for step in [
         Samples(vec![]),

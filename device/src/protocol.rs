@@ -1,7 +1,7 @@
 use crate::{Capabilities, Error, profile};
 use std::time::{Duration, Instant};
 
-mod acquisition;
+pub(crate) mod acquisition;
 pub(crate) mod timing;
 pub(crate) use acquisition::capture_timed;
 pub use acquisition::{SampleTransport, capture};
