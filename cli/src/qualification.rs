@@ -16,7 +16,7 @@ use isds_session::{
 use serde_json::{Value, json};
 use std::{
     fs::File,
-    io::Write,
+    io::{Seek, Write},
     os::fd::FromRawFd,
     sync::{
         Mutex, OnceLock,
@@ -107,7 +107,11 @@ pub fn start(args: &[String]) -> Option<()> {
     }
     // SAFETY: distinct supervisor-owned file transferred once at exec.
     let file = unsafe { File::from_raw_fd(fd) };
-    publication::identity(file.metadata().ok()?).ok()?;
+    let metadata = file.metadata().ok()?;
+    publication::identity(metadata.clone()).ok()?;
+    if metadata.len() != 0 {
+        return None;
+    }
     let mut control = Control::open(command.clone(), socket)?;
     let marker = if cfg!(isds_offline_fixture) {
         "isds-scripted-v1"
@@ -136,11 +140,16 @@ impl Run {
         let result = self
             .diagnostics
             .lock()
-            .map_err(|_| ())
+            .map_err(|_| std::io::Error::other("diagnostic lock"))
             .and_then(|mut file| {
-                writeln!(file, "{}", json!([now(), data]))
-                    .and_then(|_| file.sync_data())
-                    .map_err(|_| ())
+                let metadata = file.metadata()?;
+                if metadata.len() != file.stream_position()? {
+                    return Err(std::io::Error::other("diagnostic length changed"));
+                }
+                publication::identity(metadata)?;
+                let row = format!("{}\n", json!([now(), data]));
+                file.write_all(row.as_bytes())?;
+                file.sync_data()
             });
         if result.is_err() {
             cancel()

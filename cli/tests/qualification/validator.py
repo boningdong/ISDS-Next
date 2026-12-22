@@ -6,6 +6,7 @@ import os
 import shutil
 import stat
 import time
+from pathlib import Path
 
 from oracle import SETTINGS, output, recording, require, screen, transaction
 
@@ -21,6 +22,55 @@ def identity(path):
     m = path.lstat()
     require(stat.S_ISREG(m.st_mode) and m.st_uid == os.geteuid(), "unsafe file")
     return [m.st_dev, m.st_ino]
+
+
+def private_id(m):
+    require(
+        stat.S_ISREG(m.st_mode)
+        and m.st_uid == os.geteuid()
+        and stat.S_IMODE(m.st_mode) == 0o600
+        and m.st_nlink == 1,
+        "unsafe evidence metadata",
+    )
+    return m.st_dev, m.st_ino
+
+
+class Evidence:
+    """Immutable messages and append-only streams pinned before child launch."""
+
+    def __init__(self, streams):
+        self.files = {}
+        for stream in streams:
+            m = os.fstat(stream.fileno())
+            require(m.st_size == 0, "nonempty stream")
+            self.files[Path(stream.name)] = private_id(m), b"", True
+
+    def seal(self, path, body):
+        self.files[path] = private_id(path.lstat()), body, False
+
+    def verify(self, complete=False):
+        for path, (fid, prefix, growing) in self.files.items():
+            require(private_id(path.lstat()) == fid, "replaced evidence")
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as file:
+                m = os.fstat(file.fileno())
+                require(private_id(m) == fid and m.st_size <= 1 << 20, "unsafe evidence file")
+                data = file.read(m.st_size)
+            require(len(data) == m.st_size and data.startswith(prefix), "changed evidence")
+            if not growing:
+                require(data == prefix, "extended message")
+            else:
+                if complete and path.name == "events":
+                    require(not data or data.endswith(b"\n"), "partial diagnostics")
+                    for line in data.splitlines():
+                        row = json.loads(line)
+                        require(
+                            isinstance(row, list)
+                            and len(row) == 2
+                            and type(row[0]) is int
+                            and isinstance(row[1], (str, dict)),
+                            "invalid diagnostic",
+                        )
+                self.files[path] = fid, data, True
 
 
 def store(path, data):
@@ -54,37 +104,31 @@ def sequence(command):
 
 
 class Validator:
-    def __init__(self, directory, pid, command, launch, lock, marker):
+    def __init__(self, directory, pid, command, launch, lock, marker, evidence):
         self.directory, self.pid, self.command = directory, pid, command
         self.launch, self.deadline = launch, launch + 5 * SECOND
         self.lock, self.marker = lock, marker
         self.originals, self.steps = [], sequence(command)
         self.number = self.index = 0
         self.session = self.nonce = self.staging = self.digest = None
-        self.files = {}
+        self.evidence = evidence
         self.challenges = set()
 
-    def check(self):
+    def check(self, complete=False):
         require(now() < min(self.deadline, self.launch + 30 * SECOND), "progress")
         require(
             sum(p.lstat().st_size for p in self.directory.iterdir()) + (2 << 20) < LIMIT
             and shutil.disk_usage(self.directory).free >= LIMIT,
             "space",
         )
-        for p, (fid, digest) in self.files.items():
-            require(
-                identity(p) == fid
-                and p.lstat().st_nlink == 1
-                and hashlib.sha256(p.read_bytes()).digest() == digest,
-                "changed evidence",
-            )
+        self.evidence.verify(complete)
 
     def accept(self, body):
         self.check()
         require(self.index < len(self.steps) and 0 < len(body) <= 1 << 20, "message")
         path = self.directory / f"{self.index:02}.json"
         message = json.loads(store(path, body))
-        self.files[path] = identity(path), hashlib.sha256(body).digest()
+        self.evidence.seal(path, body)
         key, data = message["key"], message["data"]
         nonce, pid, command, session, number, seq, phase, challenge = key
         if self.index == 0:
@@ -191,7 +235,7 @@ class Validator:
                 },
                 "attempt balance",
             )
-        self.check()
+        self.check(complete=True)
         if (
             phase == "original"
             or (phase == "transaction" and command == "identify")

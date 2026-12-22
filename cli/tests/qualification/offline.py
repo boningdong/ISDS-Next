@@ -18,7 +18,7 @@ from pathlib import Path
 from corruptions import challenge
 from inventory import SENTINEL, check_cleanup, inspect_exit
 from oracle import output, recording, require
-from validator import Validator, identity, now, store
+from validator import Evidence, Validator, identity, now, store
 
 ROOT = Path(__file__).resolve().parents[3]
 MARKER = "isds-scripted-v1"
@@ -149,9 +149,23 @@ def lock(file, held):
         fcntl.flock(file, fcntl.LOCK_UN)
 
 
-def barrier(work, child, sock, probe, action):
+def barrier(work, child, sock, probe, action, directory):
     point = (work / "paused").read_text()
-    if action in ("busy", "ready"):
+    if action.startswith("damage:"):
+        _, name, fault = action.split(":")
+        target = directory / name
+        if fault == "mode":
+            target.chmod(0o400)
+        elif fault == "truncate":
+            os.truncate(target, 0)
+        elif fault == "malformed":
+            with target.open("ab") as stream:
+                stream.write(b"bad row\n")
+        else:
+            saved = target.rename(directory / "displaced")
+            if fault == "replace":
+                target.write_bytes(saved.read_bytes())
+    elif action in ("busy", "ready"):
         fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
     elif action == "signal":
         child.send_signal(signal.SIGINT)
@@ -203,7 +217,7 @@ def supervise(child, sock, validator, work, case, action, probe):
     sock.settimeout(0.01)
     while True:
         if action and (work / "paused").exists() and (work / "paused").stat().st_size:
-            barrier(work, child, sock, probe, action)
+            barrier(work, child, sock, probe, action, validator.directory)
             action = None
             if sock.fileno() < 0:
                 return
@@ -213,6 +227,7 @@ def supervise(child, sock, validator, work, case, action, probe):
         except TimeoutError:
             continue
         if not chunk:
+            validator.check(complete=True)
             require(not pending and not action, "missing barrier or partial request")
             return
         pending.extend(chunk)
@@ -308,6 +323,7 @@ def exercise(
             (directory / "out").open("xb") as out,
             (directory / "err").open("xb") as err,
         ):
+            evidence = Evidence((diag, out, err))
             lock(probe, False)
             launch = now()
             env = {
@@ -339,7 +355,7 @@ def exercise(
             child.close()
             diag.close()
             require(not parent.get_inheritable() and child.fileno() == -1, "leaked endpoint")
-            validator = Validator(directory, p.pid, command, launch, identity(path), MARKER)
+            validator = Validator(directory, p.pid, command, launch, identity(path), MARKER, evidence)
             refusal = None
             try:
                 supervise(p, parent, validator, work, case, action, probe)
@@ -353,6 +369,34 @@ def exercise(
             cpu = time.process_time_ns() - start_cpu
             inventory = inspect_exit(work, validator, p.returncode)
             lock(probe, False)
+        try:
+            evidence.verify(complete=True)
+        except (ValueError, OSError) as error:
+            if not action.startswith("damage:") and case != "changed":
+                raise
+            require(refusal and p.returncode != 0, "undetected loss")
+            require(not action or (work / "continue").exists(), "missing barrier")
+            require(
+                inventory["opens"] == entries and inventory["committed"] == commits,
+                "admission after loss",
+            )
+            require(not inventory["residue"] and not list(work.glob("*.partial")), "cleanup after loss")
+            facts = {
+                **inventory,
+                "command": command,
+                "case": case,
+                "action": action,
+                "pause": pause,
+                "entries": entries,
+                "refusal": refusal,
+                "evidence_error": str(error),
+                "link_result": "unknown",
+                "steps": validator.index,
+            }
+            store(directory / "result.json", json.dumps(facts).encode())
+            print(directory.name, p.returncode, inventory["opens"], refusal, flush=True)
+            return
+        require(not action.startswith("damage:"), "undetected evidence damage")
         rows = [json.loads(line) for line in (directory / "events").read_bytes().splitlines()]
         if action == "ready":
             try:
@@ -548,6 +592,13 @@ def suite(directory, binary, ordinary):
     run("replace", pause="closed", action="substitute", entries=2)
     run("replace-abort", case="write", pause="append1", action="substitute", entries=1)
     run("replace-drop", case="drop", pause="before drop", action="substitute", entries=0)
+    for name in ("events", "05.json", "out", "err"):
+        for fault in ("missing", "replace", "mode", "truncate"):
+            if fault == "truncate" and name in ("out", "err"):
+                continue
+            run(f"{name}-{fault}", pause="append1", action=f"damage:{name}:{fault}", entries=1)
+    run("malformed", pause="append1", action="damage:events:malformed", entries=1)
+    run("lost-after-link", pause="linked", action="damage:events:missing", entries=2, commits=True)
     run("tamper", pause="closed", action="tamper", entries=2)
     run("compete", pause="authorized", action="sentinel", entries=2)
     run("timeout", pause="append1", action="timeout", entries=1)
