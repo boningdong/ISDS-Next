@@ -3,10 +3,12 @@
 mod range;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) mod transition;
 mod voltage;
 
 #[derive(Debug, PartialEq)]
-enum Invalid {
+pub(crate) enum Invalid {
     Length,
     Profile,
     Section,
@@ -21,6 +23,10 @@ enum Invalid {
     Coarse,
     Level,
     TipFactor,
+    #[cfg(test)]
+    CoarseFallback,
+    #[cfg(test)]
+    FineFallback,
 }
 
 #[derive(Debug, PartialEq)]

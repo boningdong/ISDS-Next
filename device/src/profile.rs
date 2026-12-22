@@ -3,6 +3,8 @@ use crate::{Capabilities, CaptureSettings, Error};
 // Keep unqualified scale data out of acquisition until per-unit validation.
 #[cfg_attr(not(test), allow(dead_code))]
 mod offline;
+#[cfg(test)]
+pub(crate) use offline::{Invalid, transition};
 
 pub(crate) fn raw_settings() -> CaptureSettings {
     CaptureSettings {

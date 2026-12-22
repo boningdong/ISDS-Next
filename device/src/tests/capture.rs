@@ -457,6 +457,7 @@ fn trace_requires_explicit_opt_in() {
 
 mod batch;
 mod shutdown;
+mod transitions;
 
 #[test]
 fn qualified_port_restarts_setup_after_both_stops_without_second_handshake() {

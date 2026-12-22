@@ -112,6 +112,31 @@ struct Gains {
     fine: [u8; 2],
 }
 
+#[cfg(test)]
+pub(crate) fn scripted_receipt(
+    port: &mut impl SampleTransport,
+    descriptor: &[u8],
+    plan: [profile::transition::Input; 2],
+) -> Result<(Duration, Vec<u8>), Error> {
+    let current = super::handshake_with(port, deadline(), |bytes| {
+        let inputs = profile::transition::resolve(bytes, plan.map(|p| p.request))
+            .map_err(|_| Error::GainLayout)?;
+        if bytes != descriptor || inputs != plan {
+            return Err(Error::GainLayout);
+        }
+        Ok(inputs)
+    })?;
+    let gains = current.map(|p| Gains {
+        coarse: p.coarse_word.to_be_bytes(),
+        fine: p.fine_word.to_be_bytes(),
+    });
+    Qualified {
+        port,
+        settings: profile::raw_settings(),
+    }
+    .receive(Timing::default(), gains)
+}
+
 struct Frame {
     bytes: Vec<u8>,
     // Enable commands can take effect even when the acknowledgement is lost.
