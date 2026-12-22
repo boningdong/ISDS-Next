@@ -178,7 +178,13 @@ pub fn short_operation<T>(
 ) -> Result<T> {
     match reserve_or_attach(source, |directory, mut reservation| {
         directory.recover()?;
-        Ok(direct(reservation.device().map(DeviceAccess)))
+        let value = direct(reservation.device().map(DeviceAccess));
+        #[cfg(isds_qualification)]
+        {
+            drop(reservation);
+            qualification::owner().event("released");
+        }
+        Ok(value)
     })? {
         SessionWinner::Host(value) => Ok(value),
         SessionWinner::Attached(client) => {

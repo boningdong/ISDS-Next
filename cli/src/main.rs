@@ -5,6 +5,8 @@ mod json;
 mod live;
 mod mcp;
 mod operation;
+#[cfg(isds_qualification)]
+mod qualification;
 mod record;
 mod repeat;
 mod replay;
@@ -60,7 +62,10 @@ fn dispatch(
         })
         .and_then(|output| match output {
             Output::Raw(raw) if context.json => {
-                operation::convert(raw, operation::session_id()?).map(Output::live)
+                let frame = operation::convert(raw, operation::session_id()?)?;
+                #[cfg(isds_qualification)]
+                qualification::require(qualification::run().original(&frame))?;
+                Ok(Output::live(frame))
             }
             other => Ok(other),
         });
@@ -97,27 +102,37 @@ fn report(
 }
 
 fn main() -> ExitCode {
-    // Keep restricted builds inert until all admission checks are connected.
-    if cfg!(isds_qualification) {
-        return ExitCode::FAILURE;
-    }
     let args = std::env::args_os()
         .skip(1)
         // An empty token fails parsing. Never redirect a non-UTF-8 path via replacement characters.
         .map(|arg| arg.into_string().unwrap_or_default())
         .collect::<Vec<_>>();
-    report(
-        dispatch(&args, live::execute, record::execute, |source, settings| {
-            Ok(isds_session::start_shared_for_channels(
-                source,
-                settings,
-                isds_session::Role::Operator,
-                scope::CHANNELS,
-            )?)
-        }),
-        std::io::stdout().lock(),
-        std::io::stderr(),
-    )
+    #[cfg(isds_qualification)]
+    if qualification::start(&args).is_none() {
+        return ExitCode::FAILURE;
+    }
+    let response = dispatch(&args, live::execute, record::execute, |source, settings| {
+        Ok(isds_session::start_shared_for_channels(
+            source,
+            settings,
+            isds_session::Role::Operator,
+            scope::CHANNELS,
+        )?)
+    });
+    #[cfg(isds_qualification)]
+    let response = {
+        let mut response = response;
+        if !qualification::run().ending(response.result.is_ok()) && response.result.is_ok() {
+            response.result = Err(Failure::new("source_failed", "qualification incomplete"));
+        }
+        response
+    };
+    let status = report(response, std::io::stdout().lock(), std::io::stderr());
+    #[cfg(isds_qualification)]
+    if status == ExitCode::SUCCESS && !qualification::run().reported() {
+        return ExitCode::FAILURE;
+    }
+    status
 }
 
 #[cfg(test)]

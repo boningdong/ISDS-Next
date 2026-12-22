@@ -158,6 +158,10 @@ fn run(
         }) {
             return Err(SourceError::CaptureFailed);
         }
+        #[cfg(isds_offline_fixture)]
+        if crate::qualification::fault("worker-panic") {
+            panic!("injected worker panic")
+        }
         let frame = source.pull()?;
         if frame.metadata().id != id.capture_id(number)
             || frame.metadata().requested != settings

@@ -200,6 +200,8 @@ impl Destination {
     }
 
     pub fn append(&mut self, frame: &Frame) -> Result<(), Error> {
+        #[cfg(isds_offline_fixture)]
+        fs::write(format!("append-{}", frame.metadata().id.number), [])?;
         self.writer.append(frame)
     }
 
@@ -210,6 +212,13 @@ impl Destination {
 
     /// The hard link is the commit point. A later cleanup error reports the committed path.
     pub fn finish(self) -> Result<u64, FileError> {
+        #[cfg(isds_offline_fixture)]
+        if std::env::var("ISDS_CASE").as_deref() == Ok("sync") {
+            return self.finalize(
+                |_| Err(io::Error::other("injected sync error")),
+                |p| fs::remove_file(p),
+            );
+        }
         self.finalize(File::sync_all, |p| fs::remove_file(p))
     }
 

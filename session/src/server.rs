@@ -26,6 +26,10 @@ impl Server {
             .spawn(move || {
                 #[cfg(isds_qualification)]
                 let _panic = crate::qualification::OnPanic("server panic");
+                #[cfg(isds_offline_fixture)]
+                if crate::qualification::fault("server-panic") {
+                    panic!("injected server panic")
+                }
                 let result = serve(listener, stop, id, hub.as_ref());
                 #[cfg(isds_qualification)]
                 if result.is_err() {

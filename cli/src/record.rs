@@ -8,6 +8,8 @@ use isds_recording::Destination;
 use isds_session::{Fault, Rejection, Role, SharedClient, SharedError, start_shared};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+#[cfg(isds_qualification)]
+use {crate::qualification::run, isds_session::qualification::Admission};
 
 pub(crate) mod shutdown;
 pub(crate) const PROGRESS_LIMIT: Duration = Duration::from_secs(15);
@@ -35,10 +37,17 @@ pub fn execute(request: Request, backend: Backend) -> Result<Output, Failure> {
     save(request, backend, |request, initial, destination| {
         let (host, mut client) = start_shared(backend.live()?, initial, Role::Observer)?;
         let result = record(request, &mut client, host.is_some(), stop, destination);
-        match host {
+        #[cfg(isds_qualification)]
+        if result.is_err() {
+            run().fail("collector failed");
+        }
+        let result = match host {
             Some(owner) => shutdown::combine(result, owner.shutdown()),
             None => result,
-        }
+        };
+        #[cfg(isds_qualification)]
+        run().event("released");
+        result
     })
 }
 
@@ -49,7 +58,10 @@ fn save(
 ) -> Result<Output, Failure> {
     let initial = request.initial(backend)?;
     let path = request.output.take().ok_or_else(Failure::usage)?;
+    #[cfg(not(isds_qualification))]
     let mut destination = Destination::begin(&path)?;
+    #[cfg(isds_qualification)]
+    let mut destination = Destination::checked(std::path::Path::new(&path), run())?;
     let interval = match capture(&request, initial, &mut destination) {
         Ok(interval) => interval,
         Err(primary) => {
@@ -60,6 +72,8 @@ fn save(
         }
     };
     let frames = destination.finish()?;
+    #[cfg(isds_qualification)]
+    run().event("cleaned");
     Ok(Output::Recorded(Summary {
         path,
         frames,
@@ -77,6 +91,10 @@ fn record(
     stop: &AtomicBool,
     destination: &mut Destination,
 ) -> Result<Interval, Failure> {
+    #[cfg(isds_offline_fixture)]
+    if crate::qualification::fixture::case("inspect") {
+        return Err(Failure::usage());
+    }
     let state = client.inspect()?;
     healthy(state.fault)?;
     if !owner {
@@ -84,16 +102,43 @@ fn record(
     }
     let before = if owner { 0 } else { state.latest };
     let id = client.identity();
+    #[cfg(isds_qualification)]
+    {
+        crate::qualification::require(
+            owner
+                && state.latest == 0
+                && state.revision == 1
+                && state.settings() == request.initial(Backend::Device)?,
+        )?;
+        run().ready(id)?;
+    }
     let interval = collect(
         request,
         before,
         stop,
         |number| {
+            #[cfg(isds_offline_fixture)]
+            if number == 2 && crate::qualification::fixture::case("reader") {
+                return Err(SharedError::Transport(isds_session::Error::Lost));
+            }
             client
                 .exact(id.capture_id(number))
                 .map(|capture| capture.frame)
         },
-        |frame| Ok(destination.append(frame)?),
+        |frame| {
+            #[cfg(isds_offline_fixture)]
+            let replacement = crate::qualification::fixture::altered(frame);
+            #[cfg(isds_offline_fixture)]
+            let frame = replacement.as_ref().unwrap_or(frame);
+            #[cfg(isds_qualification)]
+            run().consume(frame, "append")?;
+            #[cfg(isds_offline_fixture)]
+            crate::qualification::fixture::before_append(frame.metadata().id.number)?;
+            destination.append(frame)?;
+            #[cfg(isds_qualification)]
+            run().appended()?;
+            Ok(())
+        },
         PROGRESS_LIMIT,
     )?;
     if !owner {

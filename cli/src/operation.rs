@@ -78,6 +78,12 @@ fn device(
         Command::Measure => {
             let session = session_id()?;
             let frame = convert(capture(preset)?, session)?;
+            #[cfg(isds_qualification)]
+            {
+                let run = crate::qualification::run();
+                crate::qualification::require(run.original(&frame))?;
+                run.consume(&frame, "measure")?;
+            }
             measure(frame, channel, None)
         }
         Command::Capture => Ok(Output::Raw(capture(preset)?)),
@@ -176,6 +182,8 @@ pub fn acquire(source: &mut impl Source, settings: Settings) -> Result<Frame, Fa
 }
 
 pub fn measure(frame: Frame, channel: u8, position: Option<Selection>) -> Result<Output, Failure> {
+    #[cfg(isds_offline_fixture)]
+    std::fs::write("measured", []).map_err(|_| Failure::usage())?;
     let meta = frame.metadata();
     let count = meta.applied.unwrap_or(meta.requested).samples_per_channel;
     let measurement = isds_analysis::measure(&frame, channel, 0..count, Clipping::Unknown)

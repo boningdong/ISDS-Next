@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static STOP: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn interrupt(_: libc::c_int) {
+    #[cfg(isds_qualification)]
+    crate::qualification::cancel();
     STOP.store(true, Ordering::Relaxed);
 }
 

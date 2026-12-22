@@ -1,6 +1,8 @@
 //! Scripted bulk transfers. This build does not compile the rusb backend.
 use super::*;
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicUsize, Ordering};
+static OPENS: AtomicUsize = AtomicUsize::new(0);
 
 pub(super) struct Port {
     replies: RefCell<std::vec::IntoIter<Vec<u8>>>,
@@ -9,7 +11,14 @@ pub(super) struct Port {
 
 impl Port {
     pub fn open() -> Result<Self, Error> {
+        let n = OPENS.fetch_add(1, Ordering::Relaxed) + 1;
+        std::fs::write(format!("open-{n}"), []).map_err(|_| Error::Usb)?;
         let fault = std::env::var("ISDS_CASE").map_err(|_| Error::Missing)?;
+        if fault == "overflow" {
+            for _ in 0..800 {
+                crate::observations::event(format_args!("overflow"));
+            }
+        }
         if fault == "missing" {
             return select(std::iter::empty());
         }

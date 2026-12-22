@@ -63,18 +63,30 @@ pub fn execute(request: Request, backend: Option<Backend>) -> Result<Output, Fai
                 &request,
                 backend,
                 || {
-                    access
-                        .borrow_mut()
-                        .as_mut()
-                        .ok_or(isds_device::Error::Ownership)?
-                        .identify()
+                    let identify = || {
+                        access
+                            .borrow_mut()
+                            .as_mut()
+                            .ok_or(isds_device::Error::Ownership)?
+                            .identify()
+                    };
+                    #[cfg(isds_qualification)]
+                    return crate::qualification::run().direct(identify, |_| None);
+                    #[cfg(not(isds_qualification))]
+                    identify()
                 },
                 |settings| {
-                    access
-                        .borrow_mut()
-                        .as_mut()
-                        .ok_or(isds_device::Error::Ownership)?
-                        .capture(settings)
+                    let capture = || {
+                        access
+                            .borrow_mut()
+                            .as_mut()
+                            .ok_or(isds_device::Error::Ownership)?
+                            .capture(settings)
+                    };
+                    #[cfg(isds_qualification)]
+                    return crate::qualification::run().direct(capture, |raw| Some(raw));
+                    #[cfg(not(isds_qualification))]
+                    capture()
                 },
             )
         },

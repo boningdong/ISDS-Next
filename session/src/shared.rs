@@ -173,6 +173,10 @@ fn start_checked(
                 return Err(Error::Io);
             }
             let client = SharedClient::join(endpoint.local_client()?, role)?;
+            #[cfg(isds_offline_fixture)]
+            if crate::qualification::fault("duplicate-peer") {
+                let _ = endpoint.local_client();
+            }
             #[cfg(isds_qualification)]
             owner().event("joined local");
             #[cfg(isds_offline_fixture)]
@@ -180,6 +184,11 @@ fn start_checked(
                 return Err(Error::Io);
             }
             endpoint.publish()?;
+            #[cfg(isds_offline_fixture)]
+            if crate::qualification::fault("disconnect") {
+                drop(client);
+                return Err(Error::Lost);
+            }
             Ok(client)
         })();
         let client = match startup {
