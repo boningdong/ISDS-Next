@@ -122,15 +122,25 @@ fn main() -> ExitCode {
     #[cfg(isds_qualification)]
     let response = {
         let mut response = response;
-        if !qualification::run().ending(response.result.is_ok()) && response.result.is_ok() {
-            response.result = Err(Failure::new("source_failed", "qualification incomplete"));
+        if !qualification::run().ending(response.result.is_ok()) {
+            qualification::run().log_denial();
+            if response.result.is_ok() {
+                response.result = Err(Failure::new("source_failed", "qualification incomplete"));
+            }
         }
         response
     };
+    #[cfg(isds_qualification)]
+    let ready = response.result.is_ok();
     let status = report(response, std::io::stdout().lock(), std::io::stderr());
     #[cfg(isds_qualification)]
-    if status == ExitCode::SUCCESS && !qualification::run().reported() {
-        return ExitCode::FAILURE;
+    if ready && (status != ExitCode::SUCCESS || !qualification::run().reported()) {
+        qualification::run().output_failed();
+        return if status == ExitCode::SUCCESS {
+            ExitCode::FAILURE
+        } else {
+            status
+        };
     }
     status
 }

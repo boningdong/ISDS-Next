@@ -9,14 +9,25 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
 
 pub enum Reservation {
-    Device(CaptureOwner),
+    // Rust drops fields in declaration order. Observe release only after the
+    // actual lock owner is gone, including early returns and the final Arc.
+    Device(CaptureOwner, #[cfg(isds_qualification)] ReleaseNotice),
     Simulator { _lock: File },
+}
+
+#[cfg(isds_qualification)]
+pub struct ReleaseNotice;
+#[cfg(isds_qualification)]
+impl Drop for ReleaseNotice {
+    fn drop(&mut self) {
+        crate::qualification::owner().event("released");
+    }
 }
 
 impl Reservation {
     pub fn device(&mut self) -> Option<&mut CaptureOwner> {
         match self {
-            Self::Device(owner) => Some(owner),
+            Self::Device(owner, ..) => Some(owner),
             Self::Simulator { .. } => None,
         }
     }
@@ -131,7 +142,13 @@ impl Directory {
         crate::tests::event("election");
         if self.source == Source::Device {
             return CaptureOwner::acquire()
-                .map(Reservation::Device)
+                .map(|owner| {
+                    Reservation::Device(
+                        owner,
+                        #[cfg(isds_qualification)]
+                        ReleaseNotice,
+                    )
+                })
                 .map_err(|e| match e {
                     isds_device::Error::Busy => Error::Busy,
                     _ => Error::UnsafePath,
@@ -204,6 +221,7 @@ impl Directory {
     pub(super) fn recover(&self) -> Result<()> {
         #[cfg(isds_qualification)]
         if !matches!(self.record().symlink_metadata(),Err(e) if e.kind()==ErrorKind::NotFound) {
+            crate::qualification::owner().fail("unexpected discovery");
             return Err(Error::Conflict);
         }
         let (record, inode) = match self.read() {
@@ -320,6 +338,19 @@ impl Endpoint {
             return Ok(());
         }
         self.retired = true;
+        #[cfg(isds_qualification)]
+        crate::qualification::owner().event("retire attempt");
+        let result = self.remove_endpoint();
+        #[cfg(isds_qualification)]
+        if result.is_ok() {
+            crate::qualification::owner().event("retired");
+        } else {
+            crate::qualification::owner().fail("retire error");
+        }
+        result
+    }
+
+    fn remove_endpoint(&self) -> Result<()> {
         let socket = self.directory.socket(self.record.instance);
         remove(&socket, self.record.socket, true)?;
         if let Some(inode) = self.published {
@@ -337,9 +368,6 @@ impl Endpoint {
 
 impl Drop for Endpoint {
     fn drop(&mut self) {
-        let _ = self.retire().inspect_err(|_| {
-            #[cfg(isds_qualification)]
-            crate::qualification::owner().fail("retirement");
-        });
+        let _ = self.retire();
     }
 }

@@ -30,6 +30,7 @@ def inspect_exit(work, validator, status):
         "committed": committed,
         "residue": residue,
         "opens": len(list(work.glob("open-*"))),
+        "callbacks": files.get("callbacks", {}).get("size", 0),
         "appends": len(list(work.glob("append-*"))),
         "measured": (work / "measured").exists(),
     }

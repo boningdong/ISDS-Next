@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 from corruptions import challenge, check_overflow
+from decisions import check_decisions
 from inventory import SENTINEL, check_cleanup, inspect_exit
 from oracle import output, recording, require
 from validator import Evidence, Validator, identity, now, store
@@ -193,8 +194,20 @@ def barrier(work, child, sock, probe, action, directory):
         time.sleep(5.1)
     elif action == "delay":
         time.sleep(0.1)
+    elif action == "overdue":
+        time.sleep(0.65)
+    elif action == "distinct":
+        script = work / "transfers"
+        data = bytearray(script.read_bytes())
+        offset = data.index(bytes.fromhex("9000") + bytes(2056)) + 2058
+        for i in range(16384):
+            data[offset + 2 * i] += 7
+            data[offset + 2 * i + 1] += 3
+        script.write_bytes(data)
     elif action == "hold":
         lock(probe, True)
+    elif action == "released":
+        lock(probe, False)
     elif action == "retire":
         lock(probe, True)
         (work / ".isds/device").write_bytes(b"conflicting")
@@ -287,6 +300,7 @@ def exercise(
     success=False,
     commits=False,
     entries=None,
+    expected=None,
 ):
     exe, digest = binary
     require(hashlib.sha256(exe.read_bytes()).hexdigest() == digest, "fixture changed")
@@ -381,7 +395,8 @@ def exercise(
             require(refusal and p.returncode != 0, "undetected loss")
             require(not action or (work / "continue").exists(), "missing barrier")
             require(
-                inventory["opens"] == entries and inventory["committed"] == commits,
+                inventory["callbacks"] == inventory["opens"] == entries
+                and inventory["committed"] == commits,
                 "admission after loss",
             )
             require(not inventory["residue"] and not list(work.glob("*.partial")), "cleanup after loss")
@@ -412,6 +427,7 @@ def exercise(
                 raise AssertionError("connected to another owner")
             require(json.loads((work / ".isds/device").read_text()) == discovery, "changed owner record")
         events = [e for _, e in rows]
+        cause = check_decisions(events, p.returncode, expected, clock, age)
         if action:
             require((work / "continue").exists(), "missed barrier")
         if action == "peer" or case == "duplicate-peer":
@@ -430,7 +446,10 @@ def exercise(
             "transaction accounting",
         )
         if command == "record" and case != "worker-panic":
-            require(events.count("source callback") == ledger["charged"], "source entries")
+            require(
+                events.count("source callback") == inventory["callbacks"] == ledger["charged"],
+                "source entries",
+            )
         if clock:
             require(measured == (clock == "measure" and age < 250000000), "measurement calls")
             require(
@@ -453,6 +472,7 @@ def exercise(
         committed = inventory["committed"]
         facts = {
             **inventory,
+            "first_cause": cause,
             "command": command,
             "case": case,
             "pause": pause,
@@ -491,7 +511,19 @@ def exercise(
             if command == "record":
                 times = {str(e): t for t, e in rows}
                 facts["shutdown_ns"] = times["joined"] - times["{'append': 2}"]
-                require(0 <= facts["shutdown_ns"] < 500000000, "slow shutdown")
+                facts["shutdown_pass"] = 0 <= facts["shutdown_ns"] < 500000000
+                require(facts["shutdown_pass"] == (action != "overdue"), "shutdown threshold")
+                if action == "distinct":
+                    for n, raw in enumerate(validator.originals):
+                        require(
+                            raw["codes"]
+                            == [
+                                code
+                                for i in range(16384)
+                                for code in ((100 if i % 1000 < 500 else 140) + 7 * n, 120 + 3 * n)
+                            ],
+                            "changed source sequence",
+                        )
                 replay(ordinary, work, validator)
         store(directory / "result.json", json.dumps(facts).encode())
 
@@ -524,8 +556,25 @@ def suite(directory, binary, ordinary):
         run(command + "-ready", command, pause="election", action="ready", entries=0)
     challenge(directory)
     run("wrong-lock", pause="election", action="replace-lock", entries=0)
-    run("spent-permission", case="spent", entries=1)
-    run("partial-control", case="partial", entries=0)
+    run("spent-permission", case="spent", entries=1, expected=("source", ["invalid reply"]))
+    run("wrong", case="wrong", entries=0, expected=("source", ["invalid reply"]))
+    run("duplicate", case="duplicate", entries=0, expected=("source", ["unexpected bytes"]))
+    run("stall", case="stall", entries=0, expected=("source", ["expired"]))
+    run("early-release", case="publish", pause="released", action="released", entries=0)
+    for command in ("record", "identify"):
+        run(
+            f"stale-{command}",
+            command,
+            case="stale",
+            pause="released",
+            action="released",
+            entries=0,
+            expected=("session", ["unexpected discovery"]),
+        )
+    run("partial-control", case="partial", entries=0, expected=("source", ["EOF"]))
+    run("queued", case="queued", entries=0, expected=("source", ["hangup", "EOF"]))
+    run("negative", case="negative", entries=1, expected=("transaction", ["invalid reply"]))
+    run("altered", case="altered", entries=1, expected=("append", ["original mismatch"]))
     for case in (
         "server",
         "join",
@@ -537,10 +586,6 @@ def suite(directory, binary, ordinary):
         "server-panic",
         "worker-panic",
         "disconnect",
-        "wrong",
-        "duplicate",
-        "queued",
-        "stall",
     ):
         run(case, case=case, entries=0)
     for case in (
@@ -552,9 +597,7 @@ def suite(directory, binary, ordinary):
         "timeout-release",
         "missing",
         "short",
-        "negative",
         "sink",
-        "altered",
         "write",
         "overflow",
         "cleanup-overflow",
@@ -579,18 +622,31 @@ def suite(directory, binary, ordinary):
     for point in ("bound", "joined local"):
         run("foreign-" + point, pause=point, action="peer", entries=0)
     run("peer-at-admission", pause="reply", action="peer", entries=0)
-    run("lost-after-charge", pause="source callback", action="close", entries=0)
+    run(
+        "lost-after-charge",
+        pause="source callback",
+        action="close",
+        entries=0,
+        expected=("dispatch", ["EOF", "hangup"]),
+    )
     run("lost-during-append", pause="append1", action="close", entries=1)
     for point in ("reply", "charge", "source callback", "dispatch"):
-        run("interrupt-" + point, pause=point, action="signal", entries=0)
+        phase = "ready" if point in ("reply", "charge") else "charged"
+        run("interrupt-" + point, pause=point, action="signal", entries=0, expected=(phase, ["SIGINT"]))
     for point in ("link", "authorized", "linked"):
         for action in ("signal", "close"):
             run(point + "-" + action, pause=point, action=action, commits=point != "link", entries=2)
     run("hold-startup", case="publish", pause="startup retire", action="hold", entries=0)
     run("hold-stop", pause="stop", action="hold", success=True, entries=2)
     run("hold-join", pause="joined", action="hold", success=True, entries=2)
-    run("retirement", pause="joined", action="retire", entries=2)
-    run("late-callback", pause="source callback", action="late", entries=0)
+    run("retirement", pause="joined", action="retire", entries=2, expected=("session", ["retire error"]))
+    run(
+        "late-callback",
+        pause="source callback",
+        action="late",
+        entries=0,
+        expected=("dispatch", ["expired"]),
+    )
     run("read-fault", case="reader")
     run("sync-fault", case="sync", entries=2)
     run("unlink-fault", pause="linked", action="unlink", commits=True, entries=2)
@@ -598,7 +654,13 @@ def suite(directory, binary, ordinary):
     run("report-fault", case="report", commits=True, entries=2)
     run("absent-report", case="absent", commits=True, entries=2)
     run("lost-during-sync", pause="synced", action="close", entries=2)
-    run("replace", pause="closed", action="substitute", entries=2)
+    run(
+        "replace",
+        pause="closed",
+        action="substitute",
+        entries=2,
+        expected=("staged", ["identity changed"]),
+    )
     run("replace-abort", case="write", pause="append1", action="substitute", entries=1)
     run("replace-drop", case="drop", pause="before drop", action="substitute", entries=0)
     for name in ("events", "05.json", "out", "err"):
@@ -611,6 +673,8 @@ def suite(directory, binary, ordinary):
     run("tamper", pause="closed", action="tamper", entries=2)
     run("compete", pause="authorized", action="sentinel", entries=2)
     run("timeout", pause="append1", action="timeout", entries=1)
+    run("overdue", pause="stop", action="overdue", entries=2, success=True)
+    run("distinct", pause="append1", action="distinct", entries=2, success=True)
     for point in ("bound", "append2", "after append", "stop"):
         run("slow-" + point, pause=point, action="delay", entries=2, success=True)
     for i in range(5):

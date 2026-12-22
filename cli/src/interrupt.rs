@@ -5,7 +5,7 @@ static STOP: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn interrupt(_: libc::c_int) {
     #[cfg(isds_qualification)]
-    crate::qualification::cancel();
+    crate::qualification::interrupt();
     STOP.store(true, Ordering::Relaxed);
 }
 

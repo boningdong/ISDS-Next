@@ -178,13 +178,7 @@ pub fn short_operation<T>(
 ) -> Result<T> {
     match reserve_or_attach(source, |directory, mut reservation| {
         directory.recover()?;
-        let value = direct(reservation.device().map(DeviceAccess));
-        #[cfg(isds_qualification)]
-        {
-            drop(reservation);
-            qualification::owner().event("released");
-        }
-        Ok(value)
+        Ok(direct(reservation.device().map(DeviceAccess)))
     })? {
         SessionWinner::Host(value) => Ok(value),
         SessionWinner::Attached(client) => {
@@ -220,11 +214,19 @@ fn reserve_or_attach<T>(
                 }
             }
         }
-        Err(error) => return Err(error),
+        Err(error) => {
+            #[cfg(isds_qualification)]
+            qualification::owner().fail(if matches!(error, Error::Busy) {
+                "reservation busy"
+            } else {
+                "reservation failed"
+            });
+            return Err(error);
+        }
     };
     #[cfg(isds_qualification)]
     {
-        let Reservation::Device(owner) = &reservation else {
+        let Reservation::Device(owner, ..) = &reservation else {
             return Err(Error::Access);
         };
         if !qualification::owner().reserved(owner.lock_identity().map_err(|_| Error::UnsafePath)?) {

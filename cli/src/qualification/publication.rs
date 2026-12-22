@@ -37,7 +37,7 @@ impl isds_recording::Publication for Run {
     fn synced(&self, file: &File) -> io::Result<()> {
         self.event("synced");
         let id = identity(file.metadata()?)?;
-        checked(self.with(|s| s.staging == Some(id) && s.control.check()))
+        checked(self.with(|s| s.staging == Some(id) && s.control.check_at("sync")))
     }
     fn authorize(&self, path: &Path) -> io::Result<()> {
         self.event("closed");
@@ -48,12 +48,12 @@ impl isds_recording::Publication for Run {
         let before = file.metadata()?;
         let size = before.len();
         let id = identity(before)?;
+        checked(self.with(|s| s.staging == Some(id) || failure("staged", "identity changed")))?;
         checked(identity(path.symlink_metadata()?)? == id && size <= 128 * 1024)?;
         let mut bytes = vec![0; size as usize];
         std::io::Read::read_exact(&mut file, &mut bytes)?;
         checked(self.with(|s| {
-            s.staging == Some(id)
-                && s.ledger.appended == 2
+            s.ledger.appended == 2
                 && s.control
                     .ask("staged", json!({"id":id,"bytes":bytes}), false)
         }))?;
@@ -74,8 +74,10 @@ impl isds_recording::Publication for Run {
         self.log(json!({"committed":committed}));
         #[cfg(isds_offline_fixture)]
         fixture::pause("linked");
-        if !committed || !self.with(|s| s.control.check()) {
-            cancel()
+        if !committed {
+            failure("link", "link failed");
+        } else {
+            self.with(|s| s.control.check_at("linked"));
         }
     }
     fn verify_cleanup(&self, path: &Path, committed: bool) -> io::Result<()> {

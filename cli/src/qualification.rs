@@ -43,12 +43,37 @@ const _: () = {
     assert!(observations::FIXTURE == cfg!(isds_offline_fixture));
     assert!(isds_recording::FIXTURE == cfg!(isds_offline_fixture));
 };
-pub fn cancel() {
-    STATE.fetch_or(FAILED, SeqCst);
+#[derive(serde::Serialize)]
+struct Cause {
+    phase: &'static str,
+    code: &'static str,
+    age_ns: Option<u64>,
+    deadline_ns: Option<u64>,
+}
+static FIRST: OnceLock<Cause> = OnceLock::new();
+const SIGNAL: u32 = 32;
+
+pub fn interrupt() {
+    // Signal context: only lock-free atomic operations. A prior cause still wins.
+    STATE.fetch_or(FAILED | SIGNAL, SeqCst);
+}
+fn reject(cause: Cause) -> bool {
+    if STATE.fetch_or(FAILED, SeqCst) & FAILED == 0 {
+        // Only the winner writes. Read after worker and server joins.
+        let _ = FIRST.set(cause);
+    }
+    false
+}
+fn failure(phase: &'static str, code: &'static str) -> bool {
+    reject(Cause {
+        phase,
+        code,
+        age_ns: None,
+        deadline_ns: None,
+    })
 }
 fn deny() -> bool {
-    cancel();
-    false
+    failure("state", "invalid transition")
 }
 fn transition(from: u32, to: u32) -> bool {
     STATE.compare_exchange(from, to, SeqCst, SeqCst).is_ok() || deny()
@@ -57,7 +82,7 @@ pub fn require(pass: bool) -> Result<(), Failure> {
     if pass {
         Ok(())
     } else {
-        cancel();
+        deny();
         Err(Failure::new("source_failed", "qualification failed"))
     }
 }
@@ -152,7 +177,7 @@ impl Run {
                 file.sync_data()
             });
         if result.is_err() {
-            cancel()
+            failure("diagnostics", "write failed");
         }
     }
     fn with(&self, f: impl FnOnce(&mut State) -> bool) -> bool {
@@ -170,7 +195,7 @@ impl Run {
                 || number > if self.record { 2 } else { 1 }
                 || s.ledger.charged != s.ledger.appended
             {
-                return false;
+                return failure("source", "attempt budget or order");
             }
             s.control.number = number;
             observations::begin();
@@ -181,7 +206,7 @@ impl Run {
             fixture::pause("reply");
             let next = if self.record { CHARGED } else { DISPATCHED };
             if !ready(&mut || s.control.commit("charge", READY, next, true)) {
-                return false;
+                return failure("charge", "worker not ready");
             }
             s.ledger.charged += 1;
             if !self.record {
@@ -208,7 +233,7 @@ impl Run {
     }
     fn transaction(&self, raw: Option<&RawCapture>, error: Option<&Error>) -> bool {
         let Some(segment) = observations::take() else {
-            return deny();
+            return failure("transaction", "missing observations");
         };
         self.with(|s| {
             if error.is_some() {
@@ -223,14 +248,18 @@ impl Run {
             self.log(trace.clone());
             s.original = raw.and_then(Original::from_raw);
             let data = json!({"trace":trace,"raw":s.original.as_ref().map(Original::evidence)});
-            if !s.control.ask("transaction", data, false) || segment.truncated || error.is_some() {
+            let accepted = s.control.ask("transaction", data, false);
+            if segment.truncated || error.is_some() {
+                return failure("transaction", "incomplete transaction");
+            }
+            if !accepted {
                 return false;
             }
             if raw.is_none() {
                 s.ledger.verified += 1;
                 return s.control.progress() && transition(DISPATCHED, VERIFIED);
             }
-            s.original.is_some()
+            s.original.is_some() || failure("transaction", "invalid original")
         })
     }
     pub fn original(&self, frame: &Frame) -> bool {
@@ -240,24 +269,29 @@ impl Run {
                 .original
                 .as_ref()
                 .is_some_and(|raw| raw.matches(frame, session, s.control.number))
-                || !s.control.ask("original", Value::Null, false)
-                || !s.control.progress()
             {
+                return failure("original", "frame mismatch");
+            }
+            if !s.control.ask("original", Value::Null, false) || !s.control.progress() {
                 return false;
             }
             s.ledger.verified += 1;
             transition(DISPATCHED, VERIFIED)
         })
     }
-    pub fn consume(&self, frame: &Frame, phase: &str) -> Result<(), Failure> {
+    pub fn consume(&self, frame: &Frame, phase: &'static str) -> Result<(), Failure> {
         require(self.with(|s| {
             let Some(session) = s.control.session else {
                 return false;
             };
-            s.original
+            if !s
+                .original
                 .as_ref()
                 .is_some_and(|raw| raw.matches(frame, session, s.control.number))
-                && s.control.ask(phase, Value::Null, true)
+            {
+                return failure(phase, "original mismatch");
+            }
+            s.control.ask(phase, Value::Null, true)
                 && s.control.commit(phase, VERIFIED, CONSUMING, false)
         }))
     }
@@ -285,7 +319,7 @@ impl Run {
     }
     pub fn ending(&self, ok: bool) -> bool {
         if !ok {
-            cancel()
+            failure("command", "operation failed");
         }
         self.with(|s| {
             // All callers have returned or unwound and the worker is joined.
@@ -313,12 +347,35 @@ impl Run {
                 && s.ledger.verified == 2
                 && s.ledger.appended == 2
                 && STATE.load(SeqCst) == (FINISHED | CLOSED)
-                && s.control.check()
+                && s.control.check_at("finish")
         }))
     }
     pub fn reported(&self) -> bool {
         self.event("reported");
         self.with(|s| s.control.ask("report", Value::Null, false))
+    }
+    pub fn output_failed(&self) {
+        failure("report", "output failed");
+        self.log_denial();
+    }
+    pub fn log_denial(&self) {
+        let state = STATE.load(SeqCst);
+        let signal = Cause {
+            phase: [
+                "start",
+                "ready",
+                "charged",
+                "dispatched",
+                "verified",
+                "consuming",
+                "finished",
+                "linking",
+            ][(state & 7) as usize],
+            code: "SIGINT",
+            age_ns: None,
+            deadline_ns: None,
+        };
+        self.log(json!({"first_cause": FIRST.get().or_else(|| (state & SIGNAL != 0).then_some(&signal))}));
     }
 }
 
@@ -336,7 +393,7 @@ impl Admission for Run {
         fixture::pause(name);
     }
     fn fail(&self, reason: &'static str) {
-        cancel();
+        failure("session", reason);
         self.event(reason)
     }
     fn closing(&self) {
@@ -357,7 +414,7 @@ impl Admission for Run {
             if state == READY {
                 break;
             }
-            if !self.with(|s| s.control.check()) {
+            if !self.with(|s| s.control.check_at("worker wait")) {
                 return false;
             }
             std::thread::park_timeout(Duration::from_millis(2));

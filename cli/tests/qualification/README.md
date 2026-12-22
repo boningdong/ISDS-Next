@@ -24,6 +24,10 @@ Never substitute an installed, ordinary or hardware-capable binary for the fixtu
 
 `offline.py` creates the transfer script, injects faults and reconciles each exit.
 `validator.py` owns the parent side of the one-request-at-a-time protocol and checked evidence storage.
+It pins the child streams before launch, checks their append-only prefixes and verifies immutable numbered messages before each acknowledgement.
+`inventory.py` records names, file identities and link counts after exit, before diagnostics are parsed.
+An unresolved staging cleanup leaves both the displaced original and the substitute untouched for inspection.
+`decisions.py` checks first-cause records and the ordering of reservation, teardown and release.
 `oracle.py` checks protocol events, waveforms, exact v1 bytes, CLI output and measurements independently of Rust.
 `cli/src/qualification.rs` owns the child state and delegates to the same session, driver, measurement and recording paths as ordinary commands.
 The restricted trace replaces ordinary USB stderr tracing.
@@ -36,4 +40,6 @@ An unaccepted connection can remain queued.
 Each action challenge expires after 250 ms or at the earlier applicable deadline, including time waiting for the response and reservation.
 The last local decision cannot detect subsequent loss before an already authorized synchronous call.
 Check the final file independently even when reporting fails.
+The 500 ms append-to-join target is evaluated after exit.
+The `overdue` negative test requires `shutdown_pass: false` even though the child exits successfully and commits a file.
 These checks establish scripted behavior only; they authorize no physical operation and establish no ordinary hardware, timing, stability or accuracy claim.

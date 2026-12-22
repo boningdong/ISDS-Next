@@ -56,14 +56,12 @@ impl LiveHost {
         let transport = self.server.stop().err();
         let worker = self.worker.finish();
         #[cfg(isds_qualification)]
-        owner().event("joined");
-        let endpoint = self.endpoint.retire().err();
-        #[cfg(isds_qualification)]
-        owner().event(if endpoint.is_none() {
-            "retired"
+        if worker.is_ok() {
+            owner().event("joined");
         } else {
-            "retire error"
-        });
+            owner().fail("join error");
+        }
+        let endpoint = self.endpoint.retire().err();
         match (transport, worker, endpoint) {
             (None, Ok(report), None) => Ok(report),
             (transport, worker, endpoint) => Err(ShutdownError {
@@ -197,12 +195,20 @@ fn start_checked(
                 #[cfg(isds_qualification)]
                 {
                     owner().fail("startup");
-                    if server.as_mut().is_some_and(|s| s.stop().is_err()) {
-                        owner().fail("startup server cleanup");
+                    if let Some(server) = server.as_mut() {
+                        owner().event("startup server stop");
+                        if server.stop().is_err() {
+                            owner().fail("startup server cleanup");
+                        } else {
+                            owner().event("startup server stopped");
+                        }
                     }
                     let mut worker = worker;
+                    owner().event("startup worker join");
                     match worker.finish() {
-                        Ok(report) if report.cleanup.is_none() && !report.panicked => (),
+                        Ok(report) if report.cleanup.is_none() && !report.panicked => {
+                            owner().event("startup worker joined")
+                        }
                         _ => owner().fail("startup worker cleanup"),
                     }
                     owner().event("startup retire");

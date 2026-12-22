@@ -30,6 +30,20 @@ pub fn case(name: &str) -> bool {
     std::env::var("ISDS_CASE").as_deref() == Ok(name)
 }
 pub fn pause(point: &str) {
+    // A damaged diagnostic stream cannot be used to count source callbacks.
+    if point == "source callback" {
+        use std::io::Write;
+        if std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("callbacks")
+            .and_then(|mut file| file.write_all(b"+"))
+            .is_err()
+        {
+            super::failure("fixture", "callback counter");
+            return;
+        }
+    }
     if std::env::var("ISDS_PAUSE").as_deref() != Ok(point) {
         return;
     }
