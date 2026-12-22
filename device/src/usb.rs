@@ -43,7 +43,7 @@ pub(crate) fn deferred_trace<W: Write, R>(
     result
 }
 
-fn write_trace(trace: &Trace, mut sink: impl Write) -> std::io::Result<()> {
+pub(crate) fn write_trace(trace: &Trace, mut sink: impl Write) -> std::io::Result<()> {
     if trace.truncated {
         writeln!(sink, "usb timing truncated")?;
     }
@@ -164,6 +164,10 @@ impl SampleTransport for ControlPort {
 }
 
 impl ControlPort {
+    pub(crate) fn tracing(&self) -> bool {
+        self.trace
+    }
+
     fn event(&self, label: &str, count: usize) {
         self.diagnostic(format_args!("{label}: {count}"));
     }

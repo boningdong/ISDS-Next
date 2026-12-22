@@ -1,10 +1,12 @@
-//! Exclusive scope identification and single-frame raw acquisition.
+//! Exclusive scope identification and bounded raw acquisition.
+mod batch;
 mod profile;
 pub mod protocol;
 mod raw_frame;
 mod source;
 mod usb;
 
+pub use batch::{BatchFailure, MAX_FRAMES};
 pub use raw_frame::ConversionError;
 pub use source::{CaptureFailure, DeviceSource};
 
@@ -132,7 +134,7 @@ pub fn capture(settings: CaptureSettings) -> Result<RawCapture, Error> {
     CaptureOwner::acquire()?.capture(settings)
 }
 
-/// Exclusive across pulls. Each capture still opens, shuts down and releases its port.
+/// Exclusive across pulls. Each capture or batch opens and releases its own port.
 /// Drop the owner after the last pull, including on acquisition failure.
 pub struct CaptureOwner {
     _lock: File,

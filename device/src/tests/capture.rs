@@ -455,6 +455,7 @@ fn trace_requires_explicit_opt_in() {
     assert!(usb::trace_enabled(Some("1".as_ref())));
 }
 
+mod batch;
 mod shutdown;
 
 #[test]

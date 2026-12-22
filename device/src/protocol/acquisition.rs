@@ -38,6 +38,11 @@ pub(crate) struct Qualified<'a, T> {
 }
 
 impl<'a, T: SampleTransport> Qualified<'a, T> {
+    pub(crate) fn progress(&self, index: usize, event: &str) {
+        self.port
+            .diagnostic(format_args!("batch frame={index} {event}"));
+    }
+
     pub(crate) fn open(port: &'a mut T, settings: CaptureSettings) -> Result<Self, Error> {
         let (scope, preset) = handshake(port, deadline())?;
         scope.validate(&settings.channels, settings.rate_hz)?;
