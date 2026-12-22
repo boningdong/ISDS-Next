@@ -13,13 +13,14 @@ pub(crate) enum Phase {
     Stop1,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Route {
     Write,
     Read,
     Samples,
 }
 
+#[derive(Debug)]
 pub(crate) enum Event {
     Start,
     Complete(usize),
@@ -106,7 +107,7 @@ impl Timing<'_> {
     }
 
     pub(super) fn active(&self) -> bool {
-        self.trace.is_some() && !matches!(self.phase, Phase::Setup)
+        cfg!(isds_qualification) || (self.trace.is_some() && !matches!(self.phase, Phase::Setup))
     }
 
     pub(super) fn record(
@@ -117,6 +118,12 @@ impl Timing<'_> {
         route: Route,
         event: Event,
     ) {
+        #[cfg(isds_qualification)]
+        crate::observations::event(format_args!(
+            "transfer {:?} {route:?} {pending} {} {event:?}",
+            self.phase,
+            left.as_nanos()
+        ));
         if let Some(trace) = &mut self.trace {
             trace.push(Observation {
                 offset: now.saturating_duration_since(trace.origin),

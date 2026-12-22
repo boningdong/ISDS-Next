@@ -179,6 +179,8 @@ impl<T: SampleTransport> Exchange<'_, T> {
                 });
             }
             if packet[..4] == [0, 255, 254, 16] {
+                #[cfg(isds_qualification)]
+                crate::observations::event(format_args!("heartbeat"));
                 self.send(&[0, 0, 254, 0, 0, 0, 2, 0])?;
                 continue;
             }
@@ -257,6 +259,8 @@ impl<T: SampleTransport> Exchange<'_, T> {
     }
 
     fn shutdown(&mut self, frame: &mut Frame) -> Result<(), Error> {
+        #[cfg(isds_qualification)]
+        crate::observations::cleanup();
         let end = self.timing.now() + Duration::from_secs(2);
         let mut result = Ok(());
         if self.pending > 0 {

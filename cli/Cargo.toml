@@ -4,6 +4,9 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 # Use level-triggered Unix readiness: a resize can otherwise consume the
 # only notification for a queued key in the same Mio event batch.

@@ -97,6 +97,10 @@ fn report(
 }
 
 fn main() -> ExitCode {
+    // Keep restricted builds inert until all admission checks are connected.
+    if cfg!(isds_qualification) {
+        return ExitCode::FAILURE;
+    }
     let args = std::env::args_os()
         .skip(1)
         // An empty token fails parsing. Never redirect a non-UTF-8 path via replacement characters.

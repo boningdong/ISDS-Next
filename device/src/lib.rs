@@ -1,10 +1,14 @@
 //! Exclusive scope identification and bounded raw acquisition.
 mod batch;
+#[cfg(isds_qualification)]
+pub mod observations;
 mod profile;
 pub mod protocol;
 mod raw_frame;
 mod source;
 mod usb;
+#[cfg(all(isds_offline_fixture, not(isds_qualification)))]
+compile_error!("fixture requires qualification");
 
 pub use batch::{BatchFailure, MAX_FRAMES};
 pub use raw_frame::ConversionError;
@@ -159,7 +163,7 @@ impl CaptureOwner {
     fn at(path: &Path) -> Result<Self, Error> {
         // Keep the inode in place across runs so competing processes lock the same file.
         let mut options = OpenOptions::new();
-        options.create(true).write(true);
+        options.create(!cfg!(isds_qualification)).write(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -190,7 +194,23 @@ impl CaptureOwner {
             std::fs::TryLockError::WouldBlock => Error::Busy,
             _ => Error::Ownership,
         })?;
+        #[cfg(isds_qualification)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let path = path.symlink_metadata().map_err(|_| Error::Ownership)?;
+            let metadata = owner.metadata().map_err(|_| Error::Ownership)?;
+            if (path.dev(), path.ino()) != (metadata.dev(), metadata.ino()) || path.nlink() != 1 {
+                return Err(Error::Ownership);
+            }
+        }
         Ok(Self { _lock: owner })
+    }
+
+    #[cfg(isds_qualification)]
+    pub fn lock_identity(&self) -> Result<(u64, u64), Error> {
+        use std::os::unix::fs::MetadataExt;
+        let m = self._lock.metadata().map_err(|_| Error::Ownership)?;
+        Ok((m.dev(), m.ino()))
     }
 }
 

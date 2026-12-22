@@ -3,7 +3,10 @@ use crate::{
     Error, finish,
     protocol::{SampleTransport, Transport},
 };
+#[cfg(not(isds_offline_fixture))]
 use rusb::{Context, DeviceHandle, UsbContext};
+#[cfg(isds_offline_fixture)]
+mod fixture;
 use std::io::Write;
 use std::time::Duration;
 
@@ -86,9 +89,8 @@ pub(crate) fn select<T>(devices: impl IntoIterator<Item = ((u16, u16), T)>) -> R
     candidate.ok_or(missing)
 }
 
-pub(crate) fn with_port<R>(
-    operation: impl FnOnce(&mut ControlPort) -> Result<R, Error>,
-) -> Result<R, Error> {
+#[cfg(not(isds_offline_fixture))]
+fn open() -> Result<DeviceHandle<Context>, Error> {
     let context = Context::new().map_err(usb_error)?;
     let devices = context.devices().map_err(usb_error)?;
     let candidates = devices
@@ -98,17 +100,37 @@ pub(crate) fn with_port<R>(
             Ok(((info.vendor_id(), info.product_id()), device))
         })
         .collect::<Result<Vec<_>, Error>>()?;
+    select(candidates)?.open().map_err(usb_error)
+}
+
+pub(crate) fn with_port<R>(
+    operation: impl FnOnce(&mut ControlPort) -> Result<R, Error>,
+) -> Result<R, Error> {
     let port = ControlPort {
-        handle: select(candidates)?.open().map_err(usb_error)?,
-        trace: trace_enabled(std::env::var_os("ISDS_USB_TRACE").as_deref()),
+        #[cfg(not(isds_offline_fixture))]
+        handle: open()?,
+        #[cfg(isds_offline_fixture)]
+        handle: fixture::Port::open()?,
+        trace: !cfg!(isds_qualification)
+            && trace_enabled(std::env::var_os("ISDS_USB_TRACE").as_deref()),
     };
+    #[cfg(isds_qualification)]
+    port.event("claim attempt", 0);
     port.handle.claim_interface(0).map_err(usb_error)?;
     port.event("Logic d4a2:5661 claimed interface", 0);
-    claimed(port, operation, |port| {
+    let result = claimed(port, operation, |port| {
+        #[cfg(isds_qualification)]
+        {
+            crate::observations::cleanup();
+            port.event("release attempt", 0);
+        }
         port.handle.release_interface(0).map_err(usb_error)?;
         port.event("released interface", 0);
         Ok(())
-    })
+    });
+    #[cfg(isds_qualification)]
+    crate::observations::event(format_args!("port dropped"));
+    result
 }
 
 pub(crate) fn claimed<T: Transport, R>(
@@ -123,6 +145,11 @@ pub(crate) fn claimed<T: Transport, R>(
     )
 }
 
+#[cfg(isds_offline_fixture)]
+fn usb_error(error: Error) -> Error {
+    error
+}
+#[cfg(not(isds_offline_fixture))]
 fn usb_error(error: rusb::Error) -> Error {
     match error {
         rusb::Error::Timeout => Error::Timeout,
@@ -134,7 +161,10 @@ fn usb_error(error: rusb::Error) -> Error {
 }
 
 pub(crate) struct ControlPort {
+    #[cfg(not(isds_offline_fixture))]
     handle: DeviceHandle<Context>,
+    #[cfg(isds_offline_fixture)]
+    handle: fixture::Port,
     trace: bool,
 }
 
@@ -157,6 +187,8 @@ impl SampleTransport for ControlPort {
     }
 
     fn diagnostic(&self, message: std::fmt::Arguments<'_>) {
+        #[cfg(isds_qualification)]
+        crate::observations::event(message);
         if self.trace {
             let _ = writeln!(std::io::stderr(), "{message}");
         }
@@ -175,6 +207,10 @@ impl ControlPort {
 
 impl Transport for ControlPort {
     fn write(&mut self, data: &[u8], timeout: Duration) -> Result<usize, Error> {
+        #[cfg(isds_qualification)]
+        if data.first() == Some(&2) {
+            crate::observations::event(format_args!("command {data:02x?}"));
+        }
         let count = self
             .handle
             .write_bulk(CONTROL_OUT, data, timeout)

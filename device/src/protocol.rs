@@ -172,6 +172,8 @@ fn handshake_with<R>(
     exchange.receive(&mut pair[5..])?;
     exchange.send(&pair)?;
     let capabilities = exchange.descriptor(decode)?;
+    #[cfg(isds_qualification)]
+    crate::observations::event(format_args!("descriptor accepted"));
     exchange.echo(&[0xaa])?;
     exchange.budget(Route::Read, Check::After)?;
     Ok(capabilities)
