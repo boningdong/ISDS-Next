@@ -1,5 +1,9 @@
 use crate::{Capabilities, CaptureSettings, Error};
 
+// Keep unqualified scale data out of acquisition until per-unit validation.
+#[cfg_attr(not(test), allow(dead_code))]
+mod offline;
+
 pub(crate) fn raw_settings() -> CaptureSettings {
     CaptureSettings {
         channels: vec![1, 2],
