@@ -221,6 +221,9 @@ fn capture_errors_only_reach_stderr() {
         invoke_capture(Err(Error::WrongMode)),
         invoke_capture(Err(Error::Multiple)),
         invoke_capture(Err(Error::Interrupted)),
+        invoke_capture(Err(Error::Phase("sample rate", Box::new(Error::Ack)))),
+        invoke_capture(Err(Error::Phase("sample read", Box::new(Error::Timeout)))),
+        invoke_capture(Err(Error::Phase("release interface", Box::new(Error::Usb)))),
     ] {
         let mut out = Vec::new();
         let mut err = Vec::new();

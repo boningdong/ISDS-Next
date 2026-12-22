@@ -81,21 +81,21 @@ impl Script {
             In(vec![2, 1, 1, 1]),
             Out(vec![2, 2, 1, 0, 0, 0, 0, 0]),
             In(vec![2, 2, 1, 1]),
-            Out(vec![2, 255, 8, 0, 0, 0, 4, 0, 15, 66, 64]),
+            Out(vec![2, 255, 8, 4, 0, 0, 0, 64, 66, 15, 0]),
             In(vec![2, 255, 8, 1]),
-            Out(vec![2, 1, 6, 0, 0, 0, 2, 5, 46]),
+            Out(vec![2, 1, 6, 2, 0, 0, 0, 46, 5]),
             In(vec![2, 1, 6, 1]),
-            Out(vec![2, 2, 6, 0, 0, 0, 2, 5, 46]),
+            Out(vec![2, 2, 6, 2, 0, 0, 0, 46, 5]),
             In(vec![2, 2, 6, 1]),
-            Out(vec![2, 1, 4, 0, 0, 0, 2, 0, 110]),
+            Out(vec![2, 1, 4, 2, 0, 0, 0, 110, 0]),
             In(vec![2, 1, 4, 1]),
-            Out(vec![2, 2, 4, 0, 0, 0, 2, 0, 110]),
+            Out(vec![2, 2, 4, 2, 0, 0, 0, 110, 0]),
             In(vec![2, 2, 4, 1]),
             Out(vec![2, 1, 25, 0, 0, 0, 0, 0]),
             In(vec![2, 1, 25, 1]),
             Out(vec![2, 2, 25, 0, 0, 0, 0, 0]),
             In(vec![2, 2, 25, 1]),
-            Out(vec![2, 255, 2, 0, 0, 72, 0, 0]),
+            Out(vec![2, 255, 2, 0, 72, 0, 0, 0]),
         ]);
         script
     }
@@ -239,66 +239,65 @@ fn unsupported_gain_evidence_allows_identification_but_never_setup() {
     );
 }
 
+// Reply positions in the literal setup script, including the initial heartbeat.
+const CHANGED_REPLIES: [(usize, &str, u8, u8); 5] = [
+    (17, "sample rate", 255, 8),
+    (19, "coarse gain", 1, 6),
+    (21, "coarse gain", 2, 6),
+    (23, "fine gain", 1, 4),
+    (25, "fine gain", 2, 4),
+];
+
 #[test]
-fn evidenced_rate_and_fine_gain_combinations_preserve_raw_data_and_labels() {
-    for mask in 0..8 {
-        for size in [36864, 512, 511, 1] {
-            let mut script = Script::complete(size);
-            for (bit, i) in [17, 23, 25].into_iter().enumerate() {
-                let In(reply) = &mut script.0[i] else {
-                    panic!("expected ACK")
-                };
-                reply[3] = if mask & (1 << bit) != 0 { 16 } else { 1 };
-            }
-            script.0.insert(25, In(vec![0, 255, 254, 16]));
-            script.0.insert(26, Out(vec![0, 0, 254, 0, 0, 0, 2, 0]));
-            let frame = script.execute(Default::default(), Ok(())).unwrap();
-            assert_eq!(frame.unverified_inputs.requested_gain, "wide");
-            assert_eq!(frame.unverified_inputs.requested_coupling, "DC");
-            assert_eq!(frame.adc_codes.len(), 32768);
-            for (i, &bytes) in frame.adc_codes.as_chunks::<2>().0.iter().enumerate() {
-                assert_eq!(bytes, pair(1028 + i));
-            }
+fn heartbeat_then_matching_success_preserves_raw_data_and_labels() {
+    for (i, name, target, cmd) in CHANGED_REPLIES {
+        let mut script = Script::complete(511);
+        script.0.insert(i, In(vec![0, 255, 254, 16]));
+        script.0.insert(i + 1, Out(vec![0, 0, 254, 0, 0, 0, 2, 0]));
+        let frame = script.execute(Default::default(), Ok(())).unwrap();
+        assert_eq!(frame.unverified_inputs.requested_gain, "wide");
+        assert_eq!(frame.unverified_inputs.requested_coupling, "DC");
+        assert_eq!(frame.adc_codes.len(), 32768);
+        println!("{name} {target:02x}/{cmd:02x} heartbeat then 01 accepted");
+        for (i, &bytes) in frame.adc_codes.as_chunks::<2>().0.iter().enumerate() {
+            assert_eq!(bytes, pair(1028 + i));
         }
     }
 }
 
 #[test]
-fn malformed_or_out_of_order_fine_gain_reply_stops_both_channels() {
-    for (i, channel) in [(23, 1), (25, 2)] {
+fn invalid_setup_reply_stops_both_channels_without_requesting_samples() {
+    for (i, name, channel, cmd) in CHANGED_REPLIES {
         for reply in [
-            vec![1, channel, 4, 16],
-            vec![2, 3 - channel, 4, 16],
-            vec![2, channel, 6, 16],
-            vec![2, channel, 4],
-            vec![2, channel, 4, 16, 0],
-            vec![2, channel, 4, 0],
-            vec![2, channel, 4, 17],
+            vec![],
+            vec![2, channel, cmd],
+            vec![2, channel, cmd, 1, 0],
+            vec![3, channel, cmd, 1],
+            vec![2, if channel == 1 { 2 } else { 1 }, cmd, 1],
+            vec![2, channel, 25, 1],
+            vec![2, 2, 1, 1],
+            vec![2, 1, 16, 1],
+            vec![2, channel, cmd, 0],
+            vec![2, channel, cmd, 16],
+            vec![2, channel, cmd, 17],
+            vec![0, 255, 254, 1],
+            vec![0, 255, 254],
+            vec![0, 255, 254, 16, 0],
         ] {
             let mut script = Script::setup();
             script.0.truncate(i);
+            let cause = if reply.is_empty() {
+                Error::ShortTransfer
+            } else {
+                Error::Ack
+            };
+            println!("{name} {channel:02x}/{cmd:02x} {reply:02x?} expect {cause:?}");
             script.0.push_back(In(reply));
             script.stops();
             assert_eq!(
                 script.execute(Default::default(), Ok(())).unwrap_err(),
-                Error::Phase("fine gain", Box::new(Error::Ack))
+                Error::Phase(name, Box::new(cause))
             );
-        }
-    }
-}
-
-#[test]
-fn observed_rate_reply_allows_the_same_retained_pairs() {
-    for size in [36864, 512, 511, 1] {
-        let mut script = Script::complete(size);
-        script.0[17] = In(vec![2, 255, 8, 16]);
-        script.0.insert(17, In(vec![0, 255, 254, 16]));
-        script.0.insert(18, Out(vec![0, 0, 254, 0, 0, 0, 2, 0]));
-        let frame = script.execute(Default::default(), Ok(())).unwrap();
-        assert_eq!(frame.settings.rate_hz, 1_000_000);
-        assert_eq!(frame.adc_codes.len(), 32768);
-        for (i, &bytes) in frame.adc_codes.as_chunks::<2>().0.iter().enumerate() {
-            assert_eq!(bytes, pair(1028 + i));
         }
     }
 }
@@ -323,9 +322,13 @@ fn unsupported_requests_and_unrecognized_descriptors_never_start() {
             Err(Error::Channels | Error::Rate | Error::UnsupportedCapture)
         ));
     }
-    for offset in [0, 17, 41, 73, 76, 79] {
+    for offset in [0, 17, 41, 42, 73, 76, 79] {
         let mut data = descriptor();
-        data[offset] ^= 1;
+        if offset == 42 {
+            data[42..46].reverse();
+        } else {
+            data[offset] ^= 1;
+        }
         let mut script = Script::handshake(data);
         script.0.truncate(6);
         assert!(matches!(
@@ -404,8 +407,8 @@ fn bad_setup_stops_possibly_enabled_channels() {
 }
 
 #[test]
-fn provisional_status_is_rejected_on_every_other_setup_and_stop_command() {
-    for i in [11, 13, 15, 19, 21, 27, 29] {
+fn status_10_is_rejected_on_every_setup_and_stop_command() {
+    for i in [11, 13, 15, 17, 19, 21, 23, 25, 27, 29] {
         let mut script = Script::setup();
         script.0.truncate(i + 1);
         let In(reply) = &mut script.0[i] else {

@@ -2,14 +2,6 @@ use super::*;
 use crate::protocol::timing::{Timing, Trace};
 use std::{cell::Cell, time::Instant};
 
-fn observed_setup() -> Script {
-    let mut script = Script::setup();
-    script.0[17] = In(vec![2, 255, 8, 16]);
-    script.0[23] = In(vec![2, 1, 4, 16]);
-    script.0[25] = In(vec![2, 2, 4, 16]);
-    script
-}
-
 fn phase(name: &'static str, cause: Error) -> Error {
     Error::Phase(name, Box::new(cause))
 }
@@ -18,8 +10,68 @@ fn combined(first: Error, second: Error) -> Error {
     Error::Cleanup(Box::new(first), Box::new(second))
 }
 
+#[test]
+fn setup_expiry_before_read_or_on_matching_reply_still_allows_cleanup() {
+    struct Expiring<'a> {
+        script: Script,
+        clock: &'a Cell<Instant>,
+    }
+    impl Expiring<'_> {
+        fn expire_before_cleanup(&self) {
+            // Only the two stop writes and their replies remain.
+            if self.script.0.len() == 4 {
+                self.clock.set(self.clock.get() + Duration::from_secs(5));
+            }
+        }
+    }
+    impl protocol::Transport for Expiring<'_> {
+        fn write(&mut self, bytes: &[u8], timeout: Duration) -> Result<usize, Error> {
+            let n = self.script.write(bytes, timeout)?;
+            self.expire_before_cleanup();
+            Ok(n)
+        }
+        fn read(&mut self, bytes: &mut [u8], timeout: Duration) -> Result<usize, Error> {
+            let n = self.script.read(bytes, timeout)?;
+            self.expire_before_cleanup();
+            Ok(n)
+        }
+    }
+    impl protocol::SampleTransport for Expiring<'_> {
+        fn samples(&mut self, _: &mut [u8], _: Duration) -> Result<usize, Error> {
+            panic!("expired setup must not request samples")
+        }
+    }
+    for (index, name, target, command) in CHANGED_REPLIES {
+        for read_reply in [false, true] {
+            let mut script = Script::setup();
+            script.0.truncate(index + usize::from(read_reply));
+            script.stops();
+            let clock = Cell::new(Instant::now());
+            let timing = Timing {
+                clock: Some(&clock),
+                ..Timing::default()
+            };
+            let error = usb::claimed(
+                Expiring {
+                    script,
+                    clock: &clock,
+                },
+                |p| protocol::capture_timed(p, Default::default(), timing),
+                |p| {
+                    assert!(p.script.0.is_empty());
+                    Ok(())
+                },
+            )
+            .unwrap_err();
+            assert_eq!(error, phase(name, Error::Timeout));
+            println!("{name} {target:02x}/{command:02x} read={read_reply} {error:?}");
+        }
+    }
+}
+
 fn replay() -> Script {
-    let mut script = observed_setup();
+    // Reproduce the stop failures after a synthetic, fully acknowledged setup.
+    let mut script = Script::setup();
     script.0.extend([
         Samples(vec![42; 36864]),
         Out(vec![2, 2, 16, 0, 0, 0, 0, 0]),
@@ -212,7 +264,7 @@ usb t_us=2020000 phase=Stop1 ep=01 OUT pending_bytes=0 remaining_us=0 transport_
 }
 
 fn data_then(steps: impl IntoIterator<Item = Step>) -> Script {
-    let mut script = observed_setup();
+    let mut script = Script::setup();
     script
         .0
         .push_back(Samples((0..18432).flat_map(pair).collect()));
@@ -333,7 +385,7 @@ fn late_ch2_or_invalid_ch1_reply_is_terminal_and_redacted() {
 
 #[test]
 fn failed_drain_keeps_unread_bytes_and_reserves_both_stops() {
-    let mut script = observed_setup();
+    let mut script = Script::setup();
     script.0.extend([
         Samples(vec![1; 512]),
         Failure(Error::Interrupted),
@@ -366,7 +418,7 @@ fn failed_drain_keeps_unread_bytes_and_reserves_both_stops() {
 
 #[test]
 fn fragmented_samples_and_heartbeat_flood_preserve_final_stop_evidence() {
-    let mut script = observed_setup();
+    let mut script = Script::setup();
     let mut calls = vec![(5000, 0); 144];
     script.0.extend((0..144).map(|_| Samples(vec![0; 256])));
     script.0.push_back(stop(2));
@@ -407,7 +459,7 @@ fn slow_sink_runs_after_release_and_cannot_change_the_frame() {
         }
     }
     let mut sink = SlowSink(Vec::new());
-    let mut script = observed_setup();
+    let mut script = Script::setup();
     script.0.extend((0..144).map(|_| Samples(vec![42; 256])));
     script.stops();
     let mut calls = vec![(5000, 0); 144];

@@ -35,7 +35,7 @@ pub(crate) fn capture_timed(
     }
 
     port.diagnostic(format_args!("gain qualification={}", preset.is_some()));
-    let preset = preset.ok_or(Error::GainLayout)?;
+    preset.ok_or(Error::GainLayout)?;
     let pairs = (PREFIX + settings.samples_per_channel).next_multiple_of(1024);
     let mut frame = Frame {
         bytes: vec![0; pairs * PAIR_BYTES + PACKET - 1],
@@ -48,7 +48,7 @@ pub(crate) fn capture_timed(
         timing,
         pending: 0,
     };
-    let result = exchange.acquire(preset, &mut frame, settings.rate_hz, pairs);
+    let result = exchange.acquire(&mut frame, settings.rate_hz, pairs);
     let elapsed = exchange.timing.now().duration_since(start);
     finish(result, exchange.shutdown(&mut frame))?;
 
@@ -74,54 +74,26 @@ struct Frame {
     enabled: u8,
 }
 
+// Revision 08 scope commands use little-endian scalars, unlike the descriptor.
 fn value(target: u8, command: u8, value: u32) -> [u8; 8] {
-    let [a, b, c, d] = value.to_be_bytes();
+    let [a, b, c, d] = value.to_le_bytes();
     [2, target, command, a, b, c, d, 0]
 }
 
-#[derive(Clone, Copy)]
-enum ReplyPolicy {
-    Ordinary,
-    Rate(profile::WidePreset),
-    FineGain(profile::WidePreset, u8),
-}
-
-impl ReplyPolicy {
-    // The setup-only observation supports these exact requests, not general status semantics.
-    fn allows_provisional(self, request: &[u8]) -> bool {
-        match self {
-            Self::Ordinary => false,
-            Self::Rate(_) => request == [2, 255, 8, 0, 0, 0, 4, 0, 15, 66, 64],
-            Self::FineGain(_, channel @ (1 | 2)) => request == [2, channel, 4, 0, 0, 0, 2, 0, 0x6e],
-            Self::FineGain(_, _) => false,
-        }
-    }
+fn gain(channel: u8, command: u8, [hi, lo]: [u8; 2]) -> [u8; 9] {
+    [2, channel, command, 2, 0, 0, 0, lo, hi]
 }
 
 impl<T: SampleTransport> Exchange<'_, T> {
     fn command(&mut self, name: &'static str, bytes: &[u8]) -> Result<(), Error> {
-        self.checked_command(name, bytes, ReplyPolicy::Ordinary)
-    }
-
-    fn checked_command(
-        &mut self,
-        name: &'static str,
-        bytes: &[u8],
-        policy: ReplyPolicy,
-    ) -> Result<(), Error> {
         self.send(bytes)
-            .and_then(|_| self.ack(name, bytes, policy))
+            .and_then(|_| self.ack(name, bytes))
             .map_err(|e| Error::Phase(name, Box::new(e)))?;
         self.port.phase(name);
         Ok(())
     }
 
-    fn ack(
-        &mut self,
-        name: &'static str,
-        request: &[u8],
-        policy: ReplyPolicy,
-    ) -> Result<(), Error> {
+    fn ack(&mut self, name: &'static str, request: &[u8]) -> Result<(), Error> {
         let header = &request[..3];
         loop {
             let mut packet = [0; 512];
@@ -154,7 +126,6 @@ impl<T: SampleTransport> Exchange<'_, T> {
             let status = packet[3];
             let (disposition, result) = match status {
                 1 => ("ordinary", Ok(())),
-                0x10 if policy.allows_provisional(request) => ("provisional", Ok(())),
                 _ => ("rejected", Err(Error::Ack)),
             };
             self.port.diagnostic(format_args!(
@@ -165,35 +136,19 @@ impl<T: SampleTransport> Exchange<'_, T> {
         }
     }
 
-    fn acquire(
-        &mut self,
-        preset: profile::WidePreset,
-        frame: &mut Frame,
-        hz: u32,
-        pairs: usize,
-    ) -> Result<(), Error> {
+    fn acquire(&mut self, frame: &mut Frame, hz: u32, pairs: usize) -> Result<(), Error> {
         self.command("scope start", &value(DEVICE, 0x12, 0))?;
         for channel in 1..=2 {
             frame.enabled = channel;
             self.command("channel enable", &value(channel, 1, 0))?;
         }
-        let [a, b, c, d] = hz.to_be_bytes();
-        self.checked_command(
-            "sample rate",
-            &[2, DEVICE, 8, 0, 0, 0, 4, a, b, c, d],
-            ReplyPolicy::Rate(preset),
-        )?;
+        let [a, b, c, d] = hz.to_le_bytes();
+        self.command("sample rate", &[2, DEVICE, 8, 4, 0, 0, 0, a, b, c, d])?;
         for channel in 1..=2 {
-            let [hi, lo] = profile::WIDE_GAIN;
-            self.command("coarse gain", &[2, channel, 6, 0, 0, 0, 2, hi, lo])?;
+            self.command("coarse gain", &gain(channel, 6, profile::WIDE_GAIN))?;
         }
         for channel in 1..=2 {
-            let [hi, lo] = profile::FINE_GAIN;
-            self.checked_command(
-                "fine gain",
-                &[2, channel, 4, 0, 0, 0, 2, hi, lo],
-                ReplyPolicy::FineGain(preset, channel),
-            )?;
+            self.command("fine gain", &gain(channel, 4, profile::FINE_GAIN))?;
         }
         for channel in 1..=2 {
             self.command("DC coupling", &value(channel, 0x19, 0))?;
@@ -279,56 +234,41 @@ mod tests {
         }
     }
 
-    fn qualified() -> profile::WidePreset {
-        let bytes = crate::tests::capture::descriptor();
-        profile::decode(bytes.as_slice().try_into().unwrap())
-            .unwrap()
-            .1
-            .unwrap()
-    }
-
     #[test]
-    fn provisional_replies_require_exact_bytes_channel_and_phase() {
-        let preset = qualified();
-        let rate = [2, 255, 8, 0, 0, 0, 4, 0, 15, 66, 64];
-        for channel in [1, 2] {
-            let policy = ReplyPolicy::FineGain(preset, channel);
-            let fine = [2, channel, 4, 0, 0, 0, 2, 0, 110];
-            assert!(policy.allows_provisional(&fine));
-            assert!(!ReplyPolicy::Ordinary.allows_provisional(&fine));
-            assert!(!ReplyPolicy::Rate(preset).allows_provisional(&fine));
-            assert!(!ReplyPolicy::FineGain(preset, 3 - channel).allows_provisional(&fine));
-            assert!(!policy.allows_provisional(&rate));
-            for i in 0..fine.len() {
-                let mut wrong = fine;
-                wrong[i] ^= 128;
-                assert!(!policy.allows_provisional(&wrong));
-            }
-            assert!(!policy.allows_provisional(&fine[..8]));
-            for code in [118, 119] {
-                assert!(!policy.allows_provisional(&[2, channel, 4, 0, 0, 0, 2, 0, code]));
-            }
-            for coupling in [0, 1] {
-                assert!(!policy.allows_provisional(&[2, channel, 25, 0, 0, 0, coupling, 0]));
+    fn legacy_requests_and_single_field_reversals_never_allow_status_10() {
+        for old in [
+            &[2, 255, 8, 0, 0, 0, 4, 0, 15, 66, 64][..],
+            &[2, 1, 6, 0, 0, 0, 2, 5, 46],
+            &[2, 2, 6, 0, 0, 0, 2, 5, 46],
+            &[2, 1, 4, 0, 0, 0, 2, 0, 110],
+            &[2, 2, 4, 0, 0, 0, 2, 0, 110],
+        ] {
+            for range in [0..0, 3..7, 7..old.len()] {
+                let mut request = old.to_vec();
+                request[range].reverse();
+                let mut port = Reply(vec![2, old[1], old[2], 16], Default::default());
+                assert_eq!(
+                    Exchange::new(&mut port, deadline()).ack("setup", &request),
+                    Err(Error::Ack)
+                );
             }
         }
     }
 
     #[test]
-    fn only_exact_rate_request_and_profile_admit_observed_status() {
-        let scope = ReplyPolicy::Rate(qualified());
-        let rate = [2, 255, 8, 0, 0, 0, 4, 0, 15, 66, 64];
-        let check = |request: &[u8], policy: &ReplyPolicy, bytes: &[u8]| {
+    fn rate_diagnostics_report_status_and_redact_malformed_replies() {
+        let rate = [2, 255, 8, 4, 0, 0, 0, 64, 66, 15, 0];
+        let check = |bytes: &[u8]| {
             let mut port = Reply(bytes.to_vec(), Default::default());
             let mut exchange = Exchange::new(&mut port, deadline());
-            let result = exchange.ack("sample rate", request, *policy);
+            let result = exchange.ack("sample rate", &rate);
             let diagnostic = port.1.into_inner();
             println!("{diagnostic}");
             (result, diagnostic)
         };
-        for (status, expected) in [(1, "ordinary"), (16, "provisional"), (17, "rejected")] {
-            let (result, line) = check(&rate, &scope, &[2, 255, 8, status]);
-            assert_eq!(result.is_ok(), status != 17);
+        for (status, expected) in [(1, "ordinary"), (16, "rejected"), (17, "rejected")] {
+            let (result, line) = check(&[2, 255, 8, status]);
+            assert_eq!(result.is_ok(), status == 1);
             assert_eq!(
                 line,
                 format!(
@@ -336,13 +276,8 @@ mod tests {
                 )
             );
         }
-        for i in 3..rate.len() {
-            let mut wrong = rate;
-            wrong[i] ^= 1;
-            assert_eq!(check(&wrong, &scope, &[2, 255, 8, 16]).0, Err(Error::Ack));
-        }
         for bytes in [&b"PRIVATE"[..], b"PRIV", b"P"] {
-            let (result, line) = check(&rate, &scope, bytes);
+            let (result, line) = check(bytes);
             assert_eq!(result, Err(Error::Ack));
             assert!(line.contains(&format!("length={}", bytes.len())));
             assert!(!line.contains("PRIV") && !line.contains("50") && !line.contains("status="));
@@ -352,10 +287,6 @@ mod tests {
                 }
             }
         }
-        assert_eq!(
-            check(&rate, &ReplyPolicy::Ordinary, &[2, 255, 8, 16]).0,
-            Err(Error::Ack)
-        );
     }
 
     struct Heartbeats(usize);
@@ -385,10 +316,7 @@ mod tests {
     fn heartbeat_progress_does_not_extend_ack_deadline() {
         let mut port = Heartbeats(0);
         let mut exchange = Exchange::new(&mut port, Instant::now() + Duration::from_millis(25));
-        assert_eq!(
-            exchange.ack("start", &[2, 255, 18], ReplyPolicy::Ordinary),
-            Err(Error::Timeout)
-        );
+        assert_eq!(exchange.ack("start", &[2, 255, 18]), Err(Error::Timeout));
         assert!(port.0 > 0);
     }
 }

@@ -714,8 +714,12 @@ Capture creates no recording; shell redirection saves output explicitly.
 Check exit status before using redirected data because output errors can leave a partial file.
 `ISDS_USB_TRACE=1` adds phases, byte counts and command reply diagnostics on stderr.
 Matching scope replies show the command header and hexadecimal status; malformed replies expose only length or mismatched field names.
-For this qualified 205C(1.1) revision `0x08` preset, the driver provisionally continues on status `0x10` as well as the usual `0x01` only for the exact 1 MSa/s and per-channel `0x006e` fine gain requests.
-The effective sampling rate and the meaning of `0x10` remain unconfirmed by the reply alone.
+For the qualified 205C(1.1) revision `0x08` preset, the driver reads big-endian descriptor rates and gain codes and sends little-endian payload lengths, rate, gain codes and pair count.
+Each setup and channel-off command requires a timely four-byte reply matching its type, target and command with status `0x01`.
+Status `0x10` on those commands fails capture.
+During a reply wait, the separate heartbeat packet `00 ff fe 10` triggers a response and the wait continues under its original deadline.
+The capture request proceeds directly to sample data.
+Offline checks establish the host encoding only; device acceptance, effective rate and reliable shutdown still require physical verification.
 Transfer budgets are five seconds each for identification and acquisition, plus two seconds for cleanup; OS interface release is separate.
 On timeout or failed shutdown, preserve the trace and check the scope before further work.
 
