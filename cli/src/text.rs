@@ -53,7 +53,13 @@ pub fn write(output: Output, out: &mut impl Write, simulated: bool) -> io::Resul
                 scope.model.as_deref().unwrap_or("unknown")
             )
         }
-        Output::Raw(raw) => write_frame(raw, out),
+        Output::Raw(raw) => write_frame(raw, None, out),
+        Output::Batch(frames) => {
+            for (i, frame) in frames.into_iter().enumerate() {
+                write_frame(frame, Some(i + 1), &mut *out)?;
+            }
+            Ok(())
+        }
         Output::Help => writeln!(out, "{HELP}"),
         Output::Recorded(s) => writeln!(
             out,
@@ -199,7 +205,7 @@ fn csv(frame: &Frame, out: &mut impl Write) -> io::Result<()> {
     Ok(())
 }
 
-fn write_frame(frame: RawCapture, mut out: impl Write) -> io::Result<()> {
+fn write_frame(frame: RawCapture, number: Option<usize>, mut out: impl Write) -> io::Result<()> {
     let settings = frame.settings;
     if settings.channels.is_empty()
         || settings
@@ -212,9 +218,13 @@ fn write_frame(frame: RawCapture, mut out: impl Write) -> io::Result<()> {
             "invalid raw frame length",
         ));
     }
+    write!(out, "# ")?;
+    if let Some(number) = number {
+        write!(out, "frame={number} ")?;
+    }
     writeln!(
         out,
-        "# requested_rate_sa_s={} samples_per_channel={} host_elapsed_us={} continuity=unknown requested_gain={} gain=unverified requested_coupling={} coupling=unverified",
+        "requested_rate_sa_s={} samples_per_channel={} host_elapsed_us={} continuity=unknown requested_gain={} gain=unverified requested_coupling={} coupling=unverified",
         settings.rate_hz,
         settings.samples_per_channel,
         frame.elapsed.as_micros(),

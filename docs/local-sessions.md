@@ -82,6 +82,8 @@ Dropping the host performs cleanup without reporting errors.
 Borrow `DeviceAccess` for identification or capture; the simulator receives no device access.
 It starts no worker or listener.
 On contention only the observer callback can run, after a successful shared handshake.
+The standalone [repeat command](../README.md#repeat-raw-captures) uses `DeviceAccess::repeat` for one bounded batch.
+Its observer callback refuses attachment because retained frames cannot establish a fresh acquisition sequence.
 
 `start_or_attach(source, initialize)` attempts one exclusive reservation.
 For `Source::Device`, the library takes the same `CaptureOwner` lock at `~/.isds.lock` as [standalone identification](../README.md#identify-on-apple-silicon-macos).

@@ -14,7 +14,7 @@ The aim is to add future oscilloscopes, including other brands, without rewritin
 ## Run the standalone CLI offline
 
 Follow the [macOS build instructions](#identify-on-apple-silicon-macos), then run these commands from the workspace root.
-Keep `--simulate` on live commands for offline use: `scope` and `mcp` require an explicit source and other live commands default to the device.
+Keep `--simulate` on live commands for offline use: `scope` and `mcp` require an explicit source, `repeat` requires hardware and other live commands default to the device.
 The [replay command](#replay-a-recording-offline) reads only a file and takes no `--simulate` flag.
 
 ```sh
@@ -428,7 +428,8 @@ Replay accepts no live settings or recording options and never opens a device or
 
 ### JSON version 1
 
-Except for `mcp`, an exact `--json` token requests one newline-terminated object on stdout, including on argument errors.
+Except for `mcp` and `repeat`, an exact `--json` token requests one newline-terminated object on stdout, including on argument errors.
+`repeat` rejects that flag with a usage diagnostic on stderr.
 `mcp` rejects that flag and reserves stdout for MCP messages even on startup failure.
 Diagnostics and optional USB traces use stderr.
 Each object has `version` (1), `command` (`identify`, `settings`, `inspect`, `configure`, `capture`, `measure`, `record`, `replay`, `scope` or `help`), `source` (`simulated`, `device` or `replay`), `ok` (boolean) and either `result` or `error`.
@@ -742,6 +743,48 @@ An abrupt exit can lose this group.
   `deadline_before` means less than one millisecond remained and the host skipped the call.
   `deadline_after` means the budget check following a transfer failed.
   The timing records omit payloads and device identifiers.
+
+### Repeat raw captures
+
+Experimental, physical access only: close all other scope applications and confirm the Logic switch and responsive hardware before use.
+Run `./target/debug/isds repeat --device --frames 100` for a standalone batch.
+Use exactly this argument order and a decimal count from 1 through 100.
+There is no simulation, JSON, recording or shared read mode for this command.
+It refuses an existing session.
+
+The driver opens, claims and qualifies one port, then repeats the raw preset above with fresh setup, receipt and both acknowledged stops for each frame.
+Each transaction has its own five-second transfer and two-second cleanup budgets.
+There are gaps between frames; sample continuity and physical reliability remain unverified.
+The first error ends acquisition without retry.
+On a timeout or cleanup error preserve diagnostics and pause for an operator to check the instrument.
+
+The CLI retains up to 100 frames in memory (3,276,800 sample bytes plus buffer slack and metadata).
+After successful release and dropping the reservation it prints one complete CSV block per frame, using the raw format above with `# frame=1 requested_rate_sa_s=…` and increasing numbers.
+Check exit zero, all blocks and row counts before using redirected data.
+Invalid usage exits 2; acquisition, cancellation or release failure exits 1 without CSV.
+Output failure exits 4 and can leave partial output.
+Ctrl-C during acquisition requests cancellation at the next frame boundary; an admitted transaction and cleanup finish before return.
+Cancellation is checked through the end of the batch, before returning data for output.
+It does not interrupt printing, synchronous USB calls or blocked diagnostic writes.
+Use separate regular files for redirected streams.
+`ISDS_USB_TRACE=1` adds live `batch frame=N start` and `complete` markers and up to 256 deferred timing events per attempted frame, grouped by `batch timing frame=N` after the release attempt with offsets from the same pre-handshake origin.
+
+To compare reopening, use separate `./target/debug/isds capture` invocations, checking direct claim, successful output, both stops and release before each next launch.
+For a recovery test, interrupt an active repeat with one Ctrl-C after a completed frame.
+Only after a clean cancellation (`cancelled=true` with `batch cancelled`, confirmed stops, release, exit 1 and empty stdout) check that a fresh `capture` process can acquire and close the device.
+Stop on any uncertainty or other failure.
+
+#### Offline repeat fixtures
+
+`cargo test --offline --locked -p isds-device batch::` exercises a scripted port, including cancellation and cleanup failures.
+For the isolated process checks use **only** the test executable printed by `cargo test --offline --locked -p isds --bin isds --no-run`.
+Run it with `--ignored --exact repeat::tests::child --nocapture` in a new private, short, symlink-free directory as both working directory and `HOME`, with an empty `fixture-home` marker file there.
+Set `ISDS_REPEAT_CASE` to `full`, `slow`, `attached`, `late` or `signal`.
+Each case creates a new `CASE.csv` and uses synthetic data and real file reservations without calling the USB factory.
+`full` returns 100 blocks; `slow` checks reservation availability before delaying the first write.
+`attached` and `late` exit 1 with no CSV rows.
+During `signal`, wait for `batch frame=2 start` on stderr, run `busy` in a second child with the same home (expect exit 1), then send one SIGINT to the first child within ten seconds.
+Expect cancellation after frame 2 with exit 1 and empty CSV, then run `fresh` under the same home for one successful block.
 
 ### Convert an existing raw capture
 

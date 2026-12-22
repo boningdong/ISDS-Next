@@ -27,6 +27,7 @@ pub enum Output {
     Identity(Identity),
     Preview(CaptureSettings),
     Raw(RawCapture),
+    Batch(Vec<RawCapture>),
     Capture(Frame, Option<Selection>),
     Measured(Frame, Measurement, Option<Selection>),
     Recorded(crate::record::Summary),

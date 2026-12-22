@@ -12,6 +12,8 @@ Usage: isds COMMAND [--simulate] [--json] [OPTIONS]
             Starts or joins immediately. --device opens hardware; testing suspended.
             No --json. Close stdin to disconnect or end the hosted session.
   capture   Read all channels (latest shared frame or a new standalone capture)
+  repeat    Standalone only: isds repeat --device --frames N (1–100, CSV only)
+            Opens hardware once. Ctrl-C cancels after the current frame.
   measure   Measure one channel (--channel ID, default first) from the same sources
             For capture or measure: --capture-id ORIGIN:SESSION:NUMBER instead of
             sampling flags. Use simulated with --simulate, otherwise device.
@@ -31,7 +33,7 @@ Usage: isds COMMAND [--simulate] [--json] [OPTIONS]
 For settings, capture, measure and record: --rate HZ (default 1000000 Sa/s)
   and --samples COUNT (default 16384 per channel). Attached reads check supplied
   fields against the frame without changing settings.
-Except scope and mcp, live commands default to the device; close other scope apps before physical use.
+Except scope, mcp and repeat, live commands default to the device; close other scope apps before physical use.
 Device timing and scaling are unverified. Use --simulate for simulated input.
 --json writes one v1 result or error. See README for fields and exit codes.";
 
@@ -44,6 +46,7 @@ pub enum Command {
     Configure,
     Settings,
     Capture,
+    Repeat,
     Measure,
     Record,
     Replay,
@@ -90,6 +93,7 @@ impl Context {
             Some("configure") => Some(Command::Configure),
             Some("settings") => Some(Command::Settings),
             Some("capture") => Some(Command::Capture),
+            Some("repeat") => Some(Command::Repeat),
             Some("measure") => Some(Command::Measure),
             Some("record") => Some(Command::Record),
             Some("replay") => Some(Command::Replay),
@@ -113,7 +117,8 @@ impl Context {
         Self {
             command,
             source,
-            json: command != Some(Command::Mcp) && args.iter().any(|s| s == "--json"),
+            json: !matches!(command, Some(Command::Mcp | Command::Repeat))
+                && args.iter().any(|s| s == "--json"),
         }
     }
 
@@ -148,6 +153,19 @@ impl Context {
             frame: None,
             measure: false,
         };
+        if command == Command::Repeat {
+            let [_, device, frames, count] = args else {
+                return Err(Failure::usage());
+            };
+            number(&mut request.frames, Some(count))?;
+            if device != "--device"
+                || frames != "--frames"
+                || !matches!(request.frames, Some(1..=isds_device::MAX_FRAMES))
+            {
+                return Err(Failure::usage());
+            }
+            return Ok(request);
+        }
         let configurable = matches!(
             command,
             Command::Settings

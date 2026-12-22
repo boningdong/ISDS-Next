@@ -27,6 +27,11 @@ impl Request {
 }
 
 pub fn execute(request: Request, backend: Option<Backend>) -> Result<Output, Failure> {
+    if request.command == Command::Repeat {
+        return crate::repeat::execute(request, |mut access, count, stop| {
+            access.repeat(count, stop)
+        });
+    }
     if matches!(
         request.command,
         Command::Help | Command::Settings | Command::Replay

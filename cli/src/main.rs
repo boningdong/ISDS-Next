@@ -6,6 +6,7 @@ mod live;
 mod mcp;
 mod operation;
 mod record;
+mod repeat;
 mod replay;
 mod scope;
 mod text;

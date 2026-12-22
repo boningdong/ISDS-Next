@@ -90,6 +90,15 @@ impl DeviceAccess<'_> {
     ) -> std::result::Result<RawCapture, isds_device::Error> {
         self.0.capture(settings)
     }
+
+    /// Borrow the existing reservation for a finite batch on one open port.
+    pub fn repeat(
+        &mut self,
+        count: u64,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> std::result::Result<Vec<RawCapture>, isds_device::BatchFailure> {
+        self.0.repeat(count, stop)
+    }
 }
 
 /// Dropped in order, including on unwind: stop transport, release application

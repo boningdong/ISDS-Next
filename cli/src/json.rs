@@ -117,7 +117,9 @@ pub(crate) fn payload(output: &Output) -> io::Result<Payload<'_>> {
             fields["measurement"] = measured(measurement);
             fields
         }
-        Output::Raw(_) => return Err(io::Error::other("raw capture requires conversion")),
+        Output::Raw(_) | Output::Batch(_) => {
+            return Err(io::Error::other("raw capture requires conversion"));
+        }
     };
     Ok(Payload { fields, channels })
 }
