@@ -7,10 +7,14 @@ use std::{
 };
 
 pub(super) fn identity(m: Metadata) -> io::Result<(u64, u64)> {
+    private_file(m, 1)
+}
+
+fn private_file(m: Metadata, links: u64) -> io::Result<(u64, u64)> {
     // SAFETY: geteuid has no preconditions.
     if !m.is_file()
-        || m.nlink() != 1
-        || m.mode() & 0o777 != 0o600
+        || m.nlink() != links
+        || m.mode() & 0o7777 != 0o600
         || m.uid() != unsafe { libc::geteuid() }
     {
         return Err(io::ErrorKind::PermissionDenied.into());
@@ -72,6 +76,24 @@ impl isds_recording::Publication for Run {
         fixture::pause("linked");
         if !committed || !self.with(|s| s.control.check()) {
             cancel()
+        }
+    }
+    fn verify_cleanup(&self, path: &Path, committed: bool) -> io::Result<()> {
+        // Cleanup must work even after cancellation or loss of the supervisor.
+        let expected = self.state.lock().ok().and_then(|s| s.staging);
+        let actual = private_file(path.symlink_metadata()?, if committed { 2 } else { 1 })?;
+        if Some(actual) != expected {
+            return Err(io::Error::other(
+                "staging identity changed; cleanup unresolved",
+            ));
+        }
+        Ok(())
+    }
+    fn cleanup_result(&self, result: &io::Result<()>) {
+        if result.is_err() {
+            self.fail("staging cleanup unresolved");
+        } else {
+            self.event("cleaned");
         }
     }
 }

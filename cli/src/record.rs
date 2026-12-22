@@ -67,6 +67,11 @@ fn save(
     let mut destination = Destination::begin(&path)?;
     #[cfg(isds_qualification)]
     let mut destination = Destination::checked(std::path::Path::new(&path), run())?;
+    #[cfg(isds_offline_fixture)]
+    if crate::qualification::fixture::case("drop") {
+        run().event("before drop");
+        return Err(Failure::new("recording_io", "injected early return"));
+    }
     let interval = match capture(&request, initial, &mut destination) {
         Ok(interval) => interval,
         Err(primary) => {
@@ -77,8 +82,6 @@ fn save(
         }
     };
     let frames = destination.finish()?;
-    #[cfg(isds_qualification)]
-    run().event("cleaned");
     Ok(Output::Recorded(Summary {
         path,
         frames,

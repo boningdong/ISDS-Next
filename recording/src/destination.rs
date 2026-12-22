@@ -12,6 +12,8 @@ pub trait Publication: Sync {
     fn synced(&self, file: &File) -> io::Result<()>;
     fn authorize(&self, path: &Path) -> io::Result<()>;
     fn linked(&self, committed: bool);
+    fn verify_cleanup(&self, path: &Path, committed: bool) -> io::Result<()>;
+    fn cleanup_result(&self, result: &io::Result<()>);
 }
 
 #[derive(Debug)]
@@ -51,12 +53,29 @@ struct Paths {
 impl Drop for Paths {
     fn drop(&mut self) {
         if self.remove_on_drop {
-            let _ = fs::remove_file(&self.staging);
+            let _ = self.unlink(false, |path| fs::remove_file(path));
         }
     }
 }
 
 impl Paths {
+    fn unlink(
+        &self,
+        _committed: bool,
+        remove: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        #[cfg(isds_qualification)]
+        if let Some(check) = self.check {
+            // Never retry by name after a failed identity check, even on unwind.
+            let result = check
+                .verify_cleanup(&self.staging, _committed)
+                .and_then(|()| remove(&self.staging));
+            check.cleanup_result(&result);
+            return result;
+        }
+        remove(&self.staging)
+    }
+
     fn cleanup<T>(
         mut self,
         result: Result<T, FileError>,
@@ -64,7 +83,7 @@ impl Paths {
         unlink: impl FnOnce(&Path) -> io::Result<()>,
     ) -> Result<T, FileError> {
         self.remove_on_drop = false;
-        match unlink(&self.staging) {
+        match self.unlink(committed, unlink) {
             Ok(()) => result,
             Err(error) => Err(FileError::Cleanup {
                 primary: result.err().map(Box::new),

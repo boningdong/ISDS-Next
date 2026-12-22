@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 from corruptions import challenge
+from inventory import SENTINEL, check_cleanup, inspect_exit
 from oracle import output, recording, require
 from validator import Validator, identity, now, store
 
@@ -169,7 +170,7 @@ def barrier(work, child, sock, probe, action):
     elif action == "substitute":
         stage = next(work.glob("*.partial"))
         stage.rename(work / "original")
-        stage.write_bytes(b"changed")
+        stage.write_bytes(SENTINEL)
     elif action == "timeout":
         time.sleep(5.1)
     elif action == "delay":
@@ -350,6 +351,7 @@ def exercise(
             p.returncode = os.waitstatus_to_exitcode(status)
             wall = now() - launch
             cpu = time.process_time_ns() - start_cpu
+            inventory = inspect_exit(work, validator, p.returncode)
             lock(probe, False)
         rows = [json.loads(line) for line in (directory / "events").read_bytes().splitlines()]
         if action == "ready":
@@ -367,9 +369,7 @@ def exercise(
         if action == "peer" or case == "duplicate-peer":
             require("peer rejected" in events, "interference not latched")
         traces = [e for e in events if isinstance(e, dict) and "rows" in e]
-        opens = len(list(work.glob("open-*")))
-        appends = len(list(work.glob("append-*")))
-        measured = (work / "measured").exists()
+        opens, appends, measured = inventory["opens"], inventory["appends"], inventory["measured"]
         require(opens == len(traces), "lost device evidence")
         ledger = next(e["end"] for e in events if isinstance(e, dict) and "end" in e)
         require(
@@ -399,28 +399,18 @@ def exercise(
                 p.returncode == 4 and b"output_failed" in (directory / "err").read_bytes(),
                 "report error",
             )
-        destination = work / "fresh.isds"
-        actual = identity(destination) if destination.exists() else None
-        committed = actual is not None and actual == validator.staging
-        residue = [x.name for x in work.glob("*.partial")]
+        committed = inventory["committed"]
         facts = {
+            **inventory,
             "command": command,
             "case": case,
             "pause": pause,
             "action": action,
             "clock": clock,
             "age": age,
-            "exit": p.returncode,
             "refusal": refusal,
             "steps": validator.index,
             "entries": len(traces),
-            "committed": committed,
-            "staging": validator.staging,
-            "destination": actual,
-            "residue": residue,
-            "appends": appends,
-            "opens": opens,
-            "measured": measured,
             "ledger": ledger,
             "wall_ns": wall,
             "cpu_s": usage.ru_utime + usage.ru_stime,
@@ -429,21 +419,13 @@ def exercise(
             "parent_peak": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
             "evidence": sum(x.stat().st_size for x in directory.iterdir()),
         }
-        if committed:
-            require(
-                destination.lstat().st_nlink == 1 and destination.lstat().st_mode & 0o777 == 0o600,
-                "destination permissions",
-            )
-            blob = destination.read_bytes()
-            require(hashlib.sha256(blob).hexdigest() == validator.digest, "committed bytes")
-            recording(blob, validator.session, validator.originals)
-            store(directory / "committed", blob)
+        check_cleanup(work, facts, action, events, directory)
         if action == "sentinel":
-            require(destination.read_bytes() == b"keep", "replaced destination")
+            require((work / "fresh.isds").read_bytes() == b"keep", "replaced destination")
         if case == "stale":
             require((work / ".isds/device").read_bytes() == b"ambiguous", "recovered stale discovery")
         print(directory.name, p.returncode, len(traces), refusal, flush=True)
-        require(not residue and committed == (commits or success and command == "record"), "publication")
+        require(committed == (commits or success and command == "record"), "publication")
         require((p.returncode == 0) == success and wall < 30 * 10**9, "exit")
         require(len(traces) <= (2 if command == "record" else 1), "tail")
         if entries is not None:
@@ -564,6 +546,8 @@ def suite(directory, binary, ordinary):
     run("absent-report", case="absent", commits=True, entries=2)
     run("lost-during-sync", pause="synced", action="close", entries=2)
     run("replace", pause="closed", action="substitute", entries=2)
+    run("replace-abort", case="write", pause="append1", action="substitute", entries=1)
+    run("replace-drop", case="drop", pause="before drop", action="substitute", entries=0)
     run("tamper", pause="closed", action="tamper", entries=2)
     run("compete", pause="authorized", action="sentinel", entries=2)
     run("timeout", pause="append1", action="timeout", entries=1)
