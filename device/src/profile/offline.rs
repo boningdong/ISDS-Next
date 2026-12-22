@@ -3,6 +3,7 @@
 mod range;
 #[cfg(test)]
 mod tests;
+mod voltage;
 
 #[derive(Debug, PartialEq)]
 enum Invalid {
@@ -17,6 +18,9 @@ enum Invalid {
     Bounds,
     Divisor,
     ConnectorPeak,
+    Coarse,
+    Level,
+    TipFactor,
 }
 
 #[derive(Debug, PartialEq)]
