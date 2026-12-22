@@ -1,7 +1,7 @@
 use super::*;
 
 // Synthetic header and scale records. Opaque fields are padding, not observations.
-fn descriptor() -> [u8; 299] {
+pub(super) fn descriptor() -> [u8; 299] {
     let mut bytes = [0; 299];
     bytes[0] = 8;
     bytes[0x11..0x1e].copy_from_slice(b"ISDS205C(1.1)");

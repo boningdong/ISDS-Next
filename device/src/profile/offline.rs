@@ -1,5 +1,6 @@
 //! Pure revision 08 calculations for synthetic inputs only.
 
+mod range;
 #[cfg(test)]
 mod tests;
 
@@ -12,6 +13,10 @@ enum Invalid {
     Scale,
     WidePreset,
     DuplicateFine,
+    Channel,
+    Bounds,
+    Divisor,
+    ConnectorPeak,
 }
 
 #[derive(Debug, PartialEq)]
@@ -29,6 +34,13 @@ struct UnitScale {
 }
 
 impl UnitScale {
+    fn endpoints_v(&self) -> (f64, f64) {
+        (
+            f64::from(self.low_mv) / 1000.0,
+            f64::from(self.high_mv) / 1000.0,
+        )
+    }
+
     fn decode(input: &[u8]) -> Result<Self, Invalid> {
         let bytes: &[u8; super::LENGTH] = input.try_into().map_err(|_| Invalid::Length)?;
         let (_, wide) = super::decode(bytes).map_err(|_| Invalid::Profile)?;
