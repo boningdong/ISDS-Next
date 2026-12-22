@@ -9,6 +9,8 @@ use isds_acquisition::{
 };
 
 mod adapter;
+mod delivery;
+mod failures;
 use adapter::Scripted;
 
 fn preset() -> Settings {
@@ -115,6 +117,7 @@ fn capture(pair: [Range; 2]) -> Script {
 }
 
 fn check_frame(frame: &Frame, pair: [Range; 2], session: u64, number: u64) {
+    assert!(delivery::consistent(frame, session, number, pair));
     let meta = frame.metadata();
     assert_eq!(meta.id.origin, Origin::Simulated);
     assert_eq!((meta.id.session, meta.id.number), (session, number));
@@ -257,9 +260,10 @@ fn reapply_change_return_restart_and_change_both() {
             [A, A],
             changed,
             [Fine, Fine],
+            [A, A],
         ];
         let mut source = Scripted::new(7, move |generation, number| {
-            assert_eq!(generation, [1, 1, 2, 3, 4, 5, 6][number as usize - 1]);
+            assert_eq!(generation, [1, 1, 2, 3, 4, 5, 6, 7][number as usize - 1]);
             (capture(sequence[number as usize - 1]), Ok(()))
         });
         for (n, pair) in sequence.into_iter().enumerate() {

@@ -159,7 +159,7 @@ fn handshake(
     handshake_with(port, deadline, profile::decode)
 }
 
-pub(crate) fn handshake_with<R>(
+fn handshake_with<R>(
     port: &mut impl Transport,
     deadline: Instant,
     decode: impl FnOnce(&[u8; profile::LENGTH]) -> Result<R, Error>,
