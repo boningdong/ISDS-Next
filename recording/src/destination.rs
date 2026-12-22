@@ -3,6 +3,17 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
+#[cfg(isds_qualification)]
+pub const FIXTURE: bool = cfg!(isds_offline_fixture);
+
+#[cfg(isds_qualification)]
+pub trait Publication: Sync {
+    fn created(&self, path: &Path, file: &File) -> io::Result<()>;
+    fn synced(&self, file: &File) -> io::Result<()>;
+    fn authorize(&self, path: &Path) -> io::Result<()>;
+    fn linked(&self, committed: bool);
+}
+
 #[derive(Debug)]
 pub enum FileError {
     InvalidPath(&'static str),
@@ -30,6 +41,8 @@ pub struct Destination {
 }
 
 struct Paths {
+    #[cfg(isds_qualification)]
+    check: Option<&'static dyn Publication>,
     staging: PathBuf,
     destination: PathBuf,
     remove_on_drop: bool,
@@ -68,8 +81,21 @@ impl Paths {
         sync: impl FnOnce(&File) -> io::Result<()>,
     ) -> Result<(), FileError> {
         sync(&file)?;
+        #[cfg(isds_qualification)]
+        if let Some(check) = self.check {
+            check.synced(&file)?;
+        }
         drop(file);
-        fs::hard_link(&self.staging, &self.destination).map_err(|error| {
+        #[cfg(isds_qualification)]
+        if let Some(check) = self.check {
+            check.authorize(&self.staging)?;
+        }
+        let result = fs::hard_link(&self.staging, &self.destination);
+        #[cfg(isds_qualification)]
+        if let Some(check) = self.check {
+            check.linked(result.is_ok());
+        }
+        result.map_err(|error| {
             if error.kind() == ErrorKind::AlreadyExists {
                 FileError::Exists
             } else {
@@ -121,7 +147,23 @@ fn destination_path(path: &Path) -> Result<PathBuf, FileError> {
 
 impl Destination {
     pub fn begin(path: impl AsRef<Path>) -> Result<Self, FileError> {
-        let destination = destination_path(path.as_ref())?;
+        Self::create(
+            path.as_ref(),
+            #[cfg(isds_qualification)]
+            None,
+        )
+    }
+
+    #[cfg(isds_qualification)]
+    pub fn checked(path: &Path, check: &'static dyn Publication) -> Result<Self, FileError> {
+        Self::create(path, Some(check))
+    }
+
+    fn create(
+        path: &Path,
+        #[cfg(isds_qualification)] check: Option<&'static dyn Publication>,
+    ) -> Result<Self, FileError> {
+        let destination = destination_path(path)?;
         match destination.symlink_metadata() {
             Ok(_) => return Err(FileError::Exists),
             Err(e) if e.kind() == ErrorKind::NotFound => {}
@@ -139,10 +181,18 @@ impl Destination {
         }
         let file = options.create_new(true).write(true).open(&staging)?;
         let paths = Paths {
+            #[cfg(isds_qualification)]
+            check,
             staging,
             destination,
             remove_on_drop: true,
         };
+        #[cfg(isds_qualification)]
+        if let Some(check) = check
+            && let Err(e) = check.created(&paths.staging, &file)
+        {
+            return paths.cleanup(Err(e.into()), false, |p| fs::remove_file(p));
+        }
         match Writer::begin(file) {
             Ok(writer) => Ok(Self { writer, paths }),
             Err(e) => paths.cleanup(Err(FileError::Write(e)), false, |p| fs::remove_file(p)),

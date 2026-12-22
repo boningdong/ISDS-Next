@@ -24,7 +24,13 @@ impl Server {
         let worker = thread::Builder::new()
             .name("isds-session".into())
             .spawn(move || {
+                #[cfg(isds_qualification)]
+                let _panic = crate::qualification::OnPanic("server panic");
                 let result = serve(listener, stop, id, hub.as_ref());
+                #[cfg(isds_qualification)]
+                if result.is_err() {
+                    crate::qualification::owner().fail("server failed");
+                }
                 if let Some(hub) = hub {
                     lock(&hub).stop();
                 }
@@ -37,6 +43,10 @@ impl Server {
     }
 
     pub fn stop(&mut self) -> Result<()> {
+        #[cfg(isds_qualification)]
+        if self.wake.is_some() {
+            crate::qualification::owner().closing();
+        }
         self.wake.take();
         match self.worker.take() {
             Some(worker) => worker.join().map_err(|_| Error::Io)?,
@@ -67,6 +77,8 @@ impl Peer {
     fn new(stream: UnixStream, hub: Option<&Hub>) -> Result<Self> {
         stream.set_nonblocking(true)?;
         local::verify(&stream)?;
+        #[cfg(isds_qualification)]
+        crate::qualification::verify(&stream, true)?;
         #[cfg(test)]
         crate::tests::load::constrain(&stream);
         Ok(Self {
@@ -203,8 +215,14 @@ fn serve(listener: UnixListener, stop: UnixStream, id: Identity, hub: Option<&Hu
         }
         let mut events = active.into_iter();
         peers.retain_mut(|peer| {
-            peer.advance(id, events.next().unwrap_or(false), drain.is_some())
-                .is_ok()
+            let kept = peer
+                .advance(id, events.next().unwrap_or(false), drain.is_some())
+                .is_ok();
+            #[cfg(isds_qualification)]
+            if !kept && drain.is_none() {
+                crate::qualification::owner().fail("owner lost");
+            }
+            kept
         });
         if let Some(end) = drain {
             if peers.is_empty() || Instant::now() >= end {
@@ -221,6 +239,9 @@ fn serve(listener: UnixListener, stop: UnixStream, id: Identity, hub: Option<&Hu
                         peers.push(peer);
                         #[cfg(test)]
                         crate::tests::load::admitted(peers.len());
+                    } else {
+                        #[cfg(isds_qualification)]
+                        crate::qualification::owner().fail("peer rejected");
                     }
                 }
                 Ok(_) => (),

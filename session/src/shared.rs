@@ -3,6 +3,8 @@ pub(crate) mod protocol;
 pub(crate) mod state;
 pub(crate) mod worker;
 
+#[cfg(isds_qualification)]
+use crate::qualification::owner;
 use crate::{Endpoint, Error, Identity, Reservation, Result, Server, SessionWinner, Source, elect};
 pub use client::{Capture, SharedClient, SharedError};
 use isds_acquisition::{CaptureId, Origin, Settings, Simulator};
@@ -53,7 +55,15 @@ impl LiveHost {
     pub fn shutdown(mut self) -> std::result::Result<Report, ShutdownError> {
         let transport = self.server.stop().err();
         let worker = self.worker.finish();
+        #[cfg(isds_qualification)]
+        owner().event("joined");
         let endpoint = self.endpoint.retire().err();
+        #[cfg(isds_qualification)]
+        owner().event(if endpoint.is_none() {
+            "retired"
+        } else {
+            "retire error"
+        });
         match (transport, worker, endpoint) {
             (None, Ok(report), None) => Ok(report),
             (transport, worker, endpoint) => Err(ShutdownError {
@@ -74,12 +84,23 @@ fn input(id: Identity, guard: Guard) -> Input {
         },
         Source::Device => {
             let (source, failures) = DeviceSource::new(id.instance, move |settings| {
-                guard
-                    .lock()
-                    .map_err(|_| isds_device::Error::Ownership)?
-                    .device()
-                    .ok_or(isds_device::Error::Ownership)?
-                    .capture(settings)
+                #[cfg(isds_qualification)]
+                owner().event("source callback");
+                let mut reservation = guard.lock().map_err(|_| isds_device::Error::Ownership)?;
+                let device = reservation.device().ok_or(isds_device::Error::Ownership)?;
+                #[cfg(isds_qualification)]
+                if !owner().dispatch() {
+                    return Err(isds_device::Error::Interrupted);
+                }
+                let result = device.capture(settings);
+                #[cfg(isds_qualification)]
+                {
+                    drop(reservation);
+                    if !owner().returned(&result) && result.is_ok() {
+                        return Err(isds_device::Error::Interrupted);
+                    }
+                }
+                result
             });
             Input {
                 minimum: source.settings().samples_per_channel,
@@ -135,9 +156,55 @@ fn start_checked(
             return Err(Error::UnsupportedSettings);
         }
         let worker = Worker::start(id, input, initial)?;
-        let server = Server::start(listener, id, Some(worker.hub.clone()))?;
-        let client = SharedClient::join(endpoint.local_client()?, role)?;
-        endpoint.publish()?;
+        let mut server = None;
+        let startup = (|| {
+            #[cfg(isds_offline_fixture)]
+            if crate::qualification::fault("server") {
+                return Err(Error::Io);
+            }
+            server = Some(Server::start(listener, id, Some(worker.hub.clone()))?);
+            #[cfg(isds_qualification)]
+            {
+                owner().event("bound");
+                crate::qualification::arm();
+            }
+            #[cfg(isds_offline_fixture)]
+            if crate::qualification::fault("join") {
+                return Err(Error::Io);
+            }
+            let client = SharedClient::join(endpoint.local_client()?, role)?;
+            #[cfg(isds_qualification)]
+            owner().event("joined local");
+            #[cfg(isds_offline_fixture)]
+            if crate::qualification::fault("publish") {
+                return Err(Error::Io);
+            }
+            endpoint.publish()?;
+            Ok(client)
+        })();
+        let client = match startup {
+            Ok(client) => client,
+            Err(primary) => {
+                #[cfg(isds_qualification)]
+                {
+                    owner().fail("startup");
+                    if server.as_mut().is_some_and(|s| s.stop().is_err()) {
+                        owner().fail("startup server cleanup");
+                    }
+                    let mut worker = worker;
+                    match worker.finish() {
+                        Ok(report) if report.cleanup.is_none() && !report.panicked => (),
+                        _ => owner().fail("startup worker cleanup"),
+                    }
+                    owner().event("startup retire");
+                    if endpoint.retire().is_err() {
+                        owner().fail("startup retirement");
+                    }
+                }
+                return Err(primary);
+            }
+        };
+        let server = server.ok_or(Error::Io)?;
         Ok((
             Some(LiveHost {
                 server,

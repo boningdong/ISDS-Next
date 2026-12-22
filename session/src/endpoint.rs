@@ -202,6 +202,10 @@ impl Directory {
 
     // Called exclusively under the corresponding source reservation.
     pub(super) fn recover(&self) -> Result<()> {
+        #[cfg(isds_qualification)]
+        if !matches!(self.record().symlink_metadata(),Err(e) if e.kind()==ErrorKind::NotFound) {
+            return Err(Error::Conflict);
+        }
         let (record, inode) = match self.read() {
             Err(Error::Unavailable) => return Ok(()),
             other => other?,
@@ -269,6 +273,8 @@ impl Endpoint {
         let until = Instant::now() + TIMEOUT;
         let stream = local::connect(&self.directory.socket(self.record.instance), until)?;
         local::verify(&stream)?;
+        #[cfg(isds_qualification)]
+        crate::qualification::verify(&stream, false)?;
         Client::hello(stream, self.identity(), until)
     }
 
@@ -298,7 +304,14 @@ impl Endpoint {
             self.published = Some(inode);
             Ok(())
         })();
-        remove(&temp, inode, false)?;
+        #[cfg(isds_qualification)]
+        if result.is_err() {
+            crate::qualification::owner().fail("publish");
+        }
+        remove(&temp, inode, false).inspect_err(|_| {
+            #[cfg(isds_qualification)]
+            crate::qualification::owner().fail("pending cleanup");
+        })?;
         result
     }
 
@@ -324,6 +337,9 @@ impl Endpoint {
 
 impl Drop for Endpoint {
     fn drop(&mut self) {
-        let _ = self.retire();
+        let _ = self.retire().inspect_err(|_| {
+            #[cfg(isds_qualification)]
+            crate::qualification::owner().fail("retirement");
+        });
     }
 }

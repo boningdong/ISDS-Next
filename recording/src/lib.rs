@@ -6,6 +6,8 @@ mod indexed;
 mod record;
 
 pub use destination::{Destination, FileError, validate_filename};
+#[cfg(isds_qualification)]
+pub use destination::{FIXTURE, Publication};
 pub use indexed::Indexed;
 
 use isds_acquisition::{CaptureId, Frame};

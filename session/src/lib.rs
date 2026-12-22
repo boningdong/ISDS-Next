@@ -4,6 +4,8 @@
 mod endpoint;
 mod json;
 mod local;
+#[cfg(isds_qualification)]
+pub mod qualification;
 mod server;
 mod shared;
 #[cfg(feature = "test-support")]
@@ -150,6 +152,8 @@ pub fn start_or_attach<T>(
 
 enum SessionWinner<T> {
     Host(T),
+    // Keep the normal result handling shared; restricted election refuses Busy.
+    #[cfg_attr(isds_qualification, allow(dead_code))]
     Attached(Client),
 }
 
@@ -188,9 +192,13 @@ fn reserve_or_attach<T>(
     start: impl FnOnce(Directory, Reservation) -> Result<T>,
 ) -> Result<SessionWinner<T>> {
     let directory = Directory::open(source, true)?;
+    #[cfg(not(isds_qualification))]
     let until = Instant::now() + TIMEOUT;
+    #[cfg(isds_qualification)]
+    qualification::owner().event("election");
     let reservation = match directory.reserve() {
         Ok(guard) => guard,
+        #[cfg(not(isds_qualification))]
         Err(Error::Busy) => {
             #[cfg(test)]
             tests::pause("busy", Some(until));
@@ -208,6 +216,15 @@ fn reserve_or_attach<T>(
         }
         Err(error) => return Err(error),
     };
+    #[cfg(isds_qualification)]
+    {
+        let Reservation::Device(owner) = &reservation else {
+            return Err(Error::Access);
+        };
+        if !qualification::owner().reserved(owner.lock_identity().map_err(|_| Error::UnsafePath)?) {
+            return Err(Error::Conflict);
+        }
+    }
     #[cfg(test)]
     tests::pause("reserved", None);
     start(directory, reservation).map(SessionWinner::Host)

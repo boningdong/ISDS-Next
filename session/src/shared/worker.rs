@@ -52,6 +52,8 @@ impl Worker {
     }
 
     pub fn finish(&mut self) -> Result<Report> {
+        #[cfg(isds_qualification)]
+        crate::qualification::owner().closing();
         lock(&self.hub).stop();
         let handle = self.thread.take().ok_or(Error::Io)?;
         handle.thread().unpark();
@@ -63,8 +65,14 @@ fn supervise(id: Identity, mut input: Input, capabilities: Capabilities, state: 
     use std::panic::{AssertUnwindSafe, catch_unwind};
     let mut report = Report::default();
     let result = catch_unwind(AssertUnwindSafe(|| {
+        #[cfg(isds_qualification)]
+        let _panic = crate::qualification::OnPanic("worker panic");
         run(id, input.source.as_mut(), &capabilities, &state)
     }));
+    #[cfg(isds_qualification)]
+    if !matches!(result, Ok(Ok(()))) {
+        crate::qualification::owner().fail("worker failed");
+    }
     match result {
         Ok(Ok(())) => (),
         Ok(Err(error)) => {
@@ -143,6 +151,13 @@ fn run(
             configured = revision;
         }
         number = number.checked_add(1).ok_or(SourceError::CounterExhausted)?;
+        #[cfg(isds_qualification)]
+        if !crate::qualification::owner().charge(id, number, &mut |commit| {
+            let mut state = lock(hub);
+            state.begin_pull() == Some((revision, settings)) && revision == 1 && commit()
+        }) {
+            return Err(SourceError::CaptureFailed);
+        }
         let frame = source.pull()?;
         if frame.metadata().id != id.capture_id(number)
             || frame.metadata().requested != settings
@@ -154,8 +169,16 @@ fn run(
         {
             return Err(SourceError::CaptureFailed);
         }
+        #[cfg(isds_qualification)]
+        if !crate::qualification::owner().verified(&frame) {
+            return Err(SourceError::CaptureFailed);
+        }
         let body = encode(&frame).ok_or(SourceError::CaptureFailed)?;
         lock(hub).publish(number, revision, body);
+        #[cfg(isds_qualification)]
+        if number == 2 {
+            return Ok(());
+        }
         let span =
             Duration::from_secs_f64(settings.samples_per_channel as f64 / settings.rate_hz as f64);
         let period = span.max(Duration::from_millis(16));
