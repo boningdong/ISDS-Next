@@ -1,11 +1,17 @@
 """Challenge the validator with altered successful evidence from this run."""
 
 import copy
+import hashlib
 import json
 import struct
+import tempfile
 import zlib
+from pathlib import Path
+from types import SimpleNamespace
 
+from inventory import inspect_exit
 from oracle import output, recording, require, screen, transaction
+from validator import private_id
 
 
 def rejects(check, *args):
@@ -49,6 +55,64 @@ def messages(directory, phase):
         obj = json.loads(item.read_bytes())
         if obj["key"][6] == phase:
             yield obj
+
+
+def challenge_links(directory, blob, altered, session, originals):
+    """Exercise the post-exit reader with private two-name copies and no child log."""
+    for fault, reason in (
+        ("content", "v1 content"),
+        ("digest", "committed digest mismatch"),
+        ("mode", "unsafe destination metadata"),
+        ("alias", "unexpected alias"),
+        ("foreign", "untrusted destination identity"),
+        ("symlink", "unsafe evidence metadata"),
+        ("success", "successful exit with retained staging"),
+    ):
+        evidence = directory / f"reject-{fault}"
+        evidence.mkdir()
+        with tempfile.TemporaryDirectory() as home:
+            work = Path(home)
+            stage, dest = work / "test.partial", work / "fresh.isds"
+            stage.write_bytes(blob)
+            validator = SimpleNamespace(
+                directory=evidence,
+                staging=list(private_id(stage.lstat())),
+                staging_name=stage.name,
+                digest=hashlib.sha256(blob).hexdigest(),
+                session=session,
+                originals=originals,
+                sentinel=None,
+            )
+            if fault == "foreign":
+                dest.write_bytes(blob)
+            elif fault == "symlink":
+                dest.symlink_to(stage)
+            else:
+                dest.hardlink_to(stage)
+            if fault == "content":
+                dest.write_bytes(altered)
+            elif fault == "digest":
+                validator.digest = "0" * 64
+            elif fault == "mode":
+                dest.chmod(0o400)
+            elif fault == "alias":
+                stage.rename(work / "other.partial")
+            rejects(inspect_exit, work, validator, 0 if fault == "success" else 1)
+            facts = json.loads((evidence / "inventory.json").read_bytes())
+            require(facts["verification_error"] == reason, "wrong readback denial")
+            saved = evidence / "committed"
+            if fault in ("content", "digest", "success"):
+                require(
+                    saved.read_bytes() == dest.read_bytes() and facts["residue"] == [stage.name],
+                    "missing failed readback",
+                )
+                require(
+                    facts["digest_match"] == (fault == "success")
+                    and facts["frames_verified"] == (fault != "content"),
+                    "lost content decision",
+                )
+            else:
+                require(not saved.exists(), "unsafe readback")
 
 
 def challenge(directory):
@@ -117,6 +181,8 @@ def challenge(directory):
                 altered[position] ^= 1
                 struct.pack_into("<I", altered, end, zlib.crc32(altered[offset:end]))
                 rejects(recording, altered, session, originals)
+                if position == end - 1 and offset == 10:
+                    challenge_links(directory, blob, altered, session, originals)
         offset = end + 4
     require(offset == len(blob), "trailing data")
     measured = json.loads((directory / "measure/out").read_bytes())["result"]

@@ -26,6 +26,11 @@ Never substitute an installed, ordinary or hardware-capable binary for the fixtu
 `validator.py` owns the parent side of the one-request-at-a-time protocol and checked evidence storage.
 It pins the child streams before launch, checks their append-only prefixes and verifies immutable numbered messages before each acknowledgement.
 `inventory.py` records names, file identities and link counts after exit, before diagnostics are parsed.
+`retained` and `retained-report` deny directory writes after link until the child exits.
+Only the original staging name and destination may share the trusted inode on cleanup failure.
+The harness saves the actual destination bytes, checks the staged digest and both original frames, and replays both positions and channels before teardown.
+Clean success still requires one link.
+The `reject-*` fixtures challenge identity, link count, mode, digest and valid-CRC content independently.
 An unresolved staging cleanup leaves both the displaced original and the substitute untouched for inspection.
 `decisions.py` checks first-cause records and the ordering of reservation, teardown and release.
 `oracle.py` checks protocol events, waveforms, exact v1 bytes, CLI output and measurements independently of Rust.

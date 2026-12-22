@@ -2,12 +2,49 @@
 
 import hashlib
 import json
+import os
 import stat
 
 from oracle import recording, require
-from validator import store
+from validator import private_id, store
 
 SENTINEL = b"preserve this unrelated sentinel"
+
+
+def read_destination(work, validator, facts):
+    dest = work / "fresh.isds"
+    names = [dest]
+    if facts["residue"]:
+        require(facts["residue"] == [validator.staging_name], "unexpected alias")
+        names.append(work / validator.staging_name)
+
+    def verify(m):
+        require(
+            [m.st_dev, m.st_ino] == validator.staging
+            and stat.S_ISREG(m.st_mode)
+            and m.st_uid == os.geteuid()
+            and stat.S_IMODE(m.st_mode) == 0o600
+            and m.st_nlink == len(names)
+            and m.st_size <= 1 << 20,
+            "unsafe destination metadata",
+        )
+
+    for path in names:
+        verify(path.lstat())
+    with os.fdopen(os.open(dest, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        verify(os.fstat(stream.fileno()))
+        blob = stream.read((1 << 20) + 1)
+        verify(os.fstat(stream.fileno()))
+    for path in names:
+        verify(path.lstat())
+    store(validator.directory / "committed", blob)
+    facts["sha256"] = hashlib.sha256(blob).hexdigest()
+    facts["digest_match"] = facts["sha256"] == validator.digest
+    facts["frames_verified"] = False
+    recording(blob, validator.session, validator.originals)
+    facts["frames_verified"] = True
+    require(facts["digest_match"], "committed digest mismatch")
+    require(facts["exit"] != 0 or len(names) == 1, "successful exit with retained staging")
 
 
 def inspect_exit(work, validator, status):
@@ -26,6 +63,7 @@ def inspect_exit(work, validator, status):
     facts = {
         "exit": status,
         "staging": validator.staging,
+        "staging_name": validator.staging_name,
         "destination": actual,
         "committed": committed,
         "residue": residue,
@@ -35,21 +73,49 @@ def inspect_exit(work, validator, status):
         "measured": (work / "measured").exists(),
     }
     directory = validator.directory
-    store(directory / "inventory.json", json.dumps({**facts, "files": files}).encode())
-    if committed:
-        require(
-            stat.S_ISREG(final["mode"]) and stat.S_IMODE(final["mode"]) == 0o600 and final["links"] == 1,
-            "destination permissions",
-        )
-        blob = (work / "fresh.isds").read_bytes()
-        store(directory / "committed", blob)
-        require(hashlib.sha256(blob).hexdigest() == validator.digest, "committed bytes")
-        recording(blob, validator.session, validator.originals)
+    try:
+        if committed:
+            read_destination(work, validator, facts)
+        elif actual is not None:
+            facts["conflict"] = "destination identity differs from staging"
+            require(
+                list(private_id((work / "fresh.isds").lstat())) == validator.sentinel == actual,
+                "untrusted destination identity",
+            )
+    except (OSError, ValueError) as error:
+        facts["verification_error"] = str(error)
+        raise
+    finally:
+        store(directory / "inventory.json", json.dumps({**facts, "files": files}).encode())
     return facts
 
 
 def check_cleanup(work, facts, action, events, directory):
     partial = list(work.glob("*.partial"))
+    if action == "retain":
+        require(
+            facts["residue"] == [facts["staging_name"]]
+            and partial == [work / facts["staging_name"]]
+            and facts["committed"]
+            and facts["digest_match"]
+            and facts["frames_verified"],
+            "missing verified two-name publication",
+        )
+        require(
+            events.index({"committed": True}) < events.index("staging cleanup unresolved")
+            and "cleaned" not in events,
+            "lost unlink failure",
+        )
+        if facts["case"] == "ok":
+            error = json.loads((directory / "out").read_bytes())["error"]
+            require(
+                facts["exit"] == 1
+                and error["code"] == "recording_io"
+                and "Permission denied" in error["message"]
+                and "already committed" in error["message"],
+                "missing cleanup report",
+            )
+        return
     if action != "substitute":
         require(not partial and not facts["residue"], "unexpected staging residue")
         return

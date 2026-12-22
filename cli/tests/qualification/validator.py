@@ -104,7 +104,10 @@ def sequence(command):
 
 
 class Validator:
-    def __init__(self, directory, pid, command, launch, lock, marker, evidence):
+    def __init__(self, directory, pid, command, launch, lock, marker, evidence, work):
+        self.work = work
+        self.staging_name = None
+        self.sentinel = None
         self.directory, self.pid, self.command = directory, pid, command
         self.launch, self.deadline = launch, launch + 5 * SECOND
         self.lock, self.marker = lock, marker
@@ -153,6 +156,9 @@ class Validator:
         if phase == "start":
             require(data == self.marker, "wrong executable")
         elif phase == "created":
+            names = list(self.work.glob("*.partial"))
+            require(len(names) == 1 and list(private_id(names[0].lstat())) == data, "unsafe staging")
+            self.staging_name = names[0].name
             self.staging = data
         elif phase == "reserved":
             require(data == self.lock, "reservation changed")

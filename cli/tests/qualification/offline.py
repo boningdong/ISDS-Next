@@ -186,6 +186,9 @@ def barrier(work, child, sock, probe, action, directory):
                 pass
     elif action == "sentinel":
         (work / "fresh.isds").write_bytes(b"keep")
+        sentinel = identity(work / "fresh.isds")
+        (work / "continue").touch()
+        return sentinel
     elif action == "substitute":
         stage = next(work.glob("*.partial"))
         stage.rename(work / "original")
@@ -221,6 +224,14 @@ def barrier(work, child, sock, probe, action, directory):
             file.write(b"\x00")
     elif action == "unlink":
         next(work.glob("*.partial")).unlink()
+    elif action == "retain":
+        require(point == "linked", "early unlink denial")
+        # Wake the child from outside the now read-only fixture directory.
+        marker = directory.resolve() / "marker"
+        (work / "continue").symlink_to(marker)
+        work.chmod(0o500)
+        marker.touch()
+        return
     elif action == "late":
         time.sleep(0.28)
     else:
@@ -234,7 +245,7 @@ def supervise(child, sock, validator, work, case, action, probe):
     sock.settimeout(0.01)
     while True:
         if action and (work / "paused").exists() and (work / "paused").stat().st_size:
-            barrier(work, child, sock, probe, action, validator.directory)
+            validator.sentinel = barrier(work, child, sock, probe, action, validator.directory)
             action = None
             if sock.fileno() < 0:
                 return
@@ -313,6 +324,8 @@ def exercise(
         contextlib.ExitStack() as stack,
     ):
         work = Path(home)
+        if action == "retain":
+            stack.callback(work.chmod, 0o700)
         (work / "transfers").write_bytes(transfers(case))
         path = work / ".isds.lock"
         path.touch()
@@ -373,7 +386,9 @@ def exercise(
             child.close()
             diag.close()
             require(not parent.get_inheritable() and child.fileno() == -1, "leaked endpoint")
-            validator = Validator(directory, p.pid, command, launch, identity(path), MARKER, evidence)
+            validator = Validator(
+                directory, p.pid, command, launch, identity(path), MARKER, evidence, work
+            )
             refusal = None
             try:
                 supervise(p, parent, validator, work, case, action, probe)
@@ -383,6 +398,8 @@ def exercise(
                 parent.close()
             _, status, usage = os.wait4(p.pid, 0)
             p.returncode = os.waitstatus_to_exitcode(status)
+            if action == "retain":
+                work.chmod(0o700)
             wall = now() - launch
             cpu = time.process_time_ns() - start_cpu
             inventory = inspect_exit(work, validator, p.returncode)
@@ -491,6 +508,8 @@ def exercise(
             "evidence": sum(x.stat().st_size for x in directory.iterdir()),
         }
         check_cleanup(work, facts, action, events, directory)
+        if action == "retain":
+            replay(ordinary, work, validator)
         if action == "sentinel":
             require((work / "fresh.isds").read_bytes() == b"keep", "replaced destination")
         if case == "stale":
@@ -651,6 +670,17 @@ def suite(directory, binary, ordinary):
     run("sync-fault", case="sync", entries=2)
     run("unlink-fault", pause="linked", action="unlink", commits=True, entries=2)
     run("unlink-report", case="report", pause="linked", action="unlink", commits=True, entries=2)
+    for label, case in (("retained", "ok"), ("retained-report", "report")):
+        run(
+            label,
+            case=case,
+            pause="linked",
+            action="retain",
+            commits=True,
+            entries=2,
+            expected=("session", ["staging cleanup unresolved"]),
+        )
+    run("retained-recovery", success=True, entries=2)
     run("report-fault", case="report", commits=True, entries=2)
     run("absent-report", case="absent", commits=True, entries=2)
     run("lost-during-sync", pause="synced", action="close", entries=2)
