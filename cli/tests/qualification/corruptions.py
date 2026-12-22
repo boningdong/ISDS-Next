@@ -16,6 +16,34 @@ def rejects(check, *args):
     raise AssertionError(f"accepted mutation: {check.__name__}")
 
 
+def check_overflow(trace, failed_release):
+    rows = trace["rows"]
+    require(trace["truncated"] and len(rows) <= 1024, "overflow not latched")
+    require(bool(trace["error"]) == failed_release, "transport result lost")
+    if failed_release:
+        require("release interface" in trace["error"], "missing release cause")
+    events = [row.split(" ", 1)[1] for row in rows]
+    cursor = 0
+    for channel in (2, 1):
+        cursor = events.index(f"attempt CH{channel} off: 1", cursor)
+        reply = events.index(
+            f"CH{channel} off expected=[02, 0{channel}, 10] length=4 matched status=01 ordinary", cursor
+        )
+        fields = events[reply - 1].split()
+        require(
+            fields[:4] == ["transfer", f"Stop{channel}", "Read", "0"]
+            and 1000000 <= int(fields[4]) <= (1250000000 if channel == 2 else 2000000000)
+            and fields[5:] == ["Complete(4)"],
+            "lost final transfer",
+        )
+        cursor = events.index(f"CH{channel} off: 1", reply)
+    outcome = "release failed: 0" if failed_release else "released interface: 0"
+    require(
+        events[cursor + 1 :] == ["release attempt: 0", outcome, "fixture drop", "port dropped"],
+        "release and drop chronology",
+    )
+
+
 def messages(directory, phase):
     for item in sorted(directory.glob("[0-9][0-9].json")):
         obj = json.loads(item.read_bytes())

@@ -15,7 +15,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from corruptions import challenge
+from corruptions import challenge, check_overflow
 from inventory import SENTINEL, check_cleanup, inspect_exit
 from oracle import output, recording, require
 from validator import Evidence, Validator, identity, now, store
@@ -101,7 +101,11 @@ def transfers(case):
     for i in range(16384):
         samples[2056 + 2 * i] = 100 if i % 1000 < 500 else 140
         samples[2057 + 2 * i] = 120 + (4 if case == "bad-ch2" and i % 1000 >= 500 else 0)
-    replies += [samples, bytes.fromhex("02021001"), bytes.fromhex("02011001")]
+    replies.append(samples)
+    for channel in (2, 1):
+        if case.startswith("cleanup-overflow") and (channel == 2 or case.endswith("release")):
+            replies.extend([bytes.fromhex("00fffe10")] * 140)
+        replies.append(bytes([2, channel, 16, 1]))
     return b"".join(struct.pack(">H", len(r)) + r for r in replies)
 
 
@@ -415,6 +419,9 @@ def exercise(
         traces = [e for e in events if isinstance(e, dict) and "rows" in e]
         opens, appends, measured = inventory["opens"], inventory["appends"], inventory["measured"]
         require(opens == len(traces), "lost device evidence")
+        if case.startswith("cleanup-overflow") or case == "overflow":
+            check_overflow(traces[0], case.endswith("release"))
+            require(not appends and refusal == "incomplete", "overflow accepted")
         ledger = next(e["end"] for e in events if isinstance(e, dict) and "end" in e)
         require(
             ledger["charged"] == ledger["suppressed"] + ledger["success"] + ledger["failure"]
@@ -550,6 +557,8 @@ def suite(directory, binary, ordinary):
         "altered",
         "write",
         "overflow",
+        "cleanup-overflow",
+        "cleanup-overflow-release",
         "missing-verdict",
         "changed",
     ):

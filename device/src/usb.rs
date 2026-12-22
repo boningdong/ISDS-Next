@@ -117,6 +117,8 @@ pub(crate) fn with_port<R>(
     #[cfg(isds_qualification)]
     port.event("claim attempt", 0);
     if let Err(error) = port.handle.claim_interface(0) {
+        #[cfg(isds_qualification)]
+        crate::observations::enter(crate::observations::Stage::Release);
         drop(port);
         #[cfg(isds_qualification)]
         crate::observations::event(format_args!("port dropped without claim"));
@@ -126,10 +128,14 @@ pub(crate) fn with_port<R>(
     let result = claimed(port, operation, |port| {
         #[cfg(isds_qualification)]
         {
-            crate::observations::cleanup();
+            crate::observations::enter(crate::observations::Stage::Release);
             port.event("release attempt", 0);
         }
-        port.handle.release_interface(0).map_err(usb_error)?;
+        if let Err(error) = port.handle.release_interface(0) {
+            #[cfg(isds_qualification)]
+            port.event("release failed", 0);
+            return Err(usb_error(error));
+        }
         port.event("released interface", 0);
         Ok(())
     });

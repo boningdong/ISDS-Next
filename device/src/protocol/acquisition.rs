@@ -260,10 +260,12 @@ impl<T: SampleTransport> Exchange<'_, T> {
 
     fn shutdown(&mut self, frame: &mut Frame) -> Result<(), Error> {
         #[cfg(isds_qualification)]
-        crate::observations::cleanup();
+        use crate::observations::{Stage, enter};
         let end = self.timing.now() + Duration::from_secs(2);
         let mut result = Ok(());
         if self.pending > 0 {
+            #[cfg(isds_qualification)]
+            enter(Stage::Drain);
             self.timing.phase = Phase::Drain;
             self.deadline = end - Duration::from_millis(1500);
             result = self
@@ -271,6 +273,12 @@ impl<T: SampleTransport> Exchange<'_, T> {
                 .map_err(|e| Error::Phase("drain", Box::new(e)));
         }
         for channel in (1..=frame.enabled).rev() {
+            #[cfg(isds_qualification)]
+            enter(if channel == 2 {
+                Stage::Stop2
+            } else {
+                Stage::Stop1
+            });
             let (name, reserve) = if channel == 2 {
                 self.timing.phase = Phase::Stop2;
                 self.port.phase("attempt CH2 off");
