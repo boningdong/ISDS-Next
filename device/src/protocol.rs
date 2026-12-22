@@ -124,7 +124,10 @@ impl<'a, T: Transport> Exchange<'a, T> {
         Ok(())
     }
 
-    fn descriptor(&mut self) -> Result<(Capabilities, Option<profile::WidePreset>), Error> {
+    fn descriptor<R>(
+        &mut self,
+        decode: impl FnOnce(&[u8; profile::LENGTH]) -> Result<R, Error>,
+    ) -> Result<R, Error> {
         let mut bytes = [0; profile::LENGTH];
         let mut pending = &mut bytes[..];
         while !pending.is_empty() {
@@ -140,7 +143,7 @@ impl<'a, T: Transport> Exchange<'a, T> {
             pending[..count].copy_from_slice(&packet[..count]);
             pending = &mut pending[count..];
         }
-        profile::decode(&bytes)
+        decode(&bytes)
     }
 }
 
@@ -153,6 +156,14 @@ fn handshake(
     port: &mut impl Transport,
     deadline: Instant,
 ) -> Result<(Capabilities, Option<profile::WidePreset>), Error> {
+    handshake_with(port, deadline, profile::decode)
+}
+
+pub(crate) fn handshake_with<R>(
+    port: &mut impl Transport,
+    deadline: Instant,
+    decode: impl FnOnce(&[u8; profile::LENGTH]) -> Result<R, Error>,
+) -> Result<R, Error> {
     let mut exchange = Exchange::new(port, deadline);
     exchange.echo(&[0xff, 0xff, 0xff, 0xff, 0xff, 0x11, 0x22, 0x33, 0x44, 0x55])?;
     // This is a synchronization token; the device supplies the second half.
@@ -160,7 +171,7 @@ fn handshake(
     exchange.send(&pair[..5])?;
     exchange.receive(&mut pair[5..])?;
     exchange.send(&pair)?;
-    let capabilities = exchange.descriptor()?;
+    let capabilities = exchange.descriptor(decode)?;
     exchange.echo(&[0xaa])?;
     exchange.budget(Route::Read, Check::After)?;
     Ok(capabilities)

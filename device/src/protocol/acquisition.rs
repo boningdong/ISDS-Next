@@ -57,6 +57,30 @@ impl<'a, T: SampleTransport> Qualified<'a, T> {
 
     pub(crate) fn frame(&mut self, timing: Timing<'_>) -> Result<RawCapture, Error> {
         let settings = self.settings.clone();
+        let (elapsed, adc_codes) = self.receive(
+            timing,
+            [Gains {
+                coarse: profile::WIDE_GAIN,
+                fine: profile::FINE_GAIN,
+            }; 2],
+        )?;
+        Ok(RawCapture {
+            settings,
+            unverified_inputs: UnverifiedInputs {
+                requested_gain: "wide",
+                requested_coupling: "DC",
+            },
+            elapsed,
+            adc_codes,
+        })
+    }
+
+    fn receive(
+        &mut self,
+        timing: Timing<'_>,
+        gains: [Gains; 2],
+    ) -> Result<(Duration, Vec<u8>), Error> {
+        let settings = &self.settings;
         let pairs = (PREFIX + settings.samples_per_channel).next_multiple_of(1024);
         let mut frame = Frame {
             bytes: vec![0; pairs * PAIR_BYTES + PACKET - 1],
@@ -69,7 +93,7 @@ impl<'a, T: SampleTransport> Qualified<'a, T> {
             timing,
             pending: 0,
         };
-        let result = exchange.acquire(&mut frame, settings.rate_hz, pairs);
+        let result = exchange.acquire(&mut frame, settings.rate_hz, pairs, gains);
         let elapsed = exchange.timing.now().duration_since(start);
         finish(result, exchange.shutdown(&mut frame))?;
 
@@ -78,16 +102,14 @@ impl<'a, T: SampleTransport> Qualified<'a, T> {
             .bytes
             .copy_within(PREFIX * PAIR_BYTES..PREFIX * PAIR_BYTES + retained, 0);
         frame.bytes.truncate(retained);
-        Ok(RawCapture {
-            settings,
-            unverified_inputs: UnverifiedInputs {
-                requested_gain: "wide",
-                requested_coupling: "DC",
-            },
-            elapsed,
-            adc_codes: frame.bytes,
-        })
+        Ok((elapsed, frame.bytes))
     }
+}
+
+#[derive(Clone, Copy)]
+struct Gains {
+    coarse: [u8; 2],
+    fine: [u8; 2],
 }
 
 struct Frame {
@@ -158,7 +180,13 @@ impl<T: SampleTransport> Exchange<'_, T> {
         }
     }
 
-    fn acquire(&mut self, frame: &mut Frame, hz: u32, pairs: usize) -> Result<(), Error> {
+    fn acquire(
+        &mut self,
+        frame: &mut Frame,
+        hz: u32,
+        pairs: usize,
+        gains: [Gains; 2],
+    ) -> Result<(), Error> {
         self.command("scope start", &value(DEVICE, 0x12, 0))?;
         for channel in 1..=2 {
             frame.enabled = channel;
@@ -166,11 +194,11 @@ impl<T: SampleTransport> Exchange<'_, T> {
         }
         let [a, b, c, d] = hz.to_le_bytes();
         self.command("sample rate", &[2, DEVICE, 8, 4, 0, 0, 0, a, b, c, d])?;
-        for channel in 1..=2 {
-            self.command("coarse gain", &gain(channel, 6, profile::WIDE_GAIN))?;
+        for (channel, input) in (1..=2).zip(gains) {
+            self.command("coarse gain", &gain(channel, 6, input.coarse))?;
         }
-        for channel in 1..=2 {
-            self.command("fine gain", &gain(channel, 4, profile::FINE_GAIN))?;
+        for (channel, input) in (1..=2).zip(gains) {
+            self.command("fine gain", &gain(channel, 4, input.fine))?;
         }
         for channel in 1..=2 {
             self.command("DC coupling", &value(channel, 0x19, 0))?;

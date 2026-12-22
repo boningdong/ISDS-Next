@@ -16,60 +16,74 @@ impl RawCapture {
     /// Convert an existing raw capture without accessing the device.
     /// Supply a unique source session and increasing capture number within it.
     pub fn into_frame(self, session: u64, number: u64) -> Result<Frame, ConversionError> {
-        let width = self.settings.channels.len();
-        let count = self.settings.samples_per_channel;
-        let expected = count.checked_mul(width).ok_or(ConversionError::Overflow)?;
-        if self.settings != CaptureSettings::default() {
-            return Err(ConversionError::UnsupportedSettings);
-        }
-        if self.adc_codes.len() != expected {
-            return Err(ConversionError::LengthMismatch {
-                expected,
-                received: self.adc_codes.len(),
-            });
-        }
-
-        let metadata = Metadata {
-            id: CaptureId {
+        assemble(
+            self.settings,
+            self.elapsed,
+            self.adc_codes,
+            CaptureId {
                 origin: Origin::Device,
                 session,
                 number,
             },
-            requested: Settings {
-                rate_hz: self.settings.rate_hz,
-                samples_per_channel: count,
+            |_| InputSettings {
+                gain: self.unverified_inputs.requested_gain.into(),
+                coupling: self.unverified_inputs.requested_coupling.into(),
             },
-            applied: None,
-            first_index: None,
-            host_elapsed: Some(self.elapsed),
-            preceding: Boundary::Unknown,
-            within: Continuity::Unknown,
-        };
-        let channels = self
-            .settings
-            .channels
-            .into_iter()
-            .enumerate()
-            .map(|(offset, id)| {
-                let codes = self
-                    .adc_codes
-                    .iter()
-                    .skip(offset)
-                    .step_by(width)
-                    .copied()
-                    .collect();
-                Channel {
-                    id,
-                    label: format!("CH{id}"),
-                    requested: Some(InputSettings {
-                        gain: self.unverified_inputs.requested_gain.into(),
-                        coupling: self.unverified_inputs.requested_coupling.into(),
-                    }),
-                    applied: None,
-                    samples: Samples::AdcCodes(codes),
-                }
-            })
-            .collect();
-        Frame::new(metadata, channels).map_err(ConversionError::InvalidFrame)
+        )
     }
+}
+
+pub(crate) fn assemble(
+    settings: CaptureSettings,
+    elapsed: std::time::Duration,
+    adc_codes: Vec<u8>,
+    id: CaptureId,
+    requested: impl Fn(usize) -> InputSettings,
+) -> Result<Frame, ConversionError> {
+    let width = settings.channels.len();
+    let count = settings.samples_per_channel;
+    let expected = count.checked_mul(width).ok_or(ConversionError::Overflow)?;
+    if settings != CaptureSettings::default() {
+        return Err(ConversionError::UnsupportedSettings);
+    }
+    if adc_codes.len() != expected {
+        return Err(ConversionError::LengthMismatch {
+            expected,
+            received: adc_codes.len(),
+        });
+    }
+
+    let metadata = Metadata {
+        id,
+        requested: Settings {
+            rate_hz: settings.rate_hz,
+            samples_per_channel: count,
+        },
+        applied: None,
+        first_index: None,
+        host_elapsed: Some(elapsed),
+        preceding: Boundary::Unknown,
+        within: Continuity::Unknown,
+    };
+    let channels = settings
+        .channels
+        .into_iter()
+        .enumerate()
+        .map(|(offset, id)| {
+            let codes = adc_codes
+                .iter()
+                .skip(offset)
+                .step_by(width)
+                .copied()
+                .collect();
+            Channel {
+                id,
+                label: format!("CH{id}"),
+                requested: Some(requested(offset)),
+                applied: None,
+                samples: Samples::AdcCodes(codes),
+            }
+        })
+        .collect();
+    Frame::new(metadata, channels).map_err(ConversionError::InvalidFrame)
 }
