@@ -15,7 +15,7 @@ pub(crate) const FINE_GAIN: [u8; 2] = [0, 0x6e];
 const MODEL: &str = "ISDS205C(1.1)";
 pub(crate) const LENGTH: usize = 299;
 
-/// Only a qualified revision may use the observed rate and fine-gain replies.
+/// Both channels have the required unique minimum fine gain at the same descriptor level.
 #[derive(Clone, Copy)]
 pub(crate) struct WidePreset(());
 
