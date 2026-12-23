@@ -71,6 +71,21 @@ pub fn draw(s: &mut Screen, v: &View, state: &Snapshot) {
             Origin::Simulated => "simulated",
         };
         let confirmed = if m.applied.is_none() { "?" } else { "" };
+        let shown = if a.estimated() {
+            let rail = if a.readings.iter().flatten().any(|m| m.quality.rail_hit) {
+                " Rail"
+            } else {
+                ""
+            };
+            format!("Est V · nominal time · gaps ? #{}{rail}", m.id.number)
+        } else if a.indexed() && v.device && v.player.is_none() {
+            format!("ADC · no valid scale #{}", m.id.number)
+        } else {
+            format!(
+                "Shown {origin}:{}:{}  {} Hz{confirmed} ×{}",
+                m.id.session, m.id.number, a.settings.rate_hz, a.settings.samples_per_channel
+            )
+        };
         s.text(
             1,
             if compact {
@@ -81,10 +96,7 @@ pub fn draw(s: &mut Screen, v: &View, state: &Snapshot) {
                 2
             },
             DIM,
-            &format!(
-                "Shown {origin}:{}:{}  {} Hz{confirmed} ×{}",
-                m.id.session, m.id.number, a.settings.rate_hz, a.settings.samples_per_channel
-            ),
+            &shown,
         );
     }
     if v.confirming {

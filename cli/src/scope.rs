@@ -77,6 +77,9 @@ fn run(
     let mut view = View::new(&[]);
     view.owner = host.is_some();
     view.device = live.client.identity().source == Origin::Device;
+    if view.device {
+        view.config.level_v = 1.;
+    }
     let mut result = interact(Some(&mut live), console, stop, &mut view);
     let clean = result.is_ok() && !view.interrupted && !stop.load(Ordering::Relaxed);
     let recording = view.library.close(clean);

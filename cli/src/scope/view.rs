@@ -20,6 +20,9 @@ const SAMPLE_STEPS: [usize; TIMES_US.len()] = [10, 50, 200, 800, 2000];
 pub const SCALES: [f64; 4] = [0.5, 1., 2., 5.];
 
 pub struct Snapshot {
+    // Keep only the selected device projection; history owns the raw captures.
+    projection: Option<Frame>,
+    factors: [u8; 2],
     pub frame: Frame,
     pub settings: Settings,
     pub config: Config,
@@ -36,8 +39,109 @@ fn trigger_error(error: isds_acquisition::trigger::Error) -> Failure {
 }
 
 impl Snapshot {
+    pub fn signal(&self) -> &Frame {
+        self.projection.as_ref().unwrap_or(&self.frame)
+    }
+    pub fn estimated(&self) -> bool {
+        self.projection.is_some()
+    }
+
+    fn project(&mut self, factors: [u8; 2]) {
+        let Some(scales) = self.frame.scales() else {
+            return;
+        };
+        let mut rails = [false; 2];
+        let channels = self
+            .frame
+            .channels()
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let Samples::AdcCodes(codes) = &c.samples else {
+                    unreachable!("scales require ADC channels")
+                };
+                rails[i] = codes.iter().any(|&v| v == 0 || v == 255);
+                isds_acquisition::Channel {
+                    id: c.id,
+                    label: c.label.clone(),
+                    requested: c.requested.clone(),
+                    applied: None,
+                    samples: Samples::Volts(
+                        codes
+                            .iter()
+                            .map(|code| scales[i].connector_v(*code) * f64::from(factors[i]))
+                            .collect(),
+                    ),
+                }
+            })
+            .collect();
+        let signal = Frame::new(self.frame.metadata().clone(), channels)
+            .expect("bounded conversion preserves sample counts");
+        self.readings = std::array::from_fn(|i| {
+            let mut m = isds_analysis::nominal_measure(
+                &signal,
+                i as u8 + 1,
+                0..self.settings.samples_per_channel,
+                Clipping::Unknown,
+            )
+            .ok()?;
+            m.quality.rail_hit = rails[i];
+            // One or two codes of idle-channel jitter can look like a fast pulse.
+            if m.statistics.peak_to_peak < 2.5 * scales[i].step_v * f64::from(factors[i]) {
+                m.pulse = Err(isds_analysis::PulseUnavailable::InsufficientEdges);
+            }
+            Some(m)
+        });
+        let source = usize::from(self.config.source - 1);
+        self.config.level_v *= f64::from(factors[source]) / f64::from(self.factors[source]);
+        if let Some(hit) = &mut self.event {
+            hit.config = self.config;
+        }
+        self.factors = factors;
+        self.projection = Some(signal);
+    }
+
+    fn device(
+        frame: Frame,
+        config: Config,
+        factors: [u8; 2],
+        detector: &Trigger,
+    ) -> Result<Option<Self>, Failure> {
+        if frame.scales().is_none() {
+            return Ok(Some(Self::recorded(frame)));
+        }
+        let mut snap = Self {
+            settings: frame.metadata().requested,
+            frame,
+            config,
+            factors,
+            projection: None,
+            first: None,
+            event: None,
+            readings: [None, None],
+        };
+        snap.project(factors);
+        let first = detector
+            .estimate_in_frame(snap.signal(), 0)
+            .map_err(trigger_error)?;
+        if first.is_none() && config.mode != Mode::Auto {
+            return Ok(None);
+        }
+        if let Some(hit) = first {
+            snap.first = Some(hit.index);
+            snap.event = detector
+                .estimate_in_frame(
+                    snap.signal(),
+                    (snap.settings.samples_per_channel / 2).saturating_sub(1),
+                )
+                .map_err(trigger_error)?
+                .or(Some(hit));
+        }
+        Ok(Some(snap))
+    }
+
     pub fn indexed(&self) -> bool {
-        self.frame
+        self.signal()
             .channels()
             .iter()
             .any(|c| matches!(c.samples, Samples::AdcCodes(_)))
@@ -55,6 +159,8 @@ impl Snapshot {
             .ok()
         });
         Self {
+            projection: None,
+            factors: [1; 2],
             frame,
             settings,
             config: TRIGGER,
@@ -66,7 +172,7 @@ impl Snapshot {
     pub fn samples(&self, lane: usize) -> &Samples {
         // Both live validation and the playback scan require the two channel IDs.
         &self
-            .frame
+            .signal()
             .channels()
             .iter()
             .find(|c| usize::from(c.id) == lane + 1)
@@ -124,6 +230,8 @@ impl Snapshot {
         };
         let readings = [Some(read(1)?), Some(read(2)?)];
         Ok(Self {
+            projection: None,
+            factors: [1; 2],
             frame,
             settings,
             config,
@@ -135,18 +243,21 @@ impl Snapshot {
 }
 
 pub struct Lane {
+    pub factor: u8,
     pub scale: usize,
     pub quarters: i8,
 }
 impl Lane {
     pub fn fraction(&self, volts: f64, divisions: usize) -> f64 {
-        0.5 - (self.position() + (volts - 1.5) / self.volts()) / divisions as f64
+        0.5 - (self.position() + (volts - 1.5 * f64::from(self.factor)) / self.volts())
+            / divisions as f64
     }
     pub fn voltage(&self, fraction: f64, divisions: usize) -> f64 {
-        1.5 + ((0.5 - fraction) * divisions as f64 - self.position()) * self.volts()
+        1.5 * f64::from(self.factor)
+            + ((0.5 - fraction) * divisions as f64 - self.position()) * self.volts()
     }
     pub fn volts(&self) -> f64 {
-        SCALES[self.scale]
+        SCALES[self.scale] * f64::from(self.factor)
     }
     pub fn position(&self) -> f64 {
         f64::from(self.quarters) / 4.
@@ -280,6 +391,7 @@ impl View {
             selected: 0,
             target: 0,
             lanes: std::array::from_fn(|_| Lane {
+                factor: 1,
                 scale: 1,
                 quarters: 0,
             }),
@@ -303,10 +415,31 @@ impl View {
         SAMPLE_STEPS[self.time]
     }
     pub fn adjustable(&self) -> bool {
-        !self.device && self.player.is_none()
+        self.player.is_none() && (!self.device || self.estimated())
+    }
+    pub fn estimated(&self) -> bool {
+        self.snapshot().is_some_and(Snapshot::estimated)
+    }
+    fn factors(&self) -> [u8; 2] {
+        self.lanes.each_ref().map(|lane| lane.factor)
+    }
+    pub fn toggle_probe(&mut self, i: usize) {
+        if !self.estimated() {
+            return;
+        }
+        let factor = &mut self.lanes[i].factor;
+        let old = *factor;
+        *factor = if old == 1 { 10 } else { 1 };
+        if self.config.source as usize == i + 1 {
+            self.config.level_v *= f64::from(*factor) / f64::from(old);
+        }
+        let factors = self.factors();
+        self.history[self.selected].project(factors);
+        self.spectra.take();
     }
     pub fn rate_available(&self) -> bool {
-        self.adjustable()
+        !self.device
+            && self.adjustable()
             && !self.library.recording()
             && self
                 .session
@@ -343,7 +476,18 @@ impl View {
     // Even at the eviction limit the same index may now name a different capture.
     fn select(&mut self, index: usize) {
         self.spectra.take();
+        if self.selected != index
+            && let Some(old) = self.history.get_mut(self.selected)
+        {
+            old.projection = None;
+        }
         self.selected = index;
+        let factors = self.factors();
+        if let Some(s) = self.history.get_mut(index)
+            && s.projection.is_none()
+        {
+            s.project(factors);
+        }
     }
     pub fn history_position(&self) -> Option<(usize, usize)> {
         let position = self.selected + 1;
@@ -375,7 +519,21 @@ impl View {
         }
         if self.device {
             self.resuming = false;
-            self.retain(Snapshot::recorded(delivery.frame));
+            self.detector
+                .configure(self.config)
+                .map_err(trigger_error)?;
+            let Some(snap) =
+                Snapshot::device(delivery.frame, self.config, self.factors(), &self.detector)?
+            else {
+                self.waiting = true;
+                return Ok(());
+            };
+            if snap.indexed() {
+                self.edit = None;
+                self.config.mode = Mode::Auto;
+            }
+            self.held = snap.event.is_some() && self.config.mode == Mode::Single;
+            self.retain(snap);
             return Ok(());
         }
         Snapshot::validate(&delivery.frame, self.settings)?;
@@ -398,10 +556,14 @@ impl View {
         Ok(())
     }
     fn retain(&mut self, snapshot: Snapshot) {
+        if let Some(old) = self.history.get_mut(self.selected) {
+            old.projection = None;
+        }
         if self.history.len() == HISTORY_LIMIT {
             self.history.pop_front();
         }
-        self.select(self.history.len());
+        self.spectra.take();
+        self.selected = self.history.len();
         self.history.push_back(snapshot);
         self.waiting = false;
     }

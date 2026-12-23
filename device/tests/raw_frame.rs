@@ -25,6 +25,27 @@ fn fixture() -> RawCapture {
 }
 
 #[test]
+fn invalid_or_mismatched_scale_leaves_both_channels_raw() {
+    use isds_acquisition::VoltageScale;
+    let good = VoltageScale {
+        step_v: 0.04,
+        at_zero_v: -5.,
+    };
+    let mut raw = fixture();
+    raw.scales = Some([good; 2]);
+    assert!(raw.into_frame(1, 1).unwrap().scales().is_none());
+    for step_v in [f64::NAN, f64::INFINITY, -1., 0., 0.001, 1000.] {
+        let mut raw = fixture();
+        raw.unverified_inputs = UnverifiedInputs {
+            requested_gain: "wide",
+            requested_coupling: "DC",
+        };
+        raw.scales = Some([good, VoltageScale { step_v, ..good }]);
+        assert!(raw.into_frame(1, 1).unwrap().scales().is_none());
+    }
+}
+
+#[test]
 fn preserves_all_adc_codes_and_requests_without_confirming_settings() {
     let frame = fixture().into_frame(42, 8).unwrap();
     let m = frame.metadata();

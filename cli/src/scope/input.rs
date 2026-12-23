@@ -66,6 +66,7 @@ pub enum Action {
     Choose(usize),
     Cursors,
     Target(usize),
+    Probe(usize),
     Layout(Layout),
     Cycle,
     Overlay,
@@ -247,7 +248,7 @@ impl View {
     fn focus_action(&mut self, action: Action) {
         use super::view::Focus::*;
         self.focus = match action {
-            Action::Target(i) | Action::Scale(i, _) | Action::Move(i, _) => {
+            Action::Target(i) | Action::Probe(i) | Action::Scale(i, _) | Action::Move(i, _) => {
                 self.target = i;
                 Channel(i)
             }
@@ -300,7 +301,11 @@ impl View {
     }
 
     fn set_level(&mut self, v: f64) {
-        self.config.level_v = (v.clamp(-10., 10.) * 100.).round() / 100.;
+        let limit = self.level_limit();
+        self.config.level_v = (v.clamp(-limit, limit) * 100.).round() / 100.;
+    }
+    pub fn level_limit(&self) -> f64 {
+        10. * f64::from(self.lanes[usize::from(self.config.source - 1)].factor)
     }
     fn apply(&mut self, a: Action) {
         if !self.adjustable()
@@ -327,6 +332,7 @@ impl View {
             self.setting = None;
         }
         match a {
+            Action::Probe(i) => self.toggle_probe(i),
             Action::Tint(step) => self.appearance.tint.adjust(step),
             Action::LabelShape => self.appearance.title_shape = self.appearance.title_shape.next(),
             Action::Corners(section) => self.appearance.outlines.cycle(section),
@@ -407,7 +413,11 @@ impl View {
                 };
                 self.resume();
             }
-            Action::Source => self.config.source = 3 - self.config.source,
+            Action::Source => {
+                let old = self.level_limit();
+                self.config.source = 3 - self.config.source;
+                self.config.level_v *= self.level_limit() / old;
+            }
             Action::Edge => {
                 self.config.edge = match self.config.edge {
                     Edge::Rising => Edge::Falling,
@@ -563,6 +573,7 @@ impl View {
                 })
             }
             Char('g') => self.apply(Action::Mode),
+            Char('x') if self.estimated() => self.apply(Action::Probe(i)),
             Char('s') => self.apply(Action::Source),
             Char('t' | 'T') => self.apply(Action::Edge),
             Char('[') => self.apply(Action::Level(-1)),

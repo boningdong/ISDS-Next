@@ -551,7 +551,11 @@ fn footer_details(
         if decimal(edit).is_some() {
             row.detail(
                 VIOLET,
-                "Enter Apply   Esc Cancel   Level clamps to ±10 V",
+                if v.level_limit() > 10. {
+                    "Enter Apply   Esc Cancel   Level clamps to ±100 V"
+                } else {
+                    "Enter Apply   Esc Cancel   Level clamps to ±10 V"
+                },
                 "Enter Apply   Esc Cancel",
             );
         } else {
@@ -665,6 +669,15 @@ fn selectors(v: &View) -> [(&'static str, String, Action); 3] {
     ]
 }
 pub(super) fn rate(s: &mut Screen, v: &View, x: usize, y: usize) {
+    if v.estimated() {
+        s.text(
+            x,
+            y,
+            DIM,
+            &format!("Req {} MSa/s fixed", v.settings.rate_hz / 1_000_000),
+        );
+        return;
+    }
     if v.indexed() {
         let hz = v
             .snapshot()

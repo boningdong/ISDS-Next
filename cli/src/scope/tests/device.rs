@@ -29,6 +29,131 @@ fn device_view() -> View {
     v
 }
 
+fn square(n: u64, phase: usize) -> Frame {
+    let mut capture = raw(Default::default());
+    capture.scales = Some(
+        [isds_acquisition::VoltageScale {
+            step_v: 0.05,
+            at_zero_v: -5.,
+        }; 2],
+    );
+    for (i, pair) in capture
+        .adc_codes
+        .as_chunks_mut::<2>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
+        let high = (i + phase) % 1000 < 400;
+        pair[0] = if high { 140 } else { 100 };
+        pair[1] = if i % 2 == 0 { 101 } else { 100 };
+    }
+    capture.into_frame(9, n).unwrap()
+}
+
+#[test]
+fn device_phase_changes_move_real_decision_and_center_the_selected_edge() {
+    let mut v = device_view();
+    v.config.level_v = 1.;
+    for (n, phase) in [0, 321, 800, 999].into_iter().enumerate() {
+        v.accept(square(n as u64 + 1, phase)).unwrap();
+        let snap = v.snapshot().unwrap();
+        assert_eq!(snap.first, Some(1000 - phase));
+        let event = snap.event.unwrap();
+        assert_eq!((event.index + phase) % 1000, 0);
+        assert!(event.index >= 8192);
+        let Samples::Volts(samples) = snap.samples(0) else {
+            panic!()
+        };
+        assert_eq!(&samples[event.index - 1..=event.index], &[0., 2.]);
+        assert!(matches!(
+            snap.frame.channels()[0].samples,
+            Samples::AdcCodes(_)
+        ));
+        assert_eq!(snap.signal().metadata(), snap.frame.metadata());
+        let m = snap.readings[0].as_ref().unwrap();
+        let high = (0..16384).filter(|i| (i + phase) % 1000 < 400).count() as f64 / 16384.;
+        assert!((m.statistics.rms - 2. * high.sqrt()).abs() < 1e-9);
+        assert!((m.statistics.mean - 2. * high).abs() < 1e-9);
+        assert_eq!(m.statistics.peak_to_peak, 2.);
+        let pulse = m.pulse.unwrap();
+        assert_eq!((pulse.frequency_hz, pulse.duty), (1000., 0.4));
+        assert!(snap.readings[1].as_ref().unwrap().pulse.is_err());
+        let screen = display::render(&v, (140, 46), None);
+        let at = screen
+            .buffer
+            .content
+            .iter()
+            .position(|c| c.symbol() == "▼")
+            .unwrap()
+            % 140;
+        let edge = screen
+            .buffer
+            .content
+            .chunks(140)
+            .find(|row| row.iter().take(12).any(|c| c.symbol() == "▶"))
+            .unwrap();
+        assert!(
+            edge[at - 1..=at + 1]
+                .iter()
+                .any(|c| ('\u{2801}'..='\u{28ff}').contains(&c.symbol().chars().next().unwrap()))
+        );
+        eprintln!(
+            "phase {phase} first {:?} display {} edge cell {at}",
+            snap.first, event.index
+        );
+    }
+    key(&mut v, KeyCode::Char('t'));
+    v.accept(square(5, 300)).unwrap();
+    assert_eq!(v.snapshot().unwrap().first, Some(100));
+    key(&mut v, KeyCode::Char('g'));
+    key(&mut v, KeyCode::Char('s'));
+    v.accept(square(6, 0)).unwrap();
+    assert!(v.waiting && v.pending());
+    assert_eq!(v.snapshot().unwrap().frame.metadata().id.number, 5);
+    key(&mut v, KeyCode::Char('s'));
+    key(&mut v, KeyCode::Char('g'));
+    v.accept(square(7, 100)).unwrap();
+    assert!(v.held);
+    v.accept(square(8, 200)).unwrap();
+    assert_eq!(v.snapshot().unwrap().frame.metadata().id.number, 7);
+    key(&mut v, KeyCode::Char('a'));
+    v.accept(square(9, 200)).unwrap();
+    assert_eq!(v.snapshot().unwrap().first, Some(200));
+}
+
+#[test]
+fn probe_changes_recompute_held_data_without_retrigger_and_raw_fallback_clears_estimates() {
+    let mut v = device_view();
+    v.config.level_v = 1.;
+    v.accept(square(1, 0)).unwrap();
+    v.accept(square(2, 50)).unwrap();
+    v.held = true;
+    let before = v.snapshot().unwrap().event.unwrap().index;
+    assert!(v.spectra().is_some());
+    key(&mut v, KeyCode::Char('x'));
+    assert!(v.spectra.get().is_none());
+    assert_eq!(v.config.level_v, 10.);
+    assert_eq!(v.lanes[0].volts(), 10.);
+    let snap = v.snapshot().unwrap();
+    assert_eq!(snap.event.unwrap().index, before);
+    assert_eq!(
+        snap.readings[0].as_ref().unwrap().statistics.peak_to_peak,
+        20.
+    );
+    assert_eq!(v.lanes[1].volts(), 1.);
+    v.browse(-1);
+    assert_eq!(v.snapshot().unwrap().config.level_v, 10.);
+    v.resume();
+    key(&mut v, KeyCode::Char('e'));
+    v.accept(raw(Default::default()).into_frame(9, 3).unwrap())
+        .unwrap();
+    assert!(v.indexed() && v.edit.is_none() && v.spectra().is_none());
+    assert!(!v.adjustable());
+    v.accept(square(4, 50)).unwrap();
+    assert!(v.estimated() && v.snapshot().unwrap().event.is_some());
+}
+
 fn show(v: &View, size: (u16, u16)) -> String {
     let s = display::render(v, size, Some(27.));
     let rows = s

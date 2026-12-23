@@ -149,7 +149,11 @@ impl SharedClient {
                     });
                     Ok(Ok(Capture {
                         revision: h.revision,
-                        frame: frame.with_scales(scales),
+                        frame: if display {
+                            isds_device::bind_display_scales(frame, scales)
+                        } else {
+                            frame
+                        },
                     }))
                 }
                 Outcome::Rejected(r) => Ok(Err(SharedError::Rejected(r.reason))),

@@ -90,7 +90,12 @@ impl Window {
             channel: view.target as u8 + 1,
             clipping: Clipping::Unknown,
         };
-        cursor_difference(&snap.frame, input, a?, b?).ok()
+        let compare = if snap.estimated() {
+            isds_analysis::nominal_cursor_difference
+        } else {
+            cursor_difference
+        };
+        compare(snap.signal(), input, a?, b?).ok()
     }
 }
 
@@ -108,14 +113,19 @@ pub(super) fn window(view: &View, snap: &Snapshot) -> Window {
         )
     };
     let mut indices = axis.visible(count);
-    if let Some(event) = snap.event {
+    if let Some(event) = snap.event
+        && !matches!(
+            snap.frame.metadata().within,
+            isds_acquisition::Continuity::Unknown
+        )
+    {
         // Also respect the detector's source window. Its rounded edge slots
         // can extend beyond the exact time span at fractional positions.
         let intervals = (axis.span / INTERVAL) as usize;
         let window = Position {
             percent: view.percent,
         }
-        .place(event, &snap.frame, intervals + 1)
+        .place(event, snap.signal(), intervals + 1)
         .expect("validated continuous frame and event");
         let source = window.samples();
         indices.start = indices.start.max(source.start);
@@ -141,7 +151,16 @@ pub fn cursor_bar(s: &mut Screen, view: &View, y: usize, difference: Option<Curs
         None => "—   1/Δt —".to_owned(),
     };
     s.text(1, y, VIOLET, &format!("{active}  Δt {value}"));
-    if view.player.is_none() {
+    if view.estimated()
+        && let Some(d) = difference
+    {
+        s.text(
+            36,
+            y,
+            TRACE[view.target],
+            &format!("CH{} ΔV {:+.2} V", view.target + 1, d.delta_volts),
+        );
+    } else if view.player.is_none() {
         s.text(36, y, DIM, "Tab switch  Shift ←→ move");
     }
 }

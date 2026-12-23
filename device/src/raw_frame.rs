@@ -30,8 +30,25 @@ impl RawCapture {
                 coupling: self.unverified_inputs.requested_coupling.into(),
             },
         )
-        .map(|frame| frame.with_scales(self.scales))
+        .map(|frame| bind_display_scales(frame, self.scales))
     }
+}
+
+/// Recheck the qualified request at both raw acquisition and live IPC boundaries.
+pub fn bind_display_scales(
+    frame: Frame,
+    scales: Option<[isds_acquisition::VoltageScale; 2]>,
+) -> Frame {
+    let preset = CaptureSettings::default();
+    let meta = frame.metadata();
+    let valid = meta.requested.rate_hz == preset.rate_hz
+        && meta.requested.samples_per_channel == preset.samples_per_channel
+        && frame.channels().iter().all(|c| {
+            c.requested
+                .as_ref()
+                .is_some_and(|s| s.gain == "wide" && s.coupling == "DC")
+        });
+    frame.with_scales(scales.filter(|_| valid))
 }
 
 pub(crate) fn assemble(

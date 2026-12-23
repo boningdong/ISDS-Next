@@ -13,6 +13,7 @@ pub struct Palette {
     pub failed: bool,
     ready: bool,
     adjustable: bool,
+    probe: Option<usize>,
     rate: bool,
     stale_rate: bool,
     indexed: bool,
@@ -35,6 +36,7 @@ impl Palette {
             failed: false,
             ready: view.snapshot().is_some(),
             adjustable: view.adjustable(),
+            probe: view.estimated().then_some(view.target),
             rate: view.rate_available(),
             stale_rate: false,
             indexed: view.indexed(),
@@ -77,6 +79,11 @@ impl Palette {
             ("L", "Cycle channel layouts", Action::Cycle),
             ("M", "Overlay / split traces", Action::Overlay),
             ("C", "Toggle cursors", Action::Cursors),
+            (
+                "x",
+                "Toggle selected probe ×1/×10",
+                Action::Probe(self.probe.unwrap_or(0)),
+            ),
             ("T", "Change trigger edge", Action::Edge),
             ("[", "Lower trigger", Action::Level(-1)),
             ("]", "Raise trigger", Action::Level(1)),
@@ -85,6 +92,7 @@ impl Palette {
         ]
         .into_iter()
         .filter(|(_, _, action)| match action {
+            Action::Probe(_) => self.probe.is_some() && self.tab == Tab::Scope,
             Action::Span(_) => !self.indexed && self.tab == Tab::Spectrum,
             Action::Hold | Action::NextView => true,
             Action::Play(_) => self.ready,

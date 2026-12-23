@@ -15,8 +15,13 @@ pub type Channels = [Result<Channel, SpectrumError>; 2];
 
 pub fn analyze(snapshot: &Snapshot) -> Channels {
     std::array::from_fn(|i| {
-        let fft = spectrum(
-            &snapshot.frame,
+        let transform = if snapshot.estimated() {
+            isds_analysis::nominal_spectrum
+        } else {
+            spectrum
+        };
+        let fft = transform(
+            snapshot.signal(),
             Input {
                 channel: i as u8 + 1,
                 clipping: isds_analysis::Clipping::Unknown,

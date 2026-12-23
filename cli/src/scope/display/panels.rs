@@ -71,7 +71,9 @@ pub(super) fn help(s: &mut Screen, v: &View) {
         ),
         (
             "",
-            if !v.adjustable() {
+            if v.estimated() {
+                "x  Probe ×1/×10    Fixed wide/DC and rate requested only"
+            } else if !v.adjustable() {
                 "Read-only sampling settings"
             } else {
                 "f  Cycle sample rate    Frozen edits wait for resume"
@@ -97,6 +99,8 @@ pub(super) fn help(s: &mut Screen, v: &View) {
             "Spectrum",
             if v.indexed() {
                 "FFT unavailable for indexed captures"
+            } else if v.estimated() {
+                "1 2  Channel    = -  Span    Nominal Hz; gaps unknown"
             } else {
                 "1 2  Select channel    = -  Span    f  Live sample rate"
             },
@@ -142,6 +146,8 @@ pub(super) fn help(s: &mut Screen, v: &View) {
             "Esc Close help, then R to stop recording"
         } else if v.indexed() {
             "No voltage calibration · ADC codes only · Esc Close help"
+        } else if v.estimated() {
+            "Estimates · — needs cycles spanning ≥3 codes · Rail: possible clipping · Esc"
         } else {
             "Esc or ?  Close help"
         },
@@ -748,6 +754,22 @@ fn channel(s: &mut Screen, v: &View, i: usize, rect: [usize; 4], measure: bool) 
         focused(v, Focus::Channel(i)),
     );
     s.targets.add(x + 2, y, title.len() + 4, Action::Target(i));
+    if v.estimated() {
+        s.button(
+            x + 10,
+            y,
+            ink,
+            &format!(" ×{} ", lane.factor),
+            Action::Probe(i),
+        );
+        if let Some(m) = v.snapshot().and_then(|a| a.readings[i].as_ref()) {
+            let rms = format!(" RMS {:.2} V ", m.statistics.rms);
+            s.text(x + 16, y, ink, &rms);
+            if m.quality.rail_hit {
+                s.text(x + w - 7, y, TRACE[0], " Rail ");
+            }
+        }
+    }
 }
 
 /// Return the first control column, leaving a space after the colon.

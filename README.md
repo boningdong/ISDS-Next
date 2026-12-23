@@ -198,7 +198,7 @@ Open Recordings for details or explicitly retry with `R` after closing search.
 
 Click the rate, mode, source or edge to cycle choices, and the minus/plus or arrow buttons to step values.
 Click a channel title or control to select its keyboard target while preserving the trigger source.
-Drag the violet voltage label or marker vertically in the source lane, or click the level to enter up to eight decimal characters (rounded to hundredths and limited to ±10 V).
+Drag the violet voltage label or marker vertically in the source lane, or click the level to enter up to eight decimal characters (rounded to hundredths and limited to ±10 V, or ±100 V at ×10).
 An arrow points to off-screen levels; dragging still works with the line hidden.
 Drag `▼` horizontally, or click the pre-trigger percentage to center it.
 Click Live/Freeze to toggle hold and Arm to rearm Single.
@@ -243,24 +243,38 @@ Once finish starts, check the actual destination: even a staging cleanup error c
 
 #### Raw device input
 
-**Physical testing is suspended after a shutdown timeout.**
-The explicit `scope --device` selection is experimental; integration checks use injected captures only.
+Run `./target/release/isds scope --device` to start or join a device session.
+Use the same software version on the host and attached terminals.
 The shared host holds one exclusive reservation across pulls, including while frozen or replaying a saved clip.
 Each pull opens the port, requests both channels at 1 MSa/s with 16,384 retained samples each, then attempts shutdown and release.
 The first failure ends the session without retry or fallback.
 Exit waits for any synchronous transfer and cleanup, which can delay terminal restoration.
 On failure preserve the diagnostic and pause for an operator to check device state before further use.
 
-The Device header distinguishes live raw input from Simulated and Replay.
-`Req` shows the requested rate in Hz; fps counts completed live paints.
+The device uses a fixed wide gain and DC coupling request; other hardware gains and rates have not been qualified.
+`Req` shows the requested rate; fps counts completed live paints.
 The applied rate, gain, coupling, absolute sample index and continuity are unconfirmed.
 Host elapsed time measures acquisition work, not sample spacing.
-The plot uses zero-based indices within each capture and a fixed ADC scale.
+`Est V` uses the factory coefficients from that pull's revision 08 descriptor and the requested gain words for each channel.
+These are estimates, with no independent accuracy guarantee.
+Press `1` or `2` then `x`, or click the channel's probe factor, to match a ×1 (default) or ×10 probe.
+This changes the displayed tip voltage, volts/div and corresponding trigger level locally, including on held captures.
+`+`/`_`, `=`/`-`, position, overview and pretrigger change the display only.
+The initial trigger is Auto, CH1 rising at 1 V.
+Use the [trigger controls](#trigger-on-delivered-samples) to search delivered frames independently; Single holds the first matching delivery until rearmed.
+Time, pulse measurements, cursors and FFT assume the requested clock and adjacent samples inside a frame.
+Unknown gaps can distort these values; no edge or measurement spans successive pulls.
+`Rail` warns about possible saturation at code 0 or 255.
+Frequency and duty need complete cycles spanning at least three ADC codes.
+
+If either channel lacks a valid factory scale, both use raw ADC codes.
+Recording always saves the original ADC codes without the live conversion or probe factors, so device recordings also use this fallback.
+The fallback plot uses zero-based indices within each capture and a fixed ADC scale.
 Use `=`/`-` for samples per division, ←/→ to move the midpoint, `1`/`2` for channel focus and ↑/↓ for position.
 `C` shows A and B indices and signed B minus A in codes for the selected channel.
 `Tab` switches cursors and Shift arrows move the active one.
 Peak-to-peak and mean use both complete channel buffers independently.
-Rate changes, calibrated voltage, pulse timing, triggering and FFT are unavailable.
+In raw mode voltage, pulse timing, triggering and FFT are unavailable.
 Layouts, overlay, freeze, history and explicit recording work as above.
 The 32-capture history holds at most 1,048,576 raw sample bytes, excluding the worker, delivery slot, replay, metadata, analysis and screen buffers.
 

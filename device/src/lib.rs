@@ -11,7 +11,7 @@ mod usb;
 compile_error!("fixture requires qualification");
 
 pub use batch::{BatchFailure, MAX_FRAMES};
-pub use raw_frame::ConversionError;
+pub use raw_frame::{ConversionError, bind_display_scales};
 pub use source::{CaptureFailure, DeviceSource};
 
 use std::fmt;
