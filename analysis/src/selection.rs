@@ -74,7 +74,11 @@ pub(crate) fn volts<'a>(
 pub(crate) fn timing(
     frame: &Frame,
     interval: &Range<usize>,
+    nominal: bool,
 ) -> Result<(usize, u32), AnalysisError> {
+    if nominal && frame.metadata().applied.is_none() {
+        return Ok((interval.len() - 1, frame.metadata().requested.rate_hz));
+    }
     frame
         .elapsed_seconds(interval.start, interval.end - 1)
         .ok_or(if frame.metadata().within == Continuity::Unknown {

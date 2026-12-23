@@ -40,8 +40,27 @@ pub fn spectrum(
     input: Input,
     interval: Range<usize>,
 ) -> Result<Spectrum, SpectrumError> {
+    analyze(frame, input, interval, false)
+}
+
+/// As `spectrum`, allowing the requested clock and unknown continuity within this frame.
+pub fn nominal_spectrum(
+    frame: &Frame,
+    input: Input,
+    interval: Range<usize>,
+) -> Result<Spectrum, SpectrumError> {
+    analyze(frame, input, interval, true)
+}
+
+fn analyze(
+    frame: &Frame,
+    input: Input,
+    interval: Range<usize>,
+    nominal: bool,
+) -> Result<Spectrum, SpectrumError> {
     let values = selection::volts(frame, input, &interval).map_err(SpectrumError::Input)?;
-    let (_, rate_hz) = selection::timing(frame, &interval).map_err(SpectrumError::Input)?;
+    let (_, rate_hz) =
+        selection::timing(frame, &interval, nominal).map_err(SpectrumError::Input)?;
     if values.len() < 2 {
         return Err(SpectrumError::TooShort);
     }

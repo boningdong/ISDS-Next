@@ -52,7 +52,7 @@ pub fn channel_math(
 ) -> Result<DerivedTrace, AnalysisError> {
     let lhs = selection::volts(frame, left, &interval)?;
     let rhs = selection::volts(frame, right, &interval)?;
-    let (_, rate_hz) = selection::timing(frame, &interval)?;
+    let (_, rate_hz) = selection::timing(frame, &interval, false)?;
     let mut values = Vec::with_capacity(interval.len());
     for (index, (&a, &b)) in interval.clone().zip(lhs.iter().zip(rhs)) {
         let value = match operation {

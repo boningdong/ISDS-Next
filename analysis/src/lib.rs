@@ -16,10 +16,10 @@ mod pulse;
 mod selection;
 mod spectrum;
 pub use arithmetic::{DerivedTrace, DerivedUnit, Operation, channel_math};
-pub use cursor::{CursorDifference, Reciprocal, cursor_difference};
+pub use cursor::{CursorDifference, Reciprocal, cursor_difference, nominal_cursor_difference};
 pub use pulse::{Pulse, PulseUnavailable};
 pub use selection::{AnalysisError, Input};
-pub use spectrum::{Spectrum, SpectrumBin, SpectrumError, spectrum};
+pub use spectrum::{Spectrum, SpectrumBin, SpectrumError, nominal_spectrum, spectrum};
 
 use isds_acquisition::{CaptureId, Continuity, Frame, Samples};
 use std::ops::Range;
@@ -85,6 +85,26 @@ pub fn measure(
     interval: Range<usize>,
     clipping: Clipping,
 ) -> Result<Measurement, MeasurementError> {
+    measure_inner(frame, channel, interval, clipping, false)
+}
+
+/// Estimate pulse timing from one frame's requested rate. Known gaps still reject.
+pub fn nominal_measure(
+    frame: &Frame,
+    channel: u8,
+    interval: Range<usize>,
+    clipping: Clipping,
+) -> Result<Measurement, MeasurementError> {
+    measure_inner(frame, channel, interval, clipping, true)
+}
+
+fn measure_inner(
+    frame: &Frame,
+    channel: u8,
+    interval: Range<usize>,
+    clipping: Clipping,
+    nominal: bool,
+) -> Result<Measurement, MeasurementError> {
     let samples = selection::select(frame, Input { channel, clipping }, &interval)?;
     let metadata = frame.metadata();
     let (statistics, rail_hit, pulse) = match samples {
@@ -97,7 +117,9 @@ pub fn measure(
         Samples::Volts(volts) => {
             let selected = &volts[interval.clone()];
             let (stats, midpoint) = statistics(selected, Unit::Volts)?;
-            let pulse = if metadata.within == Continuity::Unknown {
+            let pulse = if nominal && metadata.applied.is_none() {
+                pulse::measure(selected, midpoint, metadata.requested.rate_hz)
+            } else if metadata.within == Continuity::Unknown {
                 Err(PulseUnavailable::UnknownContinuity)
             } else if let Some((_, rate)) = frame.elapsed_seconds(interval.start, interval.end - 1)
             {

@@ -213,6 +213,25 @@ impl Trigger {
         frame: &crate::Frame,
         start: usize,
     ) -> Result<Option<Event>, Error> {
+        self.find(frame, start, false)
+    }
+
+    /// Estimate an edge in one frame, assuming adjacency only where gaps are unknown.
+    /// Never carries priming or Single state to/from another capture.
+    pub fn estimate_in_frame(
+        &self,
+        frame: &crate::Frame,
+        start: usize,
+    ) -> Result<Option<Event>, Error> {
+        self.find(frame, start, true)
+    }
+
+    fn find(
+        &self,
+        frame: &crate::Frame,
+        start: usize,
+        estimate: bool,
+    ) -> Result<Option<Event>, Error> {
         let channel = frame
             .channels()
             .iter()
@@ -224,6 +243,7 @@ impl Trigger {
         let breaks = match &frame.metadata().within {
             Continuity::Continuous => &[][..],
             Continuity::Breaks(indices) => &indices[indices.partition_point(|i| *i < start)..],
+            Continuity::Unknown if estimate => &[],
             Continuity::Unknown => return Err(Error::UnknownContinuity),
         };
         let (first, _) = self.scan(samples, breaks, false, start);

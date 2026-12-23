@@ -22,6 +22,38 @@ fn strongest_ac(result: &Spectrum) -> &SpectrumBin {
 }
 
 #[test]
+fn nominal_estimates_use_only_one_frames_requested_clock_and_respect_gaps() {
+    let values: Vec<_> = (0..400)
+        .map(|i| 1. + 2. * (TAU * i as f64 / 100.).sin())
+        .collect();
+    let mut meta = metadata(values.len());
+    meta.applied = None;
+    meta.within = Continuity::Unknown;
+    let frame = Frame::new(
+        meta.clone(),
+        vec![channel(1, Samples::Volts(values.clone()))],
+    )
+    .unwrap();
+    assert!(spectrum(&frame, CH1, 0..400).is_err());
+    assert!(cursor_difference(&frame, CH1, 0, 25).is_err());
+    let m = nominal_measure(&frame, 1, 0..400, Clipping::Unknown).unwrap();
+    assert!(m.quality.clock_unconfirmed && m.quality.continuity_unknown);
+    assert!((m.pulse.unwrap().frequency_hz - 10000.).abs() < 1e-9);
+    let fft = nominal_spectrum(&frame, CH1, 0..400).unwrap();
+    let peak = strongest_ac(&fft);
+    assert_eq!(peak.frequency_hz, 10000.);
+    assert!((peak.peak_volts - projection(&values, 4)).abs() < 1e-9);
+    let cursors = nominal_cursor_difference(&frame, CH1, 25, 0).unwrap();
+    assert_eq!(cursors.delta_volts, -2.);
+    assert_eq!(cursors.separation_seconds, 25e-6);
+    meta.within = Continuity::Breaks(vec![25]);
+    let split = Frame::new(meta, vec![channel(1, Samples::Volts(values))]).unwrap();
+    assert!(nominal_spectrum(&split, CH1, 0..400).is_err());
+    assert!(nominal_measure(&split, 1, 0..400, Clipping::Unknown).is_err());
+    assert!(nominal_cursor_difference(&split, CH1, 0, 25).is_err());
+}
+
+#[test]
 fn centered_sine_and_endpoints_have_distinct_scaling() {
     let result = analyze(
         (0..400)

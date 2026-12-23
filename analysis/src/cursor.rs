@@ -29,6 +29,26 @@ pub fn cursor_difference(
     a: usize,
     b: usize,
 ) -> Result<CursorDifference, AnalysisError> {
+    difference(frame, input, a, b, false)
+}
+
+/// As `cursor_difference`, allowing the requested clock and unknown continuity within this frame.
+pub fn nominal_cursor_difference(
+    frame: &Frame,
+    input: Input,
+    a: usize,
+    b: usize,
+) -> Result<CursorDifference, AnalysisError> {
+    difference(frame, input, a, b, true)
+}
+
+fn difference(
+    frame: &Frame,
+    input: Input,
+    a: usize,
+    b: usize,
+    nominal: bool,
+) -> Result<CursorDifference, AnalysisError> {
     let start = a.min(b);
     let end = a
         .max(b)
@@ -36,7 +56,7 @@ pub fn cursor_difference(
         .ok_or(AnalysisError::Selection(MeasurementError::OutOfBounds))?;
     let interval = start..end;
     let values = selection::volts(frame, input, &interval)?;
-    let (steps, rate_hz) = selection::timing(frame, &interval)?;
+    let (steps, rate_hz) = selection::timing(frame, &interval, nominal)?;
     let delta_volts = values[b - start] - values[a - start];
     if !delta_volts.is_finite() {
         return Err(AnalysisError::Selection(MeasurementError::NumericOverflow));
