@@ -170,6 +170,7 @@ fn independent_bytes_and_exact_values() {
 fn raw_and_reconfigured_simulator() {
     use isds_device::{CaptureSettings, RawCapture, UnverifiedInputs};
     let raw = RawCapture {
+        scales: None,
         settings: CaptureSettings::default(),
         unverified_inputs: UnverifiedInputs {
             requested_gain: "wide",

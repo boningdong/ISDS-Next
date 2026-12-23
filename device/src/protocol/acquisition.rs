@@ -1,5 +1,5 @@
 use super::timing::{Phase, Route, Timing};
-use super::{Check, Exchange, Transport, deadline, handshake};
+use super::{Check, Exchange, Transport, deadline, handshake_with};
 use crate::{CaptureSettings, Error, RawCapture, UnverifiedInputs, finish, profile};
 use std::time::Duration;
 
@@ -33,6 +33,7 @@ pub(crate) fn capture_timed(
 
 /// Qualification is valid only for this exclusive borrow of the claimed port.
 pub(crate) struct Qualified<'a, T> {
+    scales: Option<[isds_acquisition::VoltageScale; 2]>,
     port: &'a mut T,
     settings: CaptureSettings,
 }
@@ -44,7 +45,10 @@ impl<'a, T: SampleTransport> Qualified<'a, T> {
     }
 
     pub(crate) fn open(port: &'a mut T, settings: CaptureSettings) -> Result<Self, Error> {
-        let (scope, preset) = handshake(port, deadline())?;
+        let (scope, preset, scales) = handshake_with(port, deadline(), |bytes| {
+            let (scope, preset) = profile::decode(bytes)?;
+            Ok((scope, preset, profile::wide_scales(bytes)))
+        })?;
         scope.validate(&settings.channels, settings.rate_hz)?;
         if settings != profile::raw_settings() {
             return Err(Error::UnsupportedCapture);
@@ -52,7 +56,11 @@ impl<'a, T: SampleTransport> Qualified<'a, T> {
 
         port.diagnostic(format_args!("gain qualification={}", preset.is_some()));
         preset.ok_or(Error::GainLayout)?;
-        Ok(Self { port, settings })
+        Ok(Self {
+            port,
+            settings,
+            scales,
+        })
     }
 
     pub(crate) fn frame(&mut self, timing: Timing<'_>) -> Result<RawCapture, Error> {
@@ -65,6 +73,7 @@ impl<'a, T: SampleTransport> Qualified<'a, T> {
             }; 2],
         )?;
         Ok(RawCapture {
+            scales: self.scales,
             settings,
             unverified_inputs: UnverifiedInputs {
                 requested_gain: "wide",
@@ -131,6 +140,7 @@ pub(crate) fn scripted_receipt(
         fine: p.fine_word.to_be_bytes(),
     });
     Qualified {
+        scales: None,
         port,
         settings: profile::raw_settings(),
     }

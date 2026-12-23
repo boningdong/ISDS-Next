@@ -122,6 +122,7 @@ fn raw_csv_reports_every_pair_and_unknown_continuity() {
     let mut out = Vec::new();
     let mut err = Vec::new();
     let frame = RawCapture {
+        scales: None,
         settings: CaptureSettings::default(),
         unverified_inputs: isds_device::UnverifiedInputs {
             requested_gain: "wide",
@@ -156,6 +157,7 @@ fn raw_csv_reports_every_pair_and_unknown_continuity() {
 #[test]
 fn alternate_capture_channels_drive_columns_and_broken_output_fails() {
     let frame = || RawCapture {
+        scales: None,
         unverified_inputs: isds_device::UnverifiedInputs {
             requested_gain: "fixture",
             requested_coupling: "AC",

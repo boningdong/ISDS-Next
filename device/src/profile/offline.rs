@@ -1,5 +1,6 @@
-//! Pure revision 08 calculations for synthetic inputs only.
+//! Revision 08 factory estimates. Alternate range selection stays test-only.
 
+#[cfg(test)]
 mod range;
 #[cfg(test)]
 mod tests;
@@ -7,6 +8,7 @@ mod tests;
 pub(crate) mod transition;
 mod voltage;
 
+#[cfg_attr(not(test), allow(dead_code))] // Additional validation errors for scripted ranges.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Invalid {
     Length,
@@ -27,6 +29,22 @@ pub(crate) enum Invalid {
     CoarseFallback,
     #[cfg(test)]
     FineFallback,
+}
+
+pub(crate) fn wide_scales(bytes: &[u8]) -> Option<[isds_acquisition::VoltageScale; 2]> {
+    let unit = UnitScale::decode(bytes).ok()?;
+    let coarse = unit
+        .coarse
+        .iter()
+        .position(|g| g.to_be_bytes() == super::WIDE_GAIN)?;
+    let scale = |channel: usize| {
+        let level = unit.channels[channel]
+            .iter()
+            .position(|r| r.fine.to_be_bytes() == super::FINE_GAIN)?;
+        let stage = unit.stage(channel, coarse, level).ok()?;
+        Some(stage.scale())
+    };
+    Some([scale(0)?, scale(1)?])
 }
 
 #[derive(Debug, PartialEq)]

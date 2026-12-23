@@ -13,6 +13,7 @@ fn device(id: Identity, failure: Option<isds_device::Error>) -> Input {
             return Err(error);
         }
         Ok(RawCapture {
+            scales: None,
             settings,
             elapsed: Duration::from_nanos(123456789),
             unverified_inputs: UnverifiedInputs {

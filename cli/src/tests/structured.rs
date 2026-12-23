@@ -203,6 +203,7 @@ pub(super) fn raw(settings: CaptureSettings) -> RawCapture {
     assert_eq!(settings.rate_hz, 1_000_000);
     assert_eq!(settings.samples_per_channel, 16384);
     RawCapture {
+        scales: None,
         settings,
         unverified_inputs: isds_device::UnverifiedInputs {
             requested_gain: "wide",

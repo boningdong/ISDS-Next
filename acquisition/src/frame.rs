@@ -82,10 +82,24 @@ pub enum FrameError {
     Overflow,
 }
 
+/// Live-only connector estimates in channel order. Never an applied setting.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VoltageScale {
+    pub step_v: f64,
+    pub at_zero_v: f64,
+}
+
+impl VoltageScale {
+    pub fn connector_v(self, code: u8) -> f64 {
+        self.at_zero_v + self.step_v * f64::from(code)
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Frame {
     metadata: Metadata,
     channels: Vec<Channel>,
+    scales: Option<[VoltageScale; 2]>,
 }
 
 impl Frame {
@@ -137,7 +151,37 @@ impl Frame {
                 return Err(FrameError::LengthMismatch);
             }
         }
-        Ok(Self { metadata, channels })
+        Ok(Self {
+            metadata,
+            channels,
+            scales: None,
+        })
+    }
+
+    pub fn scales(&self) -> Option<[VoltageScale; 2]> {
+        self.scales
+    }
+
+    /// A missing or unusable estimate leaves the entire capture in ADC units.
+    pub fn with_scales(mut self, scales: Option<[VoltageScale; 2]>) -> Self {
+        self.scales = scales.filter(|pair| {
+            self.metadata.id.origin == Origin::Device
+                && self.metadata.applied.is_none()
+                && self.channels.len() == pair.len()
+                && self.channels.iter().enumerate().all(|(i, c)| {
+                    c.id as usize == i + 1
+                        && c.applied.is_none()
+                        && c.requested.is_some()
+                        && matches!(c.samples, Samples::AdcCodes(_))
+                })
+                && pair.iter().all(|s| {
+                    s.step_v > 0.
+                        && (-100.0..0.).contains(&s.at_zero_v)
+                        && s.connector_v(255) > 0.
+                        && s.connector_v(255) <= 100.
+                })
+        });
+        self
     }
 
     pub fn metadata(&self) -> &Metadata {

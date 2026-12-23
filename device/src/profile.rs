@@ -1,8 +1,7 @@
 use crate::{Capabilities, CaptureSettings, Error};
 
-// Keep unqualified scale data out of acquisition until per-unit validation.
-#[cfg_attr(not(test), allow(dead_code))]
 mod offline;
+pub(crate) use offline::wide_scales;
 #[cfg(test)]
 pub(crate) use offline::{Invalid, transition};
 

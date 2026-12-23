@@ -9,6 +9,7 @@ fn fixture() -> RawCapture {
         codes.push((255 - (i * 7) % 256) as u8);
     }
     RawCapture {
+        scales: None,
         settings: CaptureSettings {
             channels: vec![1, 2],
             rate_hz: 1_000_000,

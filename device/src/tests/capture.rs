@@ -55,6 +55,52 @@ fn pair(i: usize) -> [u8; 2] {
     }
 }
 
+#[test]
+fn each_wide_pull_binds_its_own_signed_channel_scales_or_stays_raw() {
+    for n in 0..7 {
+        let mut d = descriptor();
+        d[36..39].copy_from_slice(&[2, 2, 2]);
+        d[62] = 8;
+        d[64..68].copy_from_slice(&(-410i32).to_be_bytes());
+        d[68..72].copy_from_slice(&610i32.to_be_bytes());
+        d[82..86].copy_from_slice(&1234i32.to_be_bytes());
+        d[86..90].copy_from_slice(&(-15i32 - n).to_be_bytes());
+        d[96..100].copy_from_slice(&(27i32 + n).to_be_bytes());
+        match n {
+            1 => d[80..160].rotate_left(20),
+            2 => d[62] = 12,
+            3 => d[36] = 0,
+            4 => d[64..68].fill(0),
+            5 => d[120..122].copy_from_slice(&211u16.to_be_bytes()),
+            _ => {}
+        }
+        let mut script = Script::complete(4096);
+        script.0.remove(5);
+        for part in d.chunks(64).rev() {
+            script.0.insert(5, In(part.to_vec()));
+        }
+        let raw = script.execute(Default::default(), Ok(())).unwrap();
+        let frame = raw.into_frame(8, n as u64 + 1).unwrap();
+        assert_eq!(frame.metadata().applied, None);
+        if (2..=5).contains(&n) {
+            assert!(frame.scales().is_none());
+            continue;
+        }
+        let scales = frame.scales().unwrap();
+        for (scale, correction) in scales.into_iter().zip([-15 - n, 27 + n]) {
+            for code in 0..=255u8 {
+                let mv = (-410 + 4 * i32::from(code)) * 1326 + 110 * correction;
+                for probe in [1., 10.] {
+                    assert!(
+                        (probe * scale.connector_v(code) - probe * f64::from(mv) / 110000.).abs()
+                            < 1e-10
+                    );
+                }
+            }
+        }
+    }
+}
+
 impl Script {
     fn handshake(bytes: Vec<u8>) -> Self {
         let sync = vec![255, 255, 255, 255, 255, 17, 34, 51, 68, 85];

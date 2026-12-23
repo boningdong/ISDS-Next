@@ -30,6 +30,7 @@ impl RawCapture {
                 coupling: self.unverified_inputs.requested_coupling.into(),
             },
         )
+        .map(|frame| frame.with_scales(self.scales))
     }
 }
 

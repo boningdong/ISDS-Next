@@ -37,7 +37,7 @@ fn signed_connector_and_tip_volts_match_independent_rational_cases() {
     ] {
         let selection = scale.select(channel, -peak, peak, 1).unwrap();
         assert_eq!((selection.coarse, selection.level), (coarse, level));
-        let stage = scale.synthetic_stage(channel, coarse, level).unwrap();
+        let stage = scale.stage(channel, coarse, level).unwrap();
         for (code, (num, den)) in [0, 127, 128, 255].into_iter().zip(fractions) {
             let connector = f64::from(num) / f64::from(den);
             for factor in [1, 10] {
@@ -69,13 +69,13 @@ fn every_stage_uses_its_own_correction_at_the_asymmetric_zero_crossing() {
     for (channel, table) in expected_mv.into_iter().enumerate() {
         for (coarse, row) in table.into_iter().enumerate() {
             for (level, mv) in row.into_iter().enumerate() {
-                let stage = scale.synthetic_stage(channel, coarse, level).unwrap();
+                let stage = scale.stage(channel, coarse, level).unwrap();
                 let result = stage.voltage(100, 10).unwrap();
                 assert!((result.tip_v - f64::from(mv) / 100.0).abs() <= 1e-12);
             }
         }
     }
-    let unity = scale.synthetic_stage(0, 0, 1).unwrap();
+    let unity = scale.stage(0, 0, 1).unwrap();
     assert!((unity.voltage(200, 1).unwrap().connector_v - 0.431).abs() <= 1e-13);
 }
 
@@ -85,7 +85,7 @@ fn sign_channel_stage_and_byte_order_changes_are_observable() {
     let read = |input: &[u8], channel, coarse, level, code| {
         UnitScale::decode(input)
             .unwrap()
-            .synthetic_stage(channel, coarse, level)
+            .stage(channel, coarse, level)
             .unwrap()
             .voltage(code, 1)
             .unwrap()
@@ -109,10 +109,10 @@ fn sign_channel_stage_and_byte_order_changes_are_observable() {
 #[test]
 fn invalid_stage_and_factor_do_not_change_later_results() {
     let scale = UnitScale::decode(&descriptor()).unwrap();
-    assert_eq!(scale.synthetic_stage(2, 0, 0), Err(Invalid::Channel));
-    assert_eq!(scale.synthetic_stage(0, 2, 0), Err(Invalid::Coarse));
-    assert_eq!(scale.synthetic_stage(1, 0, 4), Err(Invalid::Level));
-    let stage = scale.synthetic_stage(0, 1, 0).unwrap();
+    assert_eq!(scale.stage(2, 0, 0), Err(Invalid::Channel));
+    assert_eq!(scale.stage(0, 2, 0), Err(Invalid::Coarse));
+    assert_eq!(scale.stage(1, 0, 4), Err(Invalid::Level));
+    let stage = scale.stage(0, 1, 0).unwrap();
     for factor in [-10, 0, 2, i32::MAX] {
         assert_eq!(stage.voltage(127, factor), Err(Invalid::TipFactor));
     }

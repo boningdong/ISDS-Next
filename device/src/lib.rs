@@ -40,6 +40,7 @@ pub struct UnverifiedInputs {
 
 #[derive(Debug)]
 pub struct RawCapture {
+    pub scales: Option<[isds_acquisition::VoltageScale; 2]>,
     pub settings: CaptureSettings,
     /// Input requests only; acknowledgements do not establish applied analog settings.
     pub unverified_inputs: UnverifiedInputs,

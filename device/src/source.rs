@@ -178,6 +178,7 @@ mod tests {
                 settings.channels.clone_from(&channels);
                 settings.rate_hz = rate;
                 Ok(RawCapture {
+                    scales: None,
                     settings,
                     elapsed: Default::default(),
                     adc_codes: vec![0; len],

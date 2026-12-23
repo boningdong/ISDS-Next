@@ -62,6 +62,7 @@ fn raw(index: u8) -> RawCapture {
         adc_codes.extend([index, if i % 1000 < 500 { 20 } else { 220 }]);
     }
     RawCapture {
+        scales: None,
         settings: Default::default(),
         unverified_inputs: UnverifiedInputs {
             requested_gain: "wide",
