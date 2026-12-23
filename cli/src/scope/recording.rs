@@ -137,7 +137,7 @@ impl Interval {
                 return Ok(end);
             }
             let Some((next, capture)) = next_exact(number, progress, PROGRESS_LIMIT, |n| {
-                client.exact(id.capture_id(n))
+                client.display(Some(id.capture_id(n)))
             })?
             else {
                 continue;

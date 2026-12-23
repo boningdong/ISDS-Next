@@ -86,13 +86,16 @@ fn eviction_does_not_mutate_a_pinned_reply() {
     };
     let hub = State::new(26, caps, settings);
     let mut state = lock(&hub);
-    state.publish(1, 1, Arc::from([42]));
+    state.publish(1, 1, Arc::from([42]), None);
     let mut pinned = None;
-    state.read(1, &mut pinned).unwrap();
+    state.read(1, &mut pinned, false).unwrap();
     for number in 2..=33 {
-        state.publish(number, 1, Arc::from([0]));
+        state.publish(number, 1, Arc::from([0]), None);
     }
     assert_eq!(state.snapshot.oldest, 2);
-    assert!(matches!(state.read(1, &mut None), Err(Rejection::Expired)));
+    assert!(matches!(
+        state.read(1, &mut None, false),
+        Err(Rejection::Expired)
+    ));
     assert_eq!(pinned.unwrap().as_ref(), &[42]);
 }

@@ -8,12 +8,19 @@ use std::sync::{Arc, Barrier};
 
 fn device(id: Identity, failure: Option<isds_device::Error>) -> Input {
     let mut failure = failure;
+    let mut number = 0;
     let (source, failures) = DeviceSource::new(id.instance, move |settings| {
         if let Some(error) = failure.take() {
             return Err(error);
         }
+        number += 1;
         Ok(RawCapture {
-            scales: None,
+            scales: Some(
+                [isds_acquisition::VoltageScale {
+                    step_v: 0.05,
+                    at_zero_v: -1. - f64::from(number % 4),
+                }; 2],
+            ),
             settings,
             elapsed: Duration::from_nanos(123456789),
             unverified_inputs: UnverifiedInputs {
@@ -53,6 +60,17 @@ pub(super) fn compete(sim: bool) {
     for n in 1..=2 {
         let result = client.exact(id.capture_id(n)).unwrap();
         let f = &result.frame;
+        assert!(f.scales().is_none());
+        if !sim {
+            let shown = client.display(Some(id.capture_id(n))).unwrap();
+            assert_eq!(shown.frame.channels(), f.channels());
+            assert_eq!(shown.frame.scales().unwrap()[1].at_zero_v, -1. - n as f64);
+            let latest = client.display(None).unwrap();
+            assert_eq!(
+                latest.frame.scales().unwrap()[0].at_zero_v,
+                -1. - (latest.frame.metadata().id.number % 4) as f64
+            );
+        }
         assert_eq!(f.metadata().id, id.capture_id(n));
         assert_eq!(result.revision, 1);
         if sim {

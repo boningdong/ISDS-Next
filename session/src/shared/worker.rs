@@ -178,7 +178,7 @@ fn run(
             return Err(SourceError::CaptureFailed);
         }
         let body = encode(&frame).ok_or(SourceError::CaptureFailed)?;
-        lock(hub).publish(number, revision, body);
+        lock(hub).publish(number, revision, body, frame.scales());
         #[cfg(isds_qualification)]
         if number == 2 {
             return Ok(());

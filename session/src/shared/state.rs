@@ -38,6 +38,7 @@ struct Peer {
 }
 
 struct Entry {
+    scales: Option<[isds_acquisition::VoltageScale; 2]>,
     number: u64,
     revision: u64,
     body: Body,
@@ -101,8 +102,12 @@ impl Connection {
                 Ok(state.view(peer))
             }
             (None, _) | (Some(_), Request::Join(_)) => return Err(Error::Malformed),
-            (_, Request::Latest(_)) => state.read(state.snapshot.latest, &mut body),
-            (_, Request::Exact(exact)) => state.read(exact.number, &mut body),
+            (_, Request::Latest(_) | Request::DisplayLatest(_)) => {
+                state.read(state.snapshot.latest, &mut body, op == Op::DisplayLatest)
+            }
+            (_, Request::Exact(exact) | Request::DisplayExact(exact)) => {
+                state.read(exact.number, &mut body, op == Op::DisplayExact)
+            }
             (Some(peer), Request::Inspect(_)) => Ok(state.view(peer)),
             (Some(peer), change) => state.update(peer, change, now).map(|()| state.view(peer)),
         };
@@ -244,7 +249,13 @@ impl State {
         Some((self.snapshot.revision, self.snapshot.settings()))
     }
 
-    pub(super) fn publish(&mut self, number: u64, revision: u64, body: Body) {
+    pub(super) fn publish(
+        &mut self,
+        number: u64,
+        revision: u64,
+        body: Body,
+        scales: Option<[isds_acquisition::VoltageScale; 2]>,
+    ) {
         while self.frames.len() >= COUNT || self.bytes + body.len() > BUDGET {
             if let Some(old) = self.frames.pop_front() {
                 self.bytes -= old.body.len();
@@ -252,6 +263,7 @@ impl State {
         }
         self.bytes += body.len();
         self.frames.push_back(Entry {
+            scales,
             number,
             revision,
             body,
@@ -267,6 +279,7 @@ impl State {
         &self,
         number: u64,
         body: &mut Option<Body>,
+        display: bool,
     ) -> std::result::Result<Outcome, Rejection> {
         if number == 0 && self.snapshot.fault != Fault::Running {
             return Err(Rejection::Failed);
@@ -280,6 +293,10 @@ impl State {
         if let Some(frame) = self.frames.iter().find(|entry| entry.number == number) {
             *body = Some(frame.body.clone());
             return Ok(Outcome::Capture(Header {
+                scales: frame
+                    .scales
+                    .filter(|_| display)
+                    .map(|pair| pair.map(|s| [s.step_v.to_bits(), s.at_zero_v.to_bits()])),
                 number,
                 revision: frame.revision,
                 bytes: frame.body.len(),

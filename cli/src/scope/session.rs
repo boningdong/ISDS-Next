@@ -84,9 +84,15 @@ impl Live {
             };
             c
         } else if latest > self.counts.last {
-            match self.client.latest() {
+            match self.client.display(None) {
                 Ok(c) => c,
                 Err(SharedError::Rejected(Rejection::Unavailable)) => return Ok(()),
+                Err(SharedError::Transport(isds_session::Error::Malformed)) if v.device => {
+                    return Err(Failure::new(
+                        "session_incompatible",
+                        "Invalid device display response; check session host version",
+                    ));
+                }
                 Err(e) => return Err(e.into()),
             }
         } else {

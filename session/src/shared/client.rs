@@ -102,19 +102,32 @@ impl SharedClient {
     }
 
     pub fn latest(&mut self) -> Response<Capture> {
-        self.read(None)
+        self.read(None, false)
     }
     pub fn exact(&mut self, id: CaptureId) -> Response<Capture> {
         if self.identity().capture_id(id.number) != id {
             return Err(SharedError::Rejected(Rejection::Foreign));
         }
-        self.read(Some(id.number))
+        self.read(Some(id.number), false)
     }
 
-    fn read(&mut self, number: Option<u64>) -> Response<Capture> {
-        let request = match number {
-            None => Request::Latest(Empty {}),
-            Some(number) => Request::Exact(Exact { number }),
+    /// Opt into live estimates only on device sessions. `None` selects latest.
+    pub fn display(&mut self, id: Option<CaptureId>) -> Response<Capture> {
+        if id.is_some_and(|id| self.identity().capture_id(id.number) != id) {
+            return Err(SharedError::Rejected(Rejection::Foreign));
+        }
+        self.read(
+            id.map(|id| id.number),
+            self.identity().source == crate::Source::Device,
+        )
+    }
+
+    fn read(&mut self, number: Option<u64>, display: bool) -> Response<Capture> {
+        let request = match (number, display) {
+            (None, false) => Request::Latest(Empty {}),
+            (Some(number), false) => Request::Exact(Exact { number }),
+            (None, true) => Request::DisplayLatest(Empty {}),
+            (Some(number), true) => Request::DisplayExact(Exact { number }),
         };
         let identity = self.identity();
         self.client
@@ -123,12 +136,20 @@ impl SharedClient {
                     if h.number != 0 && h.revision != 0 && number.is_none_or(|n| n == h.number) =>
                 {
                     let frame = receive(stream, end, h.bytes)?;
-                    if frame.metadata().id != identity.capture_id(h.number) {
+                    if frame.metadata().id != identity.capture_id(h.number)
+                        || (!display && h.scales.is_some())
+                    {
                         return Err(Error::Malformed);
                     }
+                    let scales = h.scales.map(|pair| {
+                        pair.map(|[step, zero]| isds_acquisition::VoltageScale {
+                            step_v: f64::from_bits(step),
+                            at_zero_v: f64::from_bits(zero),
+                        })
+                    });
                     Ok(Ok(Capture {
                         revision: h.revision,
-                        frame,
+                        frame: frame.with_scales(scales),
                     }))
                 }
                 Outcome::Rejected(r) => Ok(Err(SharedError::Rejected(r.reason))),

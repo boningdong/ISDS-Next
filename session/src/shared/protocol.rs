@@ -95,6 +95,8 @@ pub(crate) enum Op {
     Configure,
     Latest,
     Exact,
+    DisplayLatest,
+    DisplayExact,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -140,6 +142,8 @@ pub(crate) enum Request {
     Configure(#[serde(deserialize_with = "object")] Change),
     Latest(#[serde(deserialize_with = "object")] Empty),
     Exact(#[serde(deserialize_with = "object")] Exact),
+    DisplayLatest(#[serde(deserialize_with = "object")] Empty),
+    DisplayExact(#[serde(deserialize_with = "object")] Exact),
 }
 
 impl Request {
@@ -153,6 +157,8 @@ impl Request {
             Self::Configure(_) => Op::Configure,
             Self::Latest(_) => Op::Latest,
             Self::Exact(_) => Op::Exact,
+            Self::DisplayLatest(_) => Op::DisplayLatest,
+            Self::DisplayExact(_) => Op::DisplayExact,
         }
     }
 }
@@ -160,6 +166,9 @@ impl Request {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Header {
+    /// IEEE-754 bits of (step, intercept) in channel order, display requests only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scales: Option<[[u64; 2]; 2]>,
     pub number: u64,
     pub revision: u64,
     pub bytes: usize,

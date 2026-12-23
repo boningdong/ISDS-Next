@@ -170,6 +170,11 @@ Its `bytes` field gives the exact length from 1 through 2,097,152 bytes.
 The client checks lengths before allocation, checksums, identity and EOF before returning the frame.
 The JSON header and binary tail share one two-second output deadline; the client budgets two seconds for the entire exchange.
 The server encodes once per pull and pins at most one immutable reply per peer, up to 16 MiB beyond history.
+The device TUI and its recording observer use `display_latest` and `display_exact` with the same arguments as `latest` and `exact`.
+Only those replies may add `scales` to the capture header: two ordered pairs of unsigned binary64 bit patterns for connector volts per code and connector volts at code zero.
+The owner retains the optional estimates with the corresponding immutable entry; an absent or unusable scale leaves both channels raw.
+The binary recording tail is unchanged and never persists these estimates.
+Use matching host and TUI versions; an old host can reject an unknown operation and end the connection.
 Allow separate storage for one source frame, the encoder's payload and output buffers and the immutable copy during publication.
 Each client holds at most one 2 MiB receive buffer and a decoder payload bounded by that envelope, plus decoded data and caller-retained frames.
 These are data limits; allocator capacity, metadata, JSON and socket buffers also consume memory.
