@@ -24,13 +24,19 @@ pub fn rgb(value: Ink) -> Color {
 }
 pub fn ink(color: Color) -> Ink {
     let Color::Rgb(r, g, b) = color else {
-        unreachable!("scope palette uses RGB")
+        return TEXT;
     };
     u32::from_be_bytes([0, r, g, b])
 }
 
 #[derive(Default)]
 pub struct Screen {
+    pub title_shape: super::style::TitleShape,
+    pub outlines: super::style::Outlines,
+    pub nerd_icons: bool,
+    pub active_tab: std::ops::Range<usize>,
+    pub tab_row: usize,
+    pub commands: Option<Rect>,
     pub targets: super::input::Targets,
     pub w: usize,
     pub h: usize,
@@ -44,6 +50,12 @@ impl Screen {
     pub fn new(size: (u16, u16)) -> Self {
         let (w, h) = Self::dimensions(size);
         Self {
+            title_shape: Default::default(),
+            outlines: Default::default(),
+            nerd_icons: false,
+            active_tab: 0..0,
+            tab_row: 0,
+            commands: None,
             targets: Default::default(),
             w,
             h,
@@ -55,6 +67,12 @@ impl Screen {
     }
     pub fn usable(&self) -> bool {
         usable((self.w as u16, self.h as u16))
+    }
+    pub fn inset(&mut self, x: usize, y: usize, mut child: Screen) {
+        let area = Rect::new(x as u16, y as u16, child.w as u16, child.h as u16);
+        self.targets
+            .append(x, y, std::mem::take(&mut child.targets));
+        child.render(area, &mut self.buffer);
     }
     pub fn button(&mut self, x: usize, y: usize, fg: Ink, text: &str, a: super::input::Action) {
         let label = Span::styled(

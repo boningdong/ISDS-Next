@@ -28,12 +28,12 @@ fn pulses(rate_hz: u32, n: usize) -> Snapshot {
 
 fn render(v: &View, snap: &Snapshot) -> Screen {
     let mut screen = Screen::new((120, 36));
-    draw(&mut screen, v, snap, &Area::new(v, 82, 2, 34));
+    draw(&mut screen, v, snap, &Area::new(v, 84, 2, 34));
     screen
 }
 
 fn dots(s: &Screen, rows: Range<usize>, lane: usize) -> Vec<usize> {
-    (10..=76)
+    (12..=78)
         .filter(|x| {
             rows.clone().any(|y| {
                 let cell = &s.buffer.content[y * s.w + x];
@@ -60,14 +60,14 @@ fn sparse_edges_follow_physical_sample_times_under_zoom_and_origin_changes() {
         v.percent = origin;
         let s = render(&v, &snap);
         for (lane, expected) in edges.into_iter().enumerate() {
-            let y = [5, 19][lane];
+            let y = [5, 20][lane];
             let actual = dots(&s, y..y + 1, lane);
             eprintln!(
                 "time={} origin={origin} lane={lane} expected={expected:?} observed={actual:?}",
                 v.time_us()
             );
             if let Some(x) = expected {
-                assert!((actual[0] as f64 - x).abs() <= 1.);
+                assert!((actual[0] as f64 - (x + 2.)).abs() <= 1.);
             } else {
                 assert!(actual.is_empty());
             }
@@ -88,13 +88,13 @@ fn fractional_spans_keep_the_midpoint_and_leave_missing_margins_blank() {
     v.time = 0;
     let s = render(&v, &snap);
     for (lane, rows) in [4..18, 18..33].into_iter().enumerate() {
-        assert_eq!(dots(&s, rows, lane), [23]);
+        assert_eq!(dots(&s, rows, lane), [25]);
     }
     v.percent = 50;
     v.time = 4;
     let s = render(&v, &snap);
     let visible = dots(&s, 4..18, 0);
-    assert_eq!((visible[0], *visible.last().unwrap()), (30, 56));
+    assert_eq!((visible[0], *visible.last().unwrap()), (32, 58));
     v.cursors.percent = [0, 100];
     assert!(window(&v, &snap).difference(&v, &snap).is_none());
 }
@@ -159,13 +159,13 @@ fn raw_edges_and_cursors_use_indices_even_at_unrelated_requested_rates() {
                 v.cursors.percent = [origin, origin + step];
                 let snap = v.snapshot().unwrap();
                 let screen = render(&v, snap);
-                for (lane, (row, expected)) in [(4, x1), (18, x2)].into_iter().enumerate() {
+                for (lane, (row, expected)) in [(4, x1), (19, x2)].into_iter().enumerate() {
                     let actual = dots(&screen, row..row + 1, lane);
                     eprintln!(
                         "n={n} Hz request={hz} history={history} zoom={zoom} origin={origin} CH{} expected={expected} observed={actual:?}",
                         lane + 1
                     );
-                    assert!(actual[0].abs_diff(expected) <= 1);
+                    assert!(actual[0].abs_diff(expected + 2) <= 1);
                 }
                 assert_eq!(
                     window(&v, snap).codes(&v, snap),
@@ -179,7 +179,7 @@ fn raw_edges_and_cursors_use_indices_even_at_unrelated_requested_rates() {
                             .is_none()
                     );
                     let visible = dots(&screen, 4..18, 0);
-                    assert!(*visible.first().unwrap() > 10 && *visible.last().unwrap() < 76);
+                    assert!(*visible.first().unwrap() > 12 && *visible.last().unwrap() < 78);
                 }
             }
         }

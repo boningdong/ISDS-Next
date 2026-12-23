@@ -55,6 +55,7 @@ pub enum Action {
     Reclaim,
     Play(bool),
     Open(u64),
+    SelectCapture(usize),
     Seek { left: usize, last: usize },
     Return,
     Record,
@@ -69,13 +70,24 @@ pub enum Action {
     Cycle,
     Overlay,
     Rate,
+    PreviousRate,
     Time(i8),
     Scale(usize, i8),
     Move(usize, i8),
     Mode,
+    PreviousMode,
     Source,
     Edge,
     Level(i8),
+    Tint(i8),
+    LabelShape,
+    Corners(Option<super::style::Section>),
+    Icons,
+    Motion,
+    TriggerLine,
+    LevelMarker,
+    Settings(bool),
+    Theme,
     Edit,
     Shift(i8),
     Center,
@@ -88,6 +100,40 @@ pub enum Action {
 #[derive(Default)]
 pub struct Targets(Vec<(usize, usize, usize, Action)>);
 impl Targets {
+    pub fn move_header(&mut self, row: usize) {
+        for target in &mut self.0 {
+            if target.1 == 0 {
+                target.1 = row;
+            }
+        }
+    }
+    pub fn clear_area(&mut self, area: ratatui::layout::Rect) {
+        self.0.retain(|&(x, y, n, _)| {
+            y < area.y as usize
+                || y >= area.bottom() as usize
+                || x + n <= area.x as usize
+                || x >= area.right() as usize
+        });
+    }
+    pub fn retain_choices(&mut self) {
+        self.0.retain(|entry| matches!(entry.3, Action::Choose(_)));
+    }
+    pub fn append(&mut self, dx: usize, dy: usize, other: Self) {
+        for (x, y, len, mut action) in other.0 {
+            match &mut action {
+                Action::Origin { left, last } | Action::Seek { left, last } => {
+                    *left += dx;
+                    *last += dx;
+                }
+                Action::Voltage { top, last } => {
+                    *top += dy;
+                    *last += dy;
+                }
+                _ => {}
+            }
+            self.add(x + dx, y + dy, len, action);
+        }
+    }
     pub fn clear_row(&mut self, row: usize) {
         self.0.retain(|(_, y, _, _)| *y != row);
     }
@@ -201,6 +247,39 @@ pub fn decimal(text: &str) -> Option<f64> {
         .filter(|v| v.is_finite() && !text.contains(['e', 'E']))
 }
 impl View {
+    fn focus_action(&mut self, action: Action) {
+        use super::view::Focus::*;
+        self.focus = match action {
+            Action::Target(i) | Action::Scale(i, _) | Action::Move(i, _) => {
+                self.target = i;
+                Channel(i)
+            }
+            Action::Rate | Action::PreviousRate | Action::Time(_) | Action::Span(_) => Acquisition,
+            Action::Mode
+            | Action::PreviousMode
+            | Action::Source
+            | Action::Edge
+            | Action::Level(_)
+            | Action::Edit
+            | Action::Arm
+            | Action::Shift(_)
+            | Action::Center
+            | Action::Voltage { .. }
+            | Action::Origin { .. } => Trigger,
+            Action::Commands
+            | Action::Choose(_)
+            | Action::Tint(_)
+            | Action::Icons
+            | Action::Motion
+            | Action::TriggerLine
+            | Action::LevelMarker
+            | Action::Theme
+            | Action::Settings(_)
+            | Action::Corners(_)
+            | Action::LabelShape => return,
+            _ => Plot,
+        };
+    }
     fn seek_at(&mut self, x: usize, left: usize, last: usize) {
         if let Some(p) = &mut self.player {
             let distance = (x.clamp(left, last) - left) as u128;
@@ -231,7 +310,9 @@ impl View {
             && matches!(
                 a,
                 Action::Rate
+                    | Action::PreviousRate
                     | Action::Mode
+                    | Action::PreviousMode
                     | Action::Source
                     | Action::Edge
                     | Action::Level(_)
@@ -241,8 +322,18 @@ impl View {
         {
             return;
         }
+        self.focus_action(a);
         match a {
+            Action::Tint(step) => self.tint.adjust(step),
+            Action::LabelShape => self.title_shape = self.title_shape.next(),
+            Action::Corners(section) => self.outlines.cycle(section),
+            Action::Icons => self.nerd_icons = !self.nerd_icons,
+            Action::Motion => self.motion = !self.motion,
+            Action::TriggerLine => self.trigger_line.cycle(),
+            Action::LevelMarker => self.level_marker.cycle(),
+            Action::Settings(open) => self.settings_open = Some(open),
             Action::Open(number) => self.open_saved(number),
+            Action::SelectCapture(index) => self.library.selected = index,
             Action::Return => self.return_live(),
             Action::Play(playing) => {
                 if let Some(p) = &mut self.player
@@ -277,30 +368,36 @@ impl View {
                     self.apply(action);
                 }
             }
-            Action::Target(i) => self.target = i,
+
             Action::Cursors => self.cursors.visible = !self.cursors.visible,
             Action::Layout(layout) => self.layout = layout,
             Action::Cycle => self.layout = self.layout.next(),
             Action::Overlay => self.overlay = !self.overlay,
-            Action::Rate if self.rate_available() => {
+            Action::Rate | Action::PreviousRate if self.rate_available() => {
                 self.notice = None;
                 let current = self
                     .rates
                     .iter()
                     .position(|r| *r == self.settings.rate_hz)
                     .expect("validated rate");
-                self.settings.rate_hz = self.rates[(current + 1) % self.rates.len()];
+                self.settings.rate_hz = self.rates[(current
+                    + if a == Action::PreviousRate {
+                        self.rates.len() - 1
+                    } else {
+                        1
+                    })
+                    % self.rates.len()];
             }
             Action::Time(d) => step(&mut self.time, d, TIMES_US.len()),
             Action::Scale(i, d) if !self.raw(i) => step(&mut self.lanes[i].scale, d, SCALES.len()),
             Action::Move(i, d) => {
                 self.lanes[i].quarters = (self.lanes[i].quarters + d).clamp(-8, 8)
             }
-            Action::Mode => {
-                self.config.mode = match self.config.mode {
-                    Mode::Auto => Mode::Normal,
-                    Mode::Normal => Mode::Single,
-                    Mode::Single => Mode::Auto,
+            Action::Mode | Action::PreviousMode => {
+                self.config.mode = match (self.config.mode, a == Action::PreviousMode) {
+                    (Mode::Auto, false) | (Mode::Single, true) => Mode::Normal,
+                    (Mode::Normal, false) | (Mode::Auto, true) => Mode::Single,
+                    (Mode::Single, false) | (Mode::Normal, true) => Mode::Auto,
                 };
                 self.resume();
             }
@@ -323,7 +420,7 @@ impl View {
     }
     pub fn key(&mut self, key: KeyEvent) -> bool {
         use KeyCode::*;
-        if quit(key, self.palette.is_some()) {
+        if quit(key, self.palette.is_some() || self.edit.is_some()) {
             return true;
         }
         if key
@@ -369,6 +466,18 @@ impl View {
             Char('?') => self.help = !self.help,
             Esc if self.help => self.help = false,
             _ if self.help => {}
+            F(3) => self.apply(Action::Corners(None)),
+            F(4 | 5) => self.apply(Action::LabelShape),
+            F(6) => self.apply(Action::Icons),
+            F(8) => self.apply(Action::TriggerLine),
+            F(9) => self.apply(Action::LevelMarker),
+            F(10) if self.tab == ViewTab::Scope => self.apply(Action::Settings(
+                !self.settings_open.unwrap_or(self.settings_expanded),
+            )),
+            Char('i') => self.apply(Action::Tint(0)),
+            Char(',') => self.apply(Action::Tint(-1)),
+            Char('.') => self.apply(Action::Tint(1)),
+            Char('n') => self.apply(Action::Motion),
             Char(':') => self.apply(Action::Commands),
             Char('v' | 'V') => self.apply(Action::NextView),
             Char('r' | 'R') if record_requested(&Event::Key(key)) => {

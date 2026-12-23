@@ -1,3 +1,4 @@
+mod panels;
 use super::{
     cells::*,
     input::{Action, decimal},
@@ -6,24 +7,118 @@ use super::{
 };
 use isds_acquisition::trigger::Mode;
 
+#[cfg(test)]
 pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
+    super::style::Style::default().render(v, size, fps, std::time::Instant::now())
+}
+fn source(v: &View) -> &'static str {
+    if v.player.is_some() {
+        "Replay"
+    } else if v.device {
+        "Device"
+    } else {
+        "Simulated"
+    }
+}
+pub fn layout(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
     let mut s = Screen::new(size);
-    if v.session.is_some() && s.usable() {
-        s.h -= 2;
+    s.title_shape = v.title_shape;
+    s.outlines = v.outlines.clone();
+    s.nerd_icons = v.nerd_icons;
+    let scope_view = s.usable() && v.tab == Tab::Scope && !v.help;
+    let framed = s.usable() && !v.help && s.h >= 26;
+    let tab_row = if framed {
+        1 + usize::from(s.h >= 28)
+    } else {
+        0
+    };
+    if s.usable() {
+        let rows = if framed {
+            tab_row + 1
+        } else if scope_view {
+            1
+        } else {
+            2
+        };
+        s.h -= rows;
         s = body(v, s, fps, true);
-        s.h += 2;
-        s.buffer.content[s.w..].rotate_right(2 * s.w);
-        s.targets.shift_body(2);
+        s.h += rows;
+        s.buffer.content[s.w..].rotate_right(rows * s.w);
+        s.targets.shift_body(rows);
+        if let Some(area) = &mut s.commands {
+            area.y += rows as u16;
+        }
     } else {
         let usable = s.usable();
         s = body(v, s, fps, usable);
     }
+    if framed {
+        let w = s.w;
+        s.buffer.content[..w * (tab_row + 1)].rotate_left(w);
+        s.targets.move_header(tab_row);
+        s.tab_row = tab_row;
+        s.frame(
+            Some(super::style::Section::Menu),
+            [0, 0, w, tab_row + 2],
+            "ISDS Next",
+            TEXT,
+            false,
+        );
+    }
+    if v.palette.is_some() || v.help || v.confirming || v.edit.is_some() {
+        s.targets.retain_choices();
+    }
     if let Some(state) = &v.session {
         super::status::draw(&mut s, v, state);
     }
+    if scope_view && !v.confirming && v.palette.is_none() && v.adjustable() {
+        let mut label = trigger_status(v).to_owned();
+        if let Some(a) = v.snapshot()
+            && (v.pending() || v.waiting || v.history_position().is_some())
+        {
+            let edge = if a.config.edge == isds_acquisition::trigger::Edge::Rising {
+                '↑'
+            } else {
+                '↓'
+            };
+            label += &format!(
+                "  Shown: {} MSa/s CH{}{edge} {:.2} V",
+                a.settings.rate_hz / 1_000_000,
+                a.config.source,
+                a.config.level_v
+            );
+        }
+        if s.h < 34 || label.contains("Shown:") {
+            let row = if framed { tab_row + 1 } else { 1 };
+            let width = label.chars().count();
+            if v.session.is_some() && s.w < width + 63 && (!framed || s.h < 28) {
+                let y = if s.w >= 108 {
+                    s.h - 2
+                } else {
+                    if v.settings_open.unwrap_or(false) {
+                        s.h - 6
+                    } else {
+                        s.h - 2
+                    }
+                };
+                if !framed && s.w < 108 {
+                    s.text(if y == s.h - 2 { 14 } else { 27 }, y, DIM, &label);
+                } else if !v.library.recording()
+                    && v.library.failure.is_none()
+                    && v.edit.is_none()
+                    && v.notice.is_none()
+                {
+                    s.text(1, s.h - 1, TEXT, &format!("{label:<45}"));
+                    s.targets.clear_row(s.h - 1);
+                    s.button(s.w - 12, s.h - 1, TEXT, ": Commands", Action::Commands);
+                }
+            } else {
+                s.text(s.w - 2 - width, row, DIM, &label);
+            }
+        }
+    }
     s
 }
-
 fn body(v: &View, mut s: Screen, fps: Option<f64>, usable: bool) -> Screen {
     if !usable {
         if s.h >= 2 {
@@ -76,14 +171,8 @@ fn body(v: &View, mut s: Screen, fps: Option<f64>, usable: bool) -> Screen {
     let (w, h) = (s.w, s.h);
     s.fill(0, 0, w, PANEL);
     s.fill(0, h - 1, w, PANEL);
-    let start = if w >= 108 {
-        s.text(1, 0, TRACE[1], "┌─┐┌─");
-        s.text(7, 0, TEXT, "ISDS Next");
-        18
-    } else {
-        1
-    };
-    s.text(start, 0, DIM, "V");
+    let framed = !v.help && s.buffer.area.height >= 26;
+    let start = if framed { 2 } else { 1 };
     let count = v.library.saved.len();
     let title = if count == 0 || (v.player.is_some() && w < 108 && count >= 10000) {
         "Recordings".to_owned()
@@ -91,31 +180,31 @@ fn body(v: &View, mut s: Screen, fps: Option<f64>, usable: bool) -> Screen {
         format!("Recordings {count}")
     };
     for (offset, tab, label) in [
-        (2, Tab::Scope, "Scope"),
+        (0, Tab::Scope, "Scope"),
         (10, Tab::Spectrum, "Spectrum"),
-        (21, Tab::Recordings, title.as_str()),
+        (23, Tab::Recordings, title.as_str()),
     ] {
-        let (mark, color) = if v.tab == tab {
-            ("▸", TRACE[1])
-        } else {
-            (" ", TEXT)
-        };
-        s.button(
-            start + offset,
-            0,
-            color,
-            &format!("{mark} {label} "),
-            Action::Tab(tab),
-        );
+        let x = start + offset;
+        let text = format!("  {label}  ");
+        if v.tab == tab {
+            s.active_tab = x..x + text.len();
+        }
+        s.text(x, 0, TEXT, &text);
+        s.targets.add(x, 0, text.len(), Action::Tab(tab));
     }
-    let source = start + 24 + title.len();
+    let pad = if framed { 2 } else { 0 };
+    let left = start + 28 + title.len();
     let right = if let Some(p) = &v.player {
-        s.text(source, 0, VIOLET, "Replay");
+        s.text(left, 0, VIOLET, "Replay");
         if !v.offline {
-            s.button(w - 18, 0, TEXT, " R Return to live ", Action::Return);
+            s.button(w - pad - 18, 0, TEXT, " R Return to live ", Action::Return);
         }
         if p.snapshot.is_some() {
-            let x = if v.offline { w - 13 } else { w - 31 };
+            let x = if v.offline {
+                w - pad - 13
+            } else {
+                w - pad - 31
+            };
             s.button(
                 x,
                 0,
@@ -130,46 +219,44 @@ fn body(v: &View, mut s: Screen, fps: Option<f64>, usable: bool) -> Screen {
         }
         w
     } else {
-        s.text(
-            source,
-            0,
-            VIOLET,
-            if v.device { "Device" } else { "Simulated" },
-        );
-        library::button(&mut s, &v.library)
+        library::button(&mut s, &v.library, pad)
     };
     if v.help {
-        help(&mut s, v);
+        panels::help(&mut s, v);
         return s;
     }
-    if v.tab != Tab::Recordings && v.player.is_none() {
-        let left = source + 10;
-        let mut label = match v.history_position() {
-            Some((i, n)) => format!(" History {i}/{n} "),
-            None if v.held => " Frozen ".into(),
-            None => " Live ".into(),
-        };
-        if left + label.len() >= right {
-            label = " Held ".into();
-        }
-        let x = right - 1 - label.len();
-        s.button(
-            x,
-            0,
-            if v.held { TRACE[0] } else { 0x82e7bd },
-            &label,
-            Action::Hold,
-        );
-        let mut end = left;
-        if let Some(snap) = v.snapshot() {
-            let id = format!("#{}", snap.frame.metadata().id.number);
-            if left + id.len() <= x {
-                s.text(left, 0, DIM, &id);
-                end += id.len() + 1;
+    let has_status = s.buffer.area.height >= 34 || (v.tab == Tab::Spectrum && w >= 108);
+    if v.player.is_none() {
+        let mut end = right;
+        if !has_status && v.tab != Tab::Recordings {
+            let mut label = match v.history_position() {
+                Some((i, n)) => format!(" History {i}/{n} "),
+                None if v.held => " Freeze ".into(),
+                None => " Live ".into(),
+            };
+            if left + label.len() >= right {
+                label = " Held ".into();
             }
+            end = right - 1 - label.len();
+            s.button(
+                end,
+                0,
+                if v.held { TRACE[0] } else { 0x82e7bd },
+                &label,
+                Action::Hold,
+            );
         }
-        if let Some(rate) = fps.filter(|_| !v.held && !v.waiting && x >= end + 9) {
-            s.text(x - 9, 0, DIM, &format!("{rate:4.1} fps"));
+        let mut label = source(v).to_owned();
+        if let Some(a) = v.snapshot() {
+            label += &format!(" #{}", a.frame.metadata().id.number);
+        }
+        if let Some(fps) = fps.filter(|_| !v.held && !v.waiting && end >= left + label.len() + 11) {
+            label += &format!(" {fps:.1} fps");
+        }
+        if end >= left + label.len() {
+            s.text(left, 0, DIM, &label);
+        } else if left + source(v).len() <= end {
+            s.text(left, 0, DIM, source(v));
         }
     }
     footer(&mut s, v);
@@ -202,9 +289,7 @@ fn body(v: &View, mut s: Screen, fps: Option<f64>, usable: bool) -> Screen {
                     s.text(2, 5, VIOLET, &p.name);
                 }
             }
-            Tab::Recordings => library::draw(&mut s, &v.library),
-            Tab::Spectrum => super::spectrum::draw(&mut s, v, status(v)),
-            Tab::Scope => scope(&mut s, v),
+            _ => panels::draw(&mut s, v),
         }
     }
     if let Some(palette) = &v.palette {
@@ -213,29 +298,12 @@ fn body(v: &View, mut s: Screen, fps: Option<f64>, usable: bool) -> Screen {
     s
 }
 
-fn scope(s: &mut Screen, v: &View) {
-    let (w, h) = (s.w, s.h);
-    let wide = w >= 108;
-    let sidebar = v.layout == Layout::Sidebar;
-    let (width, bottom) = if wide {
-        (w - 38, h - 1)
-    } else if sidebar {
-        (w, h - 10)
-    } else {
-        (w, h - 4)
-    };
-    navigation(s, v, width);
-    if !sidebar {
-        for i in 0..2 {
-            strip(s, v, i, i * (width / 2), width / 2);
-        }
-    }
-    let origin = if sidebar { 2 } else { 4 };
+fn waveform(s: &mut Screen, v: &View, width: usize, origin: usize, bottom: usize) -> Option<usize> {
     let plot_bottom = bottom
         - usize::from(v.cursors.visible || v.player.is_some())
         - 3 * usize::from(v.layout == Layout::Top);
+    let area = plot::Area::new(v, width, origin, plot_bottom);
     if let Some(snap) = v.snapshot() {
-        let area = plot::Area::new(v, width, origin, plot_bottom);
         plot::draw(s, v, snap, &area);
         if v.layout == Layout::Top {
             table(s, v, width, plot_bottom);
@@ -278,15 +346,12 @@ fn scope(s: &mut Screen, v: &View) {
             plot::cursor_bar(s, v, bottom - 1, None);
         }
     }
-    if wide {
-        rail(s, v, status(v))
-    } else {
-        below(s, v, status(v), bottom)
-    }
+    area.split
 }
-
-fn status(v: &View) -> &'static str {
-    if v.player.is_some() {
+fn trigger_status(v: &View) -> &'static str {
+    if v.indexed() {
+        "Unavailable"
+    } else if v.player.is_some() {
         "Replay"
     } else if v.held && v.pending() {
         "Pending"
@@ -307,140 +372,6 @@ fn status(v: &View) -> &'static str {
     }
 }
 
-fn navigation(s: &mut Screen, v: &View, width: usize) {
-    s.text(1, 1, DIM, "L Layout");
-    for (x, label, layout) in [
-        (11, "A Top", Layout::Top),
-        (21, "B Sidebar", Layout::Sidebar),
-        (35, "C On plot", Layout::OnPlot),
-    ] {
-        let active = v.layout == layout;
-        let mark = if active { '▸' } else { ' ' };
-        s.button(
-            x,
-            1,
-            if active { TRACE[1] } else { TEXT },
-            &format!("{mark} {label} "),
-            Action::Layout(layout),
-        );
-    }
-    s.button(
-        width - 13,
-        1,
-        TEXT,
-        if v.overlay {
-            " M Split "
-        } else {
-            " M Overlay "
-        },
-        Action::Overlay,
-    );
-}
-
-fn strip(s: &mut Screen, v: &View, i: usize, x: usize, width: usize) {
-    let color = TRACE[i];
-    let lane = &v.lanes[i];
-    for y in 2..4 {
-        s.fill(x, y, width, PANEL);
-        if i == v.target {
-            s.put(x, y, color, '▏');
-        }
-    }
-    let mark = if i == v.target { "▸" } else { " " };
-    s.text(
-        x + 1,
-        2,
-        color,
-        &format!("{mark} CH{}  Scale       Position", i + 1),
-    );
-    if v.raw(i) {
-        s.text(x + 2, 3, color, "ADC codes");
-    } else {
-        s.button(x + 1, 3, color, " − ", Action::Scale(i, -1));
-        let scale = format!("{} V/div", lane.volts());
-        s.text(x + 4, 3, color, &format!("{scale:^9}"));
-        s.button(x + 13, 3, color, " + ", Action::Scale(i, 1));
-    }
-    s.button(x + 17, 3, color, " ↓ ", Action::Move(i, -1));
-    s.text(x + 21, 3, color, &format!("{:+.2} div", lane.position()));
-    s.button(x + 31, 3, color, " ↑ ", Action::Move(i, 1));
-}
-
-fn rail(s: &mut Screen, v: &View, status: &str) {
-    let h = s.h;
-    let width = s.w - 38;
-    for y in 1..h - 1 {
-        s.fill(width, y, 38, PANEL);
-        s.put(width, y, GRID, '│')
-    }
-    let roomy = h >= 48;
-    let gap = if roomy { 4 } else { 0 };
-    let x = width + 2;
-    let start = if roomy { 3 } else { 1 };
-    s.text(
-        x,
-        start,
-        TEXT,
-        if v.player.is_some() {
-            "Recorded"
-        } else {
-            "Acquisition"
-        },
-    );
-    acquisition(s, v, x, start + 1 + gap / 4);
-    let y = if v.layout == Layout::Sidebar {
-        for i in 0..2 {
-            channel(s, v, i, x - 1, start + 2 + gap + i * (6 + gap), roomy);
-        }
-        start + 14 + gap * 3
-    } else {
-        start + 4 + gap
-    };
-    if !v.adjustable() {
-        s.text(
-            x,
-            y,
-            VIOLET,
-            if v.indexed() {
-                "Sample origin"
-            } else {
-                "Time zero"
-            },
-        );
-        origin(s, v, x + 20, y);
-        context(s, v, x, y + 2);
-        if v.indexed() {
-            s.text(x, y + 4, DIM, "Raw · no trigger or voltage FFT");
-        }
-        return;
-    }
-    s.text(x, y, VIOLET, "Trigger");
-    s.text(x + 18, y, VIOLET, status);
-    let stride = if roomy || v.layout != Layout::Sidebar {
-        2
-    } else {
-        1
-    };
-    for (j, (label, value, a)) in selectors(v).into_iter().enumerate() {
-        let row = y + (j + 1) * stride;
-        s.text(x, row, DIM, label);
-        s.button(x + 20, row, TEXT, &format!(" {value:<12} "), a);
-    }
-    s.text(x, y + 4 * stride, DIM, "Level");
-    level(s, v, x + 16, y + 4 * stride);
-    if y + 6 * stride >= h - 1 && v.config.mode == Mode::Single {
-        arm(s, v, x, y + 5 * stride);
-    } else {
-        s.text(x, y + 5 * stride, DIM, "Pre-trigger");
-    }
-    origin(s, v, x + 20, y + 5 * stride);
-    if y + 6 * stride < h - 1 {
-        arm(s, v, x, y + 6 * stride);
-    }
-    if y + 7 * stride < h - 1 {
-        retained(s, v, x, y + 7 * stride);
-    }
-}
 pub(super) fn context(s: &mut Screen, v: &View, x: usize, y: usize) {
     let Some(snap) = v.snapshot() else { return };
     let m = snap.frame.metadata();
@@ -457,44 +388,7 @@ pub(super) fn context(s: &mut Screen, v: &View, x: usize, y: usize) {
         &format!("Before: {:?} · {within}", m.preceding),
     );
 }
-fn below(s: &mut Screen, v: &View, status: &str, bottom: usize) {
-    let (w, h) = (s.w, s.h);
-    for y in bottom..h - 1 {
-        s.fill(0, y, w, PANEL)
-    }
-    acquisition(s, v, 1, bottom);
-    if !v.adjustable() {
-        context(s, v, 38, bottom);
-        s.text(
-            1,
-            bottom + 1,
-            VIOLET,
-            if v.indexed() {
-                "Sample origin"
-            } else {
-                "Time zero"
-            },
-        );
-        origin(s, v, 17, bottom + 1);
-    } else {
-        s.text(38, bottom, VIOLET, "Trigger");
-        s.text(47, bottom, VIOLET, status);
-        arm(s, v, 65, bottom);
-        for (x, (_, value, a)) in [1, 10, 16].into_iter().zip(selectors(v)) {
-            s.button(x, bottom + 1, TEXT, &format!(" {value} "), a);
-        }
-        level(s, v, 26, bottom + 1);
-        s.text(46, bottom + 1, DIM, "Pre-trigger");
-        origin(s, v, 59, bottom + 1);
-        retained(s, v, 1, bottom + 2);
-    }
-    if v.layout == Layout::Sidebar {
-        for i in 0..2 {
-            channel(s, v, i, 1 + i * (w / 2), h - 7, false)
-        }
-    }
-}
-fn footer(s: &mut Screen, v: &View) {
+pub(super) fn footer(s: &mut Screen, v: &View) {
     let (w, h) = (s.w, s.h);
     if let Some(p) = &v.player {
         let t = &p.transport;
@@ -571,6 +465,13 @@ fn footer(s: &mut Screen, v: &View) {
         s.text(15, h - 1, library::RED, &capture.path);
     } else if v.tab == Tab::Recordings {
         s.text(16, h - 1, TEXT, "↑↓ Select  Enter Replay  R Record");
+    } else if v.tab == Tab::Scope && v.cursors.visible {
+        s.text(16, h - 1, TEXT, "Tab A/B   Shift ←→ Move   Esc Hide");
+    } else if v.tab == Tab::Scope && v.adjustable() && v.focus == super::view::Focus::Trigger {
+        s.text(16, h - 1, TEXT, "[ ] Level   e Edit   ←→ Time zero");
+        if w >= 108 {
+            s.text(53, h - 1, DIM, "g Mode   s Source   t Edge");
+        }
     } else {
         s.text(
             16,
@@ -609,17 +510,6 @@ fn selectors(v: &View) -> [(&'static str, String, Action); 3] {
         ("Edge", format!("{:?}", v.config.edge), Action::Edge),
     ]
 }
-fn acquisition(s: &mut Screen, v: &View, x: usize, y: usize) {
-    rate(s, v, x, y);
-    s.button(x + 15, y, TEXT, " − ", Action::Time(-1));
-    let step = if v.indexed() {
-        format!("{} Sa/div", v.samples_per_div())
-    } else {
-        format!("{} µs/div", v.time_us())
-    };
-    s.text(x + 19, y, DIM, &step);
-    s.button(x + 31, y, TEXT, " + ", Action::Time(1));
-}
 pub(super) fn rate(s: &mut Screen, v: &View, x: usize, y: usize) {
     if v.indexed() {
         let hz = v
@@ -657,22 +547,6 @@ pub(super) fn rate(s: &mut Screen, v: &View, x: usize, y: usize) {
         Action::Rate,
     );
 }
-fn level(s: &mut Screen, v: &View, x: usize, y: usize) {
-    s.button(x, y, VIOLET, " − ", Action::Level(-1));
-    let value = v
-        .edit
-        .as_ref()
-        .map(|t| {
-            if t.len() > 8 {
-                "Too long".to_owned()
-            } else {
-                format!("{t}▏")
-            }
-        })
-        .unwrap_or_else(|| format!("{:.2}", v.config.level_v));
-    s.button(x + 4, y, VIOLET, &format!("{value:>9} V"), Action::Edit);
-    s.button(x + 16, y, VIOLET, " + ", Action::Level(1));
-}
 fn origin(s: &mut Screen, v: &View, x: usize, y: usize) {
     s.button(x, y, VIOLET, " ← ", Action::Shift(-1));
     s.button(
@@ -684,79 +558,6 @@ fn origin(s: &mut Screen, v: &View, x: usize, y: usize) {
     );
     s.button(x + 11, y, VIOLET, " → ", Action::Shift(1));
 }
-fn arm(s: &mut Screen, v: &View, x: usize, y: usize) {
-    if v.config.mode == Mode::Single {
-        s.button(x, y, VIOLET, " Arm single ", Action::Arm)
-    }
-}
-fn retained(s: &mut Screen, v: &View, x: usize, y: usize) {
-    if let Some(a) = v.snapshot()
-        && (v.pending() || v.waiting || v.history_position().is_some())
-    {
-        let edge = if a.config.edge == isds_acquisition::trigger::Edge::Rising {
-            '↑'
-        } else {
-            '↓'
-        };
-        s.text(
-            x,
-            y,
-            TRACE[0],
-            &format!(
-                "Shown: {} MSa/s CH{}{edge} {:.2} V",
-                a.settings.rate_hz / 1_000_000,
-                a.config.source,
-                a.config.level_v
-            ),
-        );
-    }
-}
-
-fn channel(s: &mut Screen, v: &View, i: usize, x: usize, y: usize, roomy: bool) {
-    let color = TRACE[i];
-    let lane = &v.lanes[i];
-    let shift = usize::from(roomy);
-    if v.target == i {
-        for row in y..y + 6 + shift * 2 {
-            s.fill(x, row, 37, [0x262424, 0x152932][i]);
-            s.put(x, row, color, '▏');
-        }
-        s.text(x + 1, y, color, "▸");
-    }
-    s.text(x + 3, y, color, &format!("CH{}", i + 1));
-    let controls = y + 1 + shift;
-    s.text(x + 2, controls, DIM, "Scale");
-    s.text(x + 20, controls, DIM, "Position");
-    let row = controls + 1;
-    if v.raw(i) {
-        s.text(x + 2, row, color, "ADC codes");
-    } else {
-        s.button(x + 2, row, color, " − ", Action::Scale(i, -1));
-        s.text(x + 6, row, color, &format!("{} V/div", lane.volts()));
-        s.button(x + 15, row, color, " + ", Action::Scale(i, 1));
-    }
-    s.button(x + 20, row, color, " ↓ ", Action::Move(i, -1));
-    s.text(x + 24, row, color, &format!("{:+.2} div", lane.position()));
-    s.button(x + 33, row, color, " ↑ ", Action::Move(i, 1));
-    let line = controls + 2 + shift;
-    s.text(x + 2, line, GRID, "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄");
-    let [vpp, freq, mean, duty] = readings(v, i);
-    for (col, row, label, value) in [
-        (2, 1, if v.raw(i) { "P–P" } else { "Vpp" }, vpp),
-        (20, 1, if v.raw(i) { "Mean" } else { "Vmean" }, mean),
-        (2, 2, "Freq", freq),
-        (20, 2, "Duty", duty),
-    ] {
-        s.text(x + col, line + row, DIM, label);
-        s.text(
-            x + col + 15 - value.chars().count(),
-            line + row,
-            TEXT,
-            &value,
-        );
-    }
-}
-
 fn readings(v: &View, i: usize) -> [String; 4] {
     let Some(a) = v.snapshot() else {
         return std::array::from_fn(|_| "—".into());
@@ -816,139 +617,4 @@ fn readout(s: &mut Screen, v: &View, i: usize, width: usize, y: usize) {
     let x = width.saturating_sub(text.chars().count() + 1);
     s.fill(x, y, width - x, PANEL);
     s.text(x, y, TRACE[i], &text);
-}
-
-fn help(s: &mut Screen, v: &View) {
-    let x = (s.w - 68) / 2;
-    let y = ((s.h - 22) / 2).max(1);
-    if v.indexed() {
-        for (row, line) in [
-            "ADC codes · fixed scale. Req = requested rate only.",
-            "No voltage calibration, trigger, pulse timing or FFT.",
-            "Indices start at 0 per frame. Continuity may be unknown.",
-            "1 2 select channel   ↑ ↓ position   L layout   M overlay",
-            "= - samples/div   ← → move midpoint   0 center",
-            "C cursors   Tab switch   Shift ← → move   Δ = B minus A",
-            "V next tab   : commands   PgUp PgDn browse captures",
-            if v.player.is_some() {
-                "Space play/pause   Home End first/last   Drag Frame to seek"
-            } else {
-                "Space freeze/resume   R start/stop recording both channels"
-            },
-            if v.offline {
-                "Offline file only"
-            } else if v.player.is_some() {
-                "R return to live"
-            } else {
-                "Recordings: ↑ ↓ select   Enter replay after Stop"
-            },
-        ]
-        .iter()
-        .enumerate()
-        {
-            s.text(x, y + row, TEXT, line);
-        }
-        s.text(1, s.h - 1, DIM, "Esc Close help   q Quit");
-        return;
-    }
-    if v.player.is_some() {
-        for (row, line) in [
-            "Replay     V switches tabs   Space plays or pauses",
-            "PgUp PgDn  Previous / next frame in Scope and Spectrum",
-            "Home End   First / last frame   Play at end restarts",
-            "Scope      Click or drag Frame to seek",
-            "← → 0      Move or center time zero; drag ▼ horizontally",
-            "C Tab      Cursors / switch A and B; Shift ← → moves",
-            "L M        Layout / overlay   1 2 select channel",
-            "= -        Time/div or Spectrum span   ↑ ↓ position",
-            "+ _        Voltage scale (ADC codes use a fixed scale)",
-            "Hz?        Requested clock only   — unavailable",
-            "Readings use full frames. Clipping unverified.",
-            if v.offline {
-                "Offline file only"
-            } else {
-                "R Return to live   Recordings: ↑ ↓ Select, Enter Replay"
-            },
-        ]
-        .iter()
-        .enumerate()
-        {
-            s.text(x, y + row, TEXT, line);
-        }
-        s.text(1, s.h - 1, DIM, "Esc Close help   q Quit");
-        return;
-    }
-    let lines: &[&str] = match v.tab {
-        Tab::Recordings => &[
-            "Recordings     V switches to Scope",
-            "Esc then R  Record both channels here or stop recording",
-            "↑ ↓         Select saved files; Enter replays after Stop",
-            "Space       Freeze / resume the display only",
-            ":           Search commands",
-            "q saves a healthy recording. Ctrl-C discards an open one.",
-            "Replay offline with isds scope --input FILE.",
-        ],
-        Tab::Spectrum => &[
-            "Spectrum keys     V switches to Recordings",
-            "1  2        Select channel",
-            "=  -        Increase / decrease span (10, 25 or 50 kHz)",
-            "f           Cycle shared sample rate; frozen changes wait",
-            "Space       Freeze / resume; simulation continues",
-            "PgUp PgDn   Inspect older / newer captures",
-            ":           Search commands; Esc closes, Ctrl-C quits",
-            "",
-            "FFT uses the entire displayed capture. DC omitted.",
-            "Peak dBV = 20 log10(peak volts / 1 V). Clipping unverified.",
-            "Fundamental uses complete pulse cycles. Peak, H2 and H3",
-            "use nearest bins at that frequency and its next multiples.",
-            "— means unavailable. Off-bin tones spread across bins.",
-            "Peak on the plot marks the strongest visible bin if the",
-            "fundamental cannot be marked. Span changes only the plot.",
-        ],
-        Tab::Scope => &[
-            "Scope keys     V switches to Spectrum",
-            "L  M        Cycle layouts / toggle overlay (light dots: both)",
-            "1  2        Select CH1 or CH2 for keyboard controls",
-            "↑  ↓        Move selected trace by 0.25 div",
-            "=  -        Increase / decrease time per division",
-            "+  _        Increase / decrease volts per division (Shift = / -)",
-            "f           Cycle shared sampling frequency",
-            "g  s  t     Mode (resumes and applies pending edits), source, edge",
-            "[  ]  e     Lower / raise by 0.05 V or edit level (Enter applies)",
-            "←  →  0     Move time zero by 2% or center it",
-            "a           Arm Single again",
-            "Space       Freeze / resume display; simulation continues",
-            "PgUp PgDn   Inspect older / newer captures; Space returns live",
-            "C  Tab      Toggle cursors / switch A and B; Esc hides cursors",
-            "Shift ← →   Move active cursor by 1% of span; — means unavailable",
-            ":           Search commands; Esc closes, q types, Ctrl-C quits",
-            "Drag ▼ horizontally or T vertically. Click % to center.",
-            "Frozen edits wait for resume, arm or mode change.",
-            "Shown: retained capture settings. Blank span: no samples.",
-            "Readings cover the full capture. Clipping is unverified.",
-            "fps counts live paints. MSa/s describes sample spacing.",
-            "Overlay axis follows the trigger source.",
-        ],
-    };
-    for (row, line) in lines.iter().enumerate() {
-        if y + row >= s.h - 1 {
-            break;
-        }
-        s.text(x, y + row, if row == 0 { TRACE[1] } else { TEXT }, line);
-    }
-    if v.library.failure.is_some() {
-        s.text(
-            1,
-            s.h - 1,
-            library::RED,
-            "Recording error. Esc Close help, then see Recordings   q Quit",
-        );
-    } else {
-        s.text(
-            1,
-            s.h - 1,
-            DIM,
-            "Esc Close help, then R Record in current directory / stop   q Quit",
-        );
-    }
 }

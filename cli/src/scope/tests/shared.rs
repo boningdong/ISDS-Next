@@ -268,14 +268,14 @@ fn compact_session_preserves_full_id_when_settings_change() {
                         id.session, id.number
                     )));
                     if tab == view::Tab::Scope {
-                        assert!(text(&s).contains("Arm single"));
+                        assert!(text(&s).contains("Arm"));
                     }
                 }
             }
             v.help = true;
             v.tab = view::Tab::Scope;
             let s = display::render(&v, (w, h), None);
-            assert!(text(&s).contains("▸ Scope") && text(&s).contains("Scope keys"));
+            assert!(text(&s).contains("Scope") && text(&s).contains("Navigation"));
             v.help = false;
         }
     }

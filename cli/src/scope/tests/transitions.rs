@@ -98,9 +98,7 @@ fn first_reclaim_click_uses_the_painted_epoch_across_completion() {
             press(&mut ui, &mut live, &mut v, 'r');
             let cells = paint(&mut ui, &v);
             assert!(cells.contains("Stopping"));
-            let offset = cells[..cells.find("Reclaim").unwrap()]
-                .chars()
-                .count();
+            let offset = cells[..cells.find("Reclaim").unwrap()].chars().count();
             let click = mouse(
                 MouseEventKind::Down(MouseButton::Left),
                 offset % 120,

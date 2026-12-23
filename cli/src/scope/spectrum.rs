@@ -1,7 +1,7 @@
 use super::{
     cells::*,
     display,
-    input::Action,
+    style::{DIVIDER, MEASUREMENT_LABEL, Section},
     view::{SPANS_KHZ, Snapshot, View},
 };
 use isds_analysis::{Input, Spectrum, SpectrumBin, SpectrumError, spectrum};
@@ -77,142 +77,69 @@ impl Channel {
     }
 }
 
-pub fn draw(s: &mut Screen, v: &View, status: &str) {
-    if v.indexed() {
-        s.text(2, 2, TEXT, "FFT unavailable · raw ADC codes");
-        s.text(
-            2,
-            4,
-            DIM,
-            "No calibrated voltage spectrum. Use Scope for code statistics.",
-        );
-        display::context(s, v, 2, 6);
-        return;
-    }
-    let wide = s.w >= 108;
-    let width = if wide { s.w - 36 } else { s.w };
-    let table_y = s.h - if wide { 4 } else { 7 };
+pub fn draw(s: &mut Screen, v: &View, width: usize, height: usize) {
+    let mut chart = Screen::new(((width - 4) as u16, (height - 2) as u16));
     let span = SPANS_KHZ[v.span];
     let color = TRACE[v.target];
-    s.text(
-        1,
-        1,
-        color,
-        &format!("Spectrum · CH{}   {span} kHz span", v.target + 1),
+    s.frame(
+        Some(Section::Spectrum),
+        [0, 1, width, height],
+        "Spectrum",
+        TEXT,
+        false,
     );
-    s.text(32, 1, VIOLET, status);
-    if let Some(a) = v.snapshot()
-        && v.player.is_some()
-    {
-        s.text(
-            width - 26,
-            1,
-            DIM,
-            &format!("#{}", a.frame.metadata().id.number),
-        );
-    } else if let Some(a) = v.snapshot() {
-        s.text(
-            width - 20,
-            1,
-            DIM,
-            &format!("Shown: {} MSa/s", a.settings.rate_hz / 1_000_000),
-        );
-    }
-    controls(s, v, width, table_y + 3, span);
-    let Some(channels) = v.spectra() else {
-        s.text(2, 4, DIM, "Waiting for the first capture");
+    let Some(snap) = v.snapshot() else {
+        s.text(2, 3, DIM, "Waiting for the first capture");
         return;
     };
-    match &channels[v.target] {
-        Ok(channel) => plot(s, channel, color, width, table_y - 2, span),
-        Err(_) => s.text(2, 4, TEXT, "FFT unavailable for this capture"),
-    }
-    s.fill(0, table_y, width, PANEL);
-    s.text(1, table_y, DIM, "Measurements");
-    let columns = ["Fundamental", "Peak", "Harmonic 2", "Harmonic 3"];
-    let stride = (width - 14) / 4;
-    for (j, label) in columns.iter().enumerate() {
-        s.text(14 + j * stride, table_y, DIM, label);
-    }
-    for (i, channel) in channels.iter().enumerate() {
-        let y = table_y + 1 + i;
-        s.text(1, y, TRACE[i], &format!("CH{}", i + 1));
-        if let Ok(channel) = channel {
-            for (j, value) in channel.values().iter().enumerate() {
-                s.text(14 + j * stride, y, TEXT, value);
-            }
-        } else {
-            s.text(14, y, DIM, "FFT unavailable")
-        }
-    }
-}
-
-fn controls(s: &mut Screen, v: &View, width: usize, below: usize, span: usize) {
-    let wide = width < s.w;
-    let (x, y) = if wide { (width + 2, 3) } else { (1, below) };
-    for row in if wide { 1..s.h - 1 } else { below..s.h - 1 } {
-        s.fill(
-            if wide { width } else { 0 },
-            row,
-            if wide { 36 } else { s.w },
-            PANEL,
-        );
-    }
-    if wide {
-        s.text(
-            x,
-            1,
-            TEXT,
-            if v.player.is_some() {
-                "Recorded"
-            } else {
-                "Acquisition"
-            },
-        );
-        s.text(x, 6, TEXT, "Channel");
-        s.text(x, 11, TEXT, "Spectrum");
-    }
-    display::rate(s, v, x, y);
-    s.text(x + 14, y, DIM, "Span");
-    s.button(x + 19, y, TEXT, " − ", Action::Span(-1));
-    s.text(x + 23, y, TEXT, &format!("{span} kHz"));
-    s.button(x + 30, y, TEXT, " + ", Action::Span(1));
-    let (cx, cy) = if wide { (x, 8) } else { (x + 39, y) };
-    for (i, color) in TRACE.into_iter().enumerate() {
-        let mark = if i == v.target { '▸' } else { ' ' };
-        s.button(
-            cx + 15 * i,
-            cy,
-            color,
-            &format!("{mark} {} · CH{} ", i + 1, i + 1),
-            Action::Target(i),
-        );
-    }
-    let row = if wide { 13 } else { y + 1 };
-    if v.player.is_some() && wide {
-        display::context(s, v, x, row + 6);
-    }
-    if v.snapshot()
-        .is_some_and(|a| a.frame.metadata().applied.is_none())
-    {
-        s.text(x, row, DIM, "Requested clock only · no FFT");
+    if v.indexed() {
+        s.text(2, 3, TEXT, "FFT unavailable · raw ADC codes");
+        display::context(s, v, 2, 5);
         return;
     }
-    s.text(x, row, DIM, "Peak dBV re 1 V · DC omitted");
-    if let Some(a) = v.snapshot() {
-        let spacing = bin_spacing(a.settings);
-        let (x, y) = if wide { (x, row + 2) } else { (x + 33, row) };
-        s.text(x, y, DIM, &format!("Rectangular · {spacing} Hz/bin"));
+    let Some(channels) = v.spectra() else {
+        return;
+    };
+    if v.adjustable() && snap.settings != v.settings {
+        chart.text(
+            width - 22,
+            0,
+            DIM,
+            &format!("Shown: {} MSa/s", snap.settings.rate_hz / 1_000_000),
+        );
     }
-    s.text(
-        x,
-        if wide { row + 4 } else { row + 1 },
-        DIM,
-        "Clipping unverified",
-    );
+    match &channels[v.target] {
+        Ok(channel) => plot(&mut chart, channel, color, width - 4, height - 8, span),
+        Err(_) => chart.text(0, 1, TEXT, "FFT unavailable for this capture"),
+    }
+    let y = height - 5;
+    chart.text(0, y - 1, DIVIDER, &"─".repeat(width - 4));
+    let stride = (width - 12) / 4;
+    for (j, label) in ["Channel", "Fundamental", "Peak", "Harmonic 2", "Harmonic 3"]
+        .into_iter()
+        .enumerate()
+    {
+        let x = if j == 0 { 0 } else { 9 + (j - 1) * stride };
+        chart.text(x, y, MEASUREMENT_LABEL, label);
+        for (i, channel) in channels.iter().enumerate() {
+            if j == 0 {
+                chart.text(x, y + 1 + i, TRACE[i], if i == 0 { "CH1" } else { "CH2" });
+            } else {
+                chart.text(
+                    x,
+                    y + 1 + i,
+                    TEXT,
+                    &channel
+                        .as_ref()
+                        .map_or_else(|_| "—".into(), |c| c.values()[j - 1].clone()),
+                );
+            }
+        }
+    }
+    s.inset(2, 2, chart);
 }
 
-fn bin_spacing(settings: super::Settings) -> String {
+pub(super) fn bin_spacing(settings: super::Settings) -> String {
     let hz = settings.rate_hz as f64 / settings.samples_per_channel as f64;
     // The sidebar has 12 cells between the window name and the unit.
     let fixed = format!("{hz:.5}");
@@ -225,11 +152,11 @@ fn bin_spacing(settings: super::Settings) -> String {
 }
 
 fn plot(s: &mut Screen, channel: &Channel, color: Ink, width: usize, bottom: usize, span: usize) {
-    let (left, right, top) = (9, width - 3, 4);
+    let (left, right, top) = (9, width - 3, 3);
     let dx = right - left;
     let dy = bottom - top;
     let grid = 0x2d4050;
-    for i in 0..=8 {
+    for i in (0..=8).step_by(if dy < 8 { 2 } else { 1 }) {
         let y = top + (dy * i + 4) / 8;
         s.text(0, y, DIM, &format!("{:>3} dBV", 10 - 10 * i as i32));
         for x in left..=right {

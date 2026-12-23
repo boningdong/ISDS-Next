@@ -1,3 +1,10 @@
+use ratatui::{
+    layout::Rect,
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::{Clear, List, ListState, StatefulWidget, Widget},
+};
+
 use super::{cells::*, input::Action, view::Tab};
 use crossterm::event::KeyCode;
 
@@ -141,15 +148,19 @@ impl Palette {
 
     pub fn draw(&self, s: &mut Screen, held: bool, library: &super::recording::Library) {
         let x = (s.w - 52) / 2;
-        let y = (s.h - 15) / 2;
+        let y = (s.h - 19) / 2;
         s.targets = Default::default();
-        let blank = " ".repeat(52);
-        for row in y..y + 18 {
-            s.fill(x, row, 52, PANEL);
-            s.text(x, row, TEXT, &blank);
-        }
-        s.text(x + 2, y + 1, TRACE[1], "ISDS Next / Commands");
-        s.text(x + 2, y + 2, TEXT, &format!(": {}▏", self.query));
+        // Keep the search field stationary while the result list shrinks.
+        let rows = self.matches(held).count().clamp(3, 13);
+        let area = Rect::new(x as u16, y as u16, 52, (rows + 6) as u16);
+        s.commands = Some(area);
+        Clear.render(area, &mut s.buffer);
+        s.buffer
+            .set_style(area, Style::new().bg(rgb(PANEL)).fg(rgb(TEXT)));
+        s.frame(None, [x, y, 52, rows + 6], "Commands", VIOLET, true);
+        s.text(x + 2, y + 1, VIOLET, "Search:");
+        s.text(x + 10, y + 1, TEXT, &format!("{}▏", self.query));
+        s.text(x + 2, y + 2, super::style::DIVIDER, &"─".repeat(48));
         if self.failed {
             s.text(
                 x + 2,
@@ -178,31 +189,46 @@ impl Palette {
             );
             return;
         }
-        let selected_index = self.selection(held);
-        let mut count = 0;
-        for (i, (key, name, action)) in self.matches(held).enumerate() {
-            let selected = i == selected_index;
-            let mark = if selected { '▸' } else { ' ' };
-            let row = y + 4 + i;
-            count += 1;
-            if action == Action::Rate && self.stale_rate {
-                s.text(x + 2, row, DIM, "Rate locked · reopen Commands");
-                continue;
-            }
-            s.button(
-                x + 2,
-                row,
-                if selected { TRACE[1] } else { TEXT },
-                &format!("{mark} {key:<7}{name:<39}"),
-                Action::Choose(i),
-            );
-            if !selected {
-                s.fill(x + 2, row, 48, PANEL);
-            }
-        }
+        let results = Rect::new(area.x + 2, area.y + 3, 48, rows as u16);
+        let items: Vec<_> = self
+            .matches(held)
+            .map(|(key, name, action)| {
+                if action == Action::Rate && self.stale_rate {
+                    return Line::styled("Rate locked · reopen Commands", rgb(DIM));
+                }
+                Line::from(vec![
+                    Span::styled(format!("{key:<8}"), rgb(TRACE[1])),
+                    Span::raw(name),
+                ])
+            })
+            .collect();
+        let count = items.len();
         if count == 0 {
-            s.text(x + 3, y + 4, DIM, "No matches");
+            s.text(
+                x + 2,
+                y + 4,
+                DIM,
+                "No matches. Backspace to broaden the search.",
+            );
+        } else {
+            let mut state = ListState::default().with_selected(Some(self.selection(held)));
+            let list = List::new(items)
+                .highlight_symbol("▸ ")
+                .highlight_style(Style::new().bg(rgb(0x243748)).add_modifier(Modifier::BOLD));
+            StatefulWidget::render(list, results, &mut s.buffer, &mut state);
+            for (row, index) in (state.offset()..count)
+                .take(results.height.into())
+                .enumerate()
+            {
+                s.targets.add(x + 2, y + 3 + row, 48, Action::Choose(index));
+            }
         }
-        s.text(x + 2, y + 17, DIM, "↑ ↓ Select   Enter Apply   Esc Close");
+        s.text(x + 2, y + rows + 3, super::style::DIVIDER, &"─".repeat(48));
+        s.text(
+            x + 2,
+            y + rows + 4,
+            DIM,
+            "↑ ↓ Select   Enter Apply   Esc Close",
+        );
     }
 }

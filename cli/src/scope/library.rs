@@ -12,13 +12,13 @@ fn duration(time: Duration) -> String {
     )
 }
 
-pub fn button(s: &mut Screen, library: &Library) -> usize {
+pub fn button(s: &mut Screen, library: &Library, pad: usize) -> usize {
     let label = match &library.active {
         Some(_) if library.stopping => " Stopping… ".into(),
-        Some((_, start)) => format!(" R ■ Stop {} ", duration(start.elapsed())),
-        None => " R ● Record ".into(),
+        Some((_, start)) => format!(" ■ Stop {} ", duration(start.elapsed())),
+        None => " ● Record ".into(),
     };
-    let x = s.w - label.chars().count();
+    let x = s.w - pad - label.chars().count();
     if library.stopping {
         s.text(x, 0, RED, &label)
     } else {
@@ -27,7 +27,7 @@ pub fn button(s: &mut Screen, library: &Library) -> usize {
     x
 }
 
-const FIRST_ROW: usize = 8;
+const FIRST_ROW: usize = 5;
 
 fn margin(width: usize) -> usize {
     if width >= 108 { 4 } else { 2 }
@@ -75,122 +75,143 @@ pub fn clamp_scroll(library: &mut Library, size: (u16, u16)) {
         return;
     }
     let (width, height) = Screen::dimensions(size);
-    let visible = page_size(library, height, error_lines(library, width).len());
+    let visible = page_size(
+        library,
+        height - if height >= 28 { 3 } else { 2 },
+        error_lines(library, width).len(),
+    );
     library.offset = offset(library, visible);
 }
 
 pub fn draw(s: &mut Screen, library: &Library) {
-    let x = margin(s.w);
-    s.text(x, 2, TEXT, "Recordings");
-    s.text(
-        x,
-        4,
-        DIM,
-        "Record both live channels here. Rates are requests.",
-    );
-    s.text(
-        x,
-        5,
-        DIM,
-        "Freezing the display or switching tabs keeps recording.",
-    );
-    s.text(
-        x,
-        6,
-        DIM,
-        "Open offline: isds scope --input FILE   ↑ ↓ Select   Enter Replay",
-    );
-    let errors = error_lines(library, s.w);
-    let visible = page_size(library, s.h, errors.len());
-    let mut y = FIRST_ROW;
-    if let Some((capture, start)) = &library.active {
+    use super::style::{DIVIDER, MEASUREMENT_LABEL};
+    let rule = "─".repeat(s.w - 4);
+    let count = library.saved.len();
+    let mut y = 3;
+    if let Some((capture, _)) = &library.active {
         s.text(
-            x,
+            2,
             y,
             RED,
-            &format!(
-                "● Capture {:02}    {}    Start: {} MSa/s",
-                capture.number,
-                duration(start.elapsed()),
-                capture.rate_hz / 1_000_000
-            ),
+            &format!("● Recording Capture {:02}", capture.number),
+        );
+        s.text(
+            30,
+            y,
+            TEXT,
+            &format!("CH1 + CH2   {} MSa/s", capture.rate_hz / 1_000_000),
+        );
+        s.text(
+            2,
+            y + 1,
+            DIM,
+            "Recording continues when you freeze the display or switch tabs.",
         );
         if library.stopping {
-            s.text(s.w - x - 16, y, RED, "Stopping…")
+            s.text(s.w - 19, y, RED, "Stopping…")
         } else {
-            s.button(s.w - x - 16, y, RED, " Stop recording ", Action::Record);
+            s.button(s.w - 19, y, RED, " Stop recording ", Action::Record);
         }
-        s.text(x + 2, y + 1, TEXT, &capture.path);
+        s.text(2, y + 2, DIVIDER, &rule);
         y += 3;
-    } else if !errors.is_empty() {
-        for line in errors {
-            s.text(x, y, RED, &line);
+    }
+    if let Some(error) = &library.failure {
+        s.text(2, y, RED, error.code);
+        y += 1;
+        for line in error_lines(library, s.w) {
+            s.text(2, y, RED, &line);
             y += 1;
         }
-        y += 1;
-    } else if library.saved.is_empty() {
-        s.text(x, y, TEXT, "No recordings yet. Press R to start.");
     }
-    let count = library.saved.len();
     if count == 0 {
+        s.text(2, y, TEXT, "No saved recordings");
+        s.text(
+            2,
+            y + 1,
+            DIM,
+            if library.recording() {
+                "Stop recording to review this capture."
+            } else {
+                "Press R or choose Record to capture both channels."
+            },
+        );
         return;
     }
-    let offset = offset(library, visible);
+    let gap = (s.w - 80) / 5;
+    let duration_x = 15 + gap;
+    let channels = 26 + 2 * gap;
+    let rate = 37 + 3 * gap;
+    let frames = 50 + 4 * gap;
+    for (x, label) in [
+        (2, "Capture"),
+        (duration_x, "Duration"),
+        (channels, "Channels"),
+        (rate, "Sample rate"),
+        (frames, "Frames"),
+    ] {
+        s.text(x, y, MEASUREMENT_LABEL, label);
+    }
+    s.text(2, y + 1, DIVIDER, &rule);
+    y += 2;
+    let visible = (s.h - 2 - y) / 3;
+    let first = offset(library, visible);
     for (index, saved) in library
         .saved
         .iter()
         .rev()
         .enumerate()
-        .skip(offset)
+        .skip(first)
         .take(visible)
     {
         let c = &saved.capture;
-        s.fill(x, y, s.w - 2 * x, PANEL);
+        let name = format!("Capture {:02}", c.number);
         if index == library.selected {
-            s.put(x, y, TRACE[1], '▸');
+            s.button(2, y, TEXT, &name, Action::SelectCapture(index));
+            for cell in &mut s.buffer.content[y * s.w + 2..y * s.w + 2 + name.len()] {
+                cell.modifier
+                    .insert(ratatui::style::Modifier::BOLD | ratatui::style::Modifier::UNDERLINED);
+            }
+        } else {
+            s.text(2, y, TEXT, &name);
         }
-        let title = format!("Capture {:02}    {}", c.number, duration(saved.elapsed));
-        let details = if saved.mixed_rate {
-            format!("Mixed rates   {} frames", saved.frames)
-        } else {
-            format!(
-                "{:2} MSa/s   {} frames",
-                c.rate_hz / 1_000_000,
-                saved.frames
-            )
-        };
-        s.text(x + 1, y, TEXT, &title);
-        let column = if title.len() > 27 || details.len() + 40 > s.w - 2 * x {
-            s.text(x + 1, y + 2, TEXT, &details);
-            s.w - x - 10
-        } else {
-            s.text(x + 40, y, TEXT, &details);
-            x + 29
-        };
-        s.text(column, y, TRACE[0], "CH1");
-        s.text(column + 5, y, TRACE[1], "CH2");
-        s.text(x + 1, y + 1, DIM, &c.path);
+        s.text(duration_x, y, TEXT, &duration(saved.elapsed));
+        s.text(channels, y, TRACE[0], "CH1");
+        s.text(channels + 5, y, TRACE[1], "CH2");
+        s.text(
+            rate,
+            y,
+            TEXT,
+            &if saved.mixed_rate {
+                "Mixed rates".into()
+            } else {
+                format!("{} MSa/s", c.rate_hz / 1_000_000)
+            },
+        );
+        s.text(frames, y, TEXT, &saved.frames.to_string());
+        s.text(2, y + 1, DIM, &c.path);
         if !library.recording() {
             s.button(
-                s.w - x - 17,
-                y + 1,
+                s.w - 19,
+                y,
                 TRACE[1],
                 " Replay in Scope ",
                 Action::Open(c.number),
             );
         }
+        for row in [y, y + 1] {
+            s.targets.add(2, row, s.w - 4, Action::SelectCapture(index));
+        }
         y += 3;
+        if index + 1 < count.min(first + visible) {
+            s.text(2, y - 1, DIVIDER, &rule);
+        }
     }
     if count > visible {
         s.text(
-            x,
-            s.h - 2,
+            2,
+            s.h - 3,
             DIM,
-            &format!(
-                "{}–{} of {count}   ↑ ↓ Scroll",
-                offset + 1,
-                (offset + visible).min(count)
-            ),
+            &format!("{}–{} of {count}", first + 1, first + visible),
         );
     }
 }

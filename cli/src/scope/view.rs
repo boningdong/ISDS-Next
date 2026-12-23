@@ -192,7 +192,26 @@ pub enum Tab {
 
 pub const SPANS_KHZ: [usize; 3] = [10, 25, 50];
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Focus {
+    Plot,
+    Acquisition,
+    Channel(usize),
+    Trigger,
+}
+
 pub struct View {
+    pub title_shape: super::style::TitleShape,
+    pub outlines: super::style::Outlines,
+    pub nerd_icons: bool,
+    pub motion: bool,
+    pub trigger_line: super::style::TriggerLine,
+    pub level_marker: super::style::LevelMarker,
+    pub settings_open: Option<bool>,
+    pub tint: super::style::Tint,
+    pub focus: Focus,
+    pub settings_expanded: bool,
+
     pub session: Option<isds_session::Snapshot>,
     pub owner: bool,
     pub notice: Option<&'static str>,
@@ -233,6 +252,16 @@ impl View {
     pub fn new(rates: &[u32]) -> Self {
         Self {
             session: None,
+            title_shape: Default::default(),
+            outlines: Default::default(),
+            nerd_icons: true,
+            motion: true,
+            trigger_line: Default::default(),
+            level_marker: Default::default(),
+            settings_open: None,
+            settings_expanded: false,
+            tint: Default::default(),
+            focus: Focus::Channel(0),
             owner: false,
             notice: None,
             confirming: false,

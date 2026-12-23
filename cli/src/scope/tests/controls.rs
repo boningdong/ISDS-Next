@@ -99,28 +99,25 @@ fn pointer(kind: MouseEventKind, x: u16, y: u16) -> Event {
 }
 
 #[test]
-fn painted_lane_buttons_do_not_steal_keyboard_focus_and_drag_uses_source_lane() {
+fn painted_lane_buttons_select_keyboard_focus_and_drag_uses_source_lane() {
     use MouseEventKind::{Down, Drag, Up};
     let left = MouseButton::Left;
-    for (w, h, x, y) in [(120, 30, 83, 5), (80, 24, 1, 19)] {
+    for (w, h) in [(120, 30), (80, 24)] {
         let mut v = View::default();
         v.accept(fixture()).unwrap();
         let mut input = Input::default();
         for i in 0..2 {
             v.target = 1 - i;
-            let (col, row) = if i == 0 {
-                (x, y)
-            } else if w == 120 {
-                (x, y + 6)
-            } else {
-                (x + 40, y)
-            };
-            for j in [16, 34] {
+            for a in [Action::Scale(i, 1), Action::Move(i, 1)] {
                 input.targets = display::render(&v, (w, h), None).targets;
-                input.event(&mut v, pointer(Down(left), col + j, row));
-                input.event(&mut v, pointer(Up(left), col + j, row));
+                let (x, y) = (0..h)
+                    .flat_map(|y| (0..w).map(move |x| (x, y)))
+                    .find(|&(x, y)| input.targets.at(x.into(), y.into()) == Some(a))
+                    .unwrap();
+                input.event(&mut v, pointer(Down(left), x, y));
+                input.event(&mut v, pointer(Up(left), x, y));
             }
-            assert_eq!((v.target, v.config.source), (1 - i, 1));
+            assert_eq!((v.target, v.config.source), (i, 1));
             assert_eq!((v.lanes[i].volts(), v.lanes[i].position()), (2., 0.25));
             key(&mut v, KeyCode::Down);
             key(&mut v, KeyCode::Up);
@@ -129,22 +126,15 @@ fn painted_lane_buttons_do_not_steal_keyboard_focus_and_drag_uses_source_lane() 
         chars(&mut v, "s");
         let s = display::render(&v, (w, h), None);
         let row = (0..h)
-            .find(|&r| {
-                s.buffer.content[usize::from(r * w)]
-                    .symbol()
-                    .chars()
-                    .next()
-                    .unwrap()
-                    == 'T'
-            })
+            .find(|&r| matches!(s.targets.at(1, r.into()), Some(Action::Voltage { .. })))
             .unwrap();
         input.targets = s.targets;
-        input.event(&mut v, pointer(Down(left), 0, row));
+        input.event(&mut v, pointer(Down(left), 1, row));
         input.event(&mut v, pointer(Drag(left), 0, 0));
         assert_eq!(v.config.level_v, 5.);
         input.event(&mut v, Event::Resize(60, 10));
         input.event(&mut v, pointer(Drag(left), 0, h));
-        input.event(&mut v, pointer(Down(left), 0, row));
+        input.event(&mut v, pointer(Down(left), 1, row));
         input.event(&mut v, pointer(Drag(left), 0, h));
         assert_eq!(v.config.level_v, 5.);
         assert_eq!(input.targets.at(0, 0), None);
@@ -405,10 +395,10 @@ fn every_rate_and_span_keeps_both_lanes_on_the_same_partial_window() {
             for percent in [0, 17, 50, 100] {
                 v.percent = percent;
                 let s = display::render(&v, (120, 30), None);
-                let origin = 10 + (66 * percent as usize + 50) / 100;
+                let origin = 13 + (59 * percent as usize + 50) / 100;
                 assert_eq!(
-                    s.targets.at(origin, 2),
-                    Some(Action::Origin { left: 10, last: 76 })
+                    s.targets.at(origin, 10),
+                    Some(Action::Origin { left: 13, last: 72 })
                 );
                 let n = span * rate as usize;
                 let before = n * percent as usize / 100;
@@ -428,12 +418,12 @@ fn every_rate_and_span_keeps_both_lanes_on_the_same_partial_window() {
                 }
                 let partial = before > zero || n - before >= 16000 - zero;
                 assert_eq!(text(&s).contains("partial"), partial);
-                for x in 0..67 {
-                    let slot = (x * n + 33) / 66;
+                for x in 0..60 {
+                    let slot = (x * n + 29) / 59;
                     if slot + zero + n / 60 < before || slot + zero >= before + 16000 + n / 60 {
-                        assert!((2..28).all(|y| {
+                        assert!((10..28).all(|y| {
                             !('\u{2800}'..='\u{28ff}').contains(
-                                &s.buffer.content[y * 120 + 10 + x]
+                                &s.buffer.content[y * 120 + 13 + x]
                                     .symbol()
                                     .chars()
                                     .next()
@@ -525,13 +515,13 @@ fn zoom_and_resize_use_selected_capture_and_leave_full_readings_intact() {
 #[test]
 fn cursor_guides_leave_mouse_zoom_and_both_trigger_drags_available() {
     use MouseEventKind::{Down, Drag, Up};
-    for (size, zoom) in [((80, 24), (17, 14)), ((120, 30), (100, 2))] {
+    for (size, zoom) in [((80, 24), (21, 14)), ((120, 30), (102, 6))] {
         let mut v = View::default();
         v.accept(fixture()).unwrap();
         chars(&mut v, "c ");
         let mut input = Input::default();
         let left = MouseButton::Left;
-        for (marker, destination) in [('−', zoom), ('▼', (10, 1)), ('T', (0, 0))] {
+        for (marker, destination) in [('−', zoom), ('▼', (10, 1)), ('▶', (0, 0))] {
             let s = display::render(&v, size, None);
             let (x, y) = if marker == '−' {
                 zoom

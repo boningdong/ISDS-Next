@@ -5,10 +5,9 @@ use super::{
 };
 use isds_acquisition::{Samples, trigger::Position};
 use isds_analysis::{Clipping, CursorDifference, Input, Reciprocal, cursor_difference};
-use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
 use std::ops::Range;
 
-const LEFT: usize = 10;
+use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
 
 #[cfg(test)]
 mod tests;
@@ -149,36 +148,208 @@ pub fn cursor_bar(s: &mut Screen, view: &View, y: usize, difference: Option<Curs
 
 const OVERLAP: Ink = 0xfff4ed;
 
+pub(super) fn overview(s: &mut Screen, view: &View, area: Rect) {
+    let [x, y, w, h] = [area.x, area.y, area.width, area.height].map(usize::from);
+    let Some(snap) = view.snapshot() else {
+        s.text(x + 2, y + 2, DIM, "Waiting for the first capture");
+        return;
+    };
+    let Window { indices, count, .. } = window(view, snap);
+    let duration = count as f64 * 1000.0 / f64::from(snap.settings.rate_hz);
+    let label = if snap.indexed() {
+        format!(" {count} Sa ")
+    } else if duration < 1.0 {
+        format!(" {:.1} µs ", duration * 1000.)
+    } else {
+        format!(" {duration} ms ")
+    };
+    s.text(x + w - 2 - label.chars().count(), y, DIM, &label);
+    let cols = w - 4;
+    let left = x + 2;
+    let top = y + h - 3;
+    let axis = TimeAxis {
+        zero: 0,
+        origin: 0,
+        span: count.saturating_sub(1).max(1) as u64 * INTERVAL,
+    };
+    // Map the same inclusive endpoint samples used by the detail traces.
+    let edge = |index: usize| (index * cols + count / 2) / count;
+    let start = edge(indices.start).min(cols - 1);
+    let width = edge(indices.end).saturating_sub(start).max(1);
+    for (i, color) in TRACE.into_iter().enumerate() {
+        let row = top + i;
+        let mut raster = vec![0; cols];
+        let sample = |j: usize| match snap.samples(i) {
+            Samples::Volts(v) => v[j],
+            Samples::AdcCodes(v) => f64::from(v[j]),
+        };
+        let (lo, hi) = (0..count)
+            .map(sample)
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
+                (a.min(v), b.max(v))
+            });
+        let mut start = 0;
+        for end in breaks(snap).iter().copied().chain([count]) {
+            let fractions = (start..end).map(|j| {
+                if hi == lo {
+                    0.5
+                } else {
+                    (hi - sample(j)) / (hi - lo)
+                }
+            });
+            rasterize(&mut raster, fractions, start, &axis, cols);
+            start = end;
+        }
+        BrailleTrace {
+            raster,
+            color,
+            overlay: false,
+        }
+        .render(
+            Rect::new(left as u16, row as u16, cols as u16, 1),
+            &mut s.buffer,
+        );
+        s.fill(left + start, row, width, 0x405566);
+        for c in 0..cols {
+            if !(start..start + width).contains(&c) {
+                s.buffer[((left + c) as u16, row as u16)].set_fg(rgb([0x99865a, 0x51868d][i]));
+            }
+        }
+    }
+}
+
+fn breaks(snap: &Snapshot) -> &[usize] {
+    match &snap.frame.metadata().within {
+        isds_acquisition::Continuity::Breaks(b) => b,
+        _ => &[],
+    }
+}
 pub struct Area {
     width: usize,
     origin: usize,
     bottom: usize,
     lanes: [Range<usize>; 2],
+    left: usize,
+
+    top_rule: Option<usize>,
+    time_rule: Option<usize>,
+    pub split: Option<usize>,
+    floating: bool,
 }
 
 impl Area {
     pub fn new(view: &View, width: usize, origin: usize, bottom: usize) -> Self {
-        let start = origin + 1 + usize::from(view.cursors.visible);
-        let end = bottom - 1;
+        let mut start = origin + 1 + usize::from(view.cursors.visible);
+        let mut end = bottom - 1;
         let inset = usize::from(view.layout == Layout::OnPlot);
-        let mid = (start + end) / 2;
+        // Preserve two rows of Braille per lane at minimum size. On compact
+        // screens the cursor letters can share the first grid row.
+        let gap = 2 * usize::from(!view.overlay);
+        if view.cursors.visible && end - start < 4 + gap + 2 * inset {
+            start -= 1;
+        }
+        let room = (end - start).saturating_sub(4 + gap + 2 * inset);
+        // Spend the first two spare rows on the traces before adding axis rules.
+        let time_rule = (room >= 3).then_some(end - 1);
+        end -= usize::from(time_rule.is_some());
+        let top_rule = (view.overlay && room >= 4).then_some(start);
+        start += usize::from(top_rule.is_some());
+        // Reserve the label row inside each grid so even a clipped trace
+        // cannot run behind its label. Keep short lanes usable on small TTYs.
+        let floating = view.overlay && room >= 8;
+        let label_rows = usize::from(floating);
+        let mid = (start + end - gap) / 2;
         let lanes = if view.overlay {
-            std::array::from_fn(|_| start + inset..end - inset)
+            std::array::from_fn(|_| start + inset + label_rows..end - inset)
         } else {
-            [start..mid - inset, mid + inset..end]
+            [
+                start + label_rows..mid - inset,
+                mid + gap + inset + label_rows..end,
+            ]
         };
         Self {
             width,
             origin,
             bottom,
             lanes,
+            left: 12,
+
+            top_rule,
+            time_rule,
+            split: (gap == 2).then_some(mid),
+            floating,
         }
+    }
+    fn axes(&self, s: &mut Screen, view: &View) {
+        let overlay = view.overlay;
+        use super::style::BORDER;
+        let axis = self.left - 2;
+        let top = self.top_rule.unwrap_or(if overlay {
+            self.origin
+        } else {
+            self.lanes[0].start
+        });
+        let end = self.time_rule.unwrap_or(self.bottom - 1);
+        for y in top..end {
+            if overlay || self.lanes.iter().any(|lane| lane.contains(&y)) {
+                s.put(axis, y, BORDER, '│');
+            }
+        }
+        for (row, joint) in [(self.top_rule, '┌'), (self.time_rule, '└')] {
+            if let Some(y) = row {
+                s.text(axis, y, BORDER, &"─".repeat(self.width - axis - 1));
+                s.put(axis, y, BORDER, joint);
+            }
+        }
+        if !overlay {
+            return;
+        }
+        for i in 0..2 {
+            let y = if self.floating {
+                self.lanes[i].start - 1
+            } else {
+                top
+            };
+            // Compact overlay has only ten columns before the time readout.
+            let compact = self.top_rule.is_none() && overlay;
+            let x = if compact {
+                i * 5
+            } else {
+                self.left + 1 + i * 8
+            };
+            let width = if compact { 5 } else { 7 };
+            Self::badge(s, view, i, x, y, width);
+        }
+    }
+    fn badge(s: &mut Screen, view: &View, i: usize, x: usize, y: usize, width: usize) {
+        let ink = TRACE[i];
+        let inset = usize::from(view.title_shape.ends().is_some());
+        if let Some((left, right)) = view.title_shape.ends() {
+            s.put(x, y, ink, left);
+            s.put(x + width - 1, y, ink, right);
+        }
+        let start = y * s.w + x + inset;
+        for cell in &mut s.buffer.content[start..start + width - 2 * inset] {
+            cell.set_bg(rgb(ink)).set_char(' ');
+        }
+        let label_x = x + (width - 3) / 2;
+        s.text(label_x, y, BASE, if i == 0 { "CH1" } else { "CH2" });
+        for cell in &mut s.buffer.content[y * s.w + label_x..y * s.w + label_x + 3] {
+            cell.modifier.insert(ratatui::style::Modifier::BOLD);
+        }
+        s.targets.add(x, y, width, Action::Target(i));
     }
     pub fn readout_rows(&self, overlay: bool) -> [usize; 2] {
         if overlay {
-            [self.lanes[0].start - 1, self.lanes[0].end]
+            [
+                self.lanes[0].start - 1 - usize::from(self.floating),
+                self.lanes[0].end,
+            ]
         } else {
-            [self.lanes[0].end, self.lanes[1].start - 1]
+            [
+                self.lanes[0].end,
+                self.lanes[1].start - 1 - usize::from(self.floating),
+            ]
         }
     }
 }
@@ -187,7 +358,7 @@ fn guides(s: &mut Screen, view: &View, cols: usize, area: &Area) {
     let positions = view
         .cursors
         .percent
-        .map(|p| LEFT + ((cols - 1) * usize::from(p) + 50) / 100);
+        .map(|p| area.left + ((cols - 1) * usize::from(p) + 50) / 100);
     for (i, x) in positions.into_iter().enumerate() {
         let active = i == view.cursors.active;
         let ink = if active { TEXT } else { DIM };
@@ -213,9 +384,10 @@ fn guides(s: &mut Screen, view: &View, cols: usize, area: &Area) {
 
 pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
     let (width, bottom) = (area.width, area.bottom);
-    let cols = width - LEFT - 5;
+    let left = area.left;
+    let cols = width - left - 5;
     let percent = usize::from(view.percent);
-    let mid = LEFT + ((cols - 1) * percent + 50) / 100;
+    let mid = left + ((cols - 1) * percent + 50) / 100;
     let span = view.time_us() * 10;
     let window = window(view, snap);
     let Window {
@@ -240,11 +412,15 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
     } else {
         format!("{span} µs{partial} · 0: {zero}")
     };
-    let x = if mid > label.chars().count() + 1 {
-        1
+    let label_start = if area.top_rule.is_none() { left } else { 1 };
+    let x = if mid > label.chars().count() + label_start {
+        label_start
     } else {
         width - label.chars().count() - 1
     };
+    {
+        s.fill(x, area.origin, label.chars().count(), PANEL);
+    }
     s.text(x, area.origin, DIM, &label);
     s.button(
         mid,
@@ -252,12 +428,19 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
         VIOLET,
         if snap.indexed() { "▼ mid" } else { "▼ 0 s" },
         Action::Origin {
-            left: LEFT,
-            last: LEFT + cols - 1,
+            left,
+            last: left + cols - 1,
         },
     );
-    for n in (0..=10).step_by(2) {
-        let x = LEFT + ((cols - 1) * n + 5) / 10;
+    // The first label starts at its tick instead of extending into the
+    // voltage gutter. Leave room for the longest time span at either end.
+    let ticks: &[usize] = if cols < 71 {
+        &[0, 3, 5, 7, 10]
+    } else {
+        &[0, 2, 4, 6, 8, 10]
+    };
+    for &n in ticks {
+        let x = left + ((cols - 1) * n + 5) / 10;
         let t = (n as i32 * 10 - percent as i32) * view.time_us() as i32 / 10;
         let label = if snap.indexed() {
             let Some(index) = window.sample((n * 10) as u8) else {
@@ -267,7 +450,9 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
         } else {
             format!("{t} µs")
         };
-        s.text(x - label.chars().count() / 2, bottom - 1, DIM, &label);
+
+        let x = x - label.chars().count() / 2;
+        s.text(x.max(left), bottom - 1, DIM, &label);
     }
     let divisions = view.divisions();
     let source = if !view.adjustable() {
@@ -284,26 +469,17 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
         let height = area.lanes[i].len();
         for row in 0..height {
             for n in 0..=10 {
-                let col = LEFT + ((cols - 1) * n + 5) / 10;
+                let col = left + ((cols - 1) * n + 5) / 10;
                 s.put(col, top + row, GRID, '┊');
             }
         }
         for n in 0..=divisions {
             let row = top + ((height - 1) * n + divisions / 2) / divisions;
             let volts = lane.voltage(n as f64 / divisions as f64, divisions);
-            for x in LEFT..LEFT + cols {
-                s.put(
-                    x,
-                    row,
-                    GRID,
-                    if !view.overlay && i == 1 && n == 0 {
-                        '─'
-                    } else {
-                        '·'
-                    },
-                );
+            for x in left..left + cols {
+                s.put(x, row, GRID, '·');
             }
-            if (view.overlay || n != (1 - i) * 4) && (height > divisions || n % 2 == 0) {
+            if height > divisions || n % 2 == 0 {
                 if view.raw(i) {
                     let code = 127.5
                         + (0.5 - n as f64 / divisions as f64 - lane.position() / divisions as f64)
@@ -314,7 +490,6 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
                 }
             }
         }
-        s.text(width - 4, top + height / 2, color, &format!("CH{}", i + 1));
         for row in top..top + height {
             s.put(mid, row, VIOLET, '┊');
         }
@@ -322,27 +497,20 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
             let last = (height * 4 - 1) as f64;
             let level = lane.fraction(view.config.level_v, divisions) * last;
             let row = top + level.clamp(0., last) as usize / 4;
-            let marker = if level < 0. {
-                "↑"
+            let direction = if level < 0. {
+                Some('↑')
             } else if level > last {
-                "↓"
+                Some('↓')
             } else {
-                for x in (LEFT..LEFT + cols).step_by(3) {
-                    s.put(x, row, VIOLET, '╌');
-                }
-                "T"
+                view.trigger_line.draw(s, left, row, cols);
+                None
             };
-            s.text(0, row, VIOLET, "          ");
-            s.button(
-                0,
-                row,
-                VIOLET,
-                &format!("{marker} {:.2} V", view.config.level_v),
-                Action::Voltage {
-                    top,
-                    last: top + height - 1,
-                },
-            );
+            let drag = Action::Voltage {
+                top,
+                last: top + height - 1,
+            };
+            view.level_marker
+                .draw(s, row, view.config.level_v, direction, drag);
         }
     }
     for (i, color) in TRACE.into_iter().enumerate() {
@@ -351,10 +519,7 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
         let lane = &view.lanes[i];
         let samples = snap.samples(i);
         let mut raster = vec![0; cols * height];
-        let breaks: &[usize] = match &snap.frame.metadata().within {
-            isds_acquisition::Continuity::Breaks(b) => b,
-            _ => &[],
-        };
+        let breaks = breaks(snap);
         let mut start = indices.start;
         for end in breaks
             .iter()
@@ -377,12 +542,25 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
             overlay: view.overlay && i == 1,
         }
         .render(
-            Rect::new(LEFT as u16, top as u16, cols as u16, height as u16),
+            Rect::new(left as u16, top as u16, cols as u16, height as u16),
             &mut s.buffer,
         );
     }
     if view.cursors.visible {
         guides(s, view, cols, area);
+    }
+    {
+        area.axes(s, view);
+        if let Some(y) = area.time_rule {
+            for &n in ticks {
+                s.put(
+                    left + ((cols - 1) * n + 5) / 10,
+                    y,
+                    super::style::BORDER,
+                    '┬',
+                );
+            }
+        }
     }
 }
 

@@ -77,7 +77,7 @@ fn all_tabs_share_one_intent_and_lock_rate_in_every_input_path() {
             assert!(!view.library.requested);
             let screen = display::render(&view, (120, 30), None);
             if active && tab == Tab::Recordings {
-                assert_eq!(screen.targets.at(104, 8), Some(Action::Record));
+                assert_eq!(screen.targets.at(104, 6), Some(Action::Record));
             }
             let rate_available = !active && tab != Tab::Recordings;
             assert_eq!(
@@ -144,7 +144,7 @@ fn scroll_stops_at_last_full_page_and_reflows_after_resize() {
         key(&mut v, KeyCode::Down);
     }
     for (size, offset, first) in [
-        ((80, 24), 4, "Capture 04"),
+        ((80, 24), 3, "Capture 05"),
         ((120, 30), 2, "Capture 06"),
         ((140, 40), 0, "Capture 08"),
     ] {
@@ -173,14 +173,14 @@ fn long_running_session_preserves_controls_and_reaches_oldest_file() {
         let screen = display::render(&v, (width, 24), None);
         let t = text(&screen);
         for part in [
-            "▸ Recordings 12",
+            "Recordings 12",
             "Simulated",
-            "R ■ Stop 1028:",
+            "■ Stop 1028:",
             "Stop recording",
             "Capture 12",
             "CH1",
             "CH2",
-            "18446744073709551615 frames",
+            "18446744073709551615",
             "12.isds",
             ": Commands",
             "q Quit",
@@ -200,7 +200,11 @@ fn long_running_session_preserves_controls_and_reaches_oldest_file() {
         assert!(v.cursors.visible && v.held);
         assert_eq!(v.target, 0);
         let t = text(&display::render(&v, (width, 24), None));
-        assert!(t.contains("Frozen") && t.contains("R ■ Stop") && t.contains("Simulated"));
+        assert!(
+            (t.contains("Freeze") || t.contains("Held"))
+                && t.contains("■ Stop")
+                && t.contains("Simulated")
+        );
         type_keys(&mut v, "vv");
     }
 }

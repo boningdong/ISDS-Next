@@ -89,11 +89,12 @@ impl<C: Console> Console for Observed<'_, C> {
     fn draw(&mut self, screen: cells::Screen) -> io::Result<()> {
         match self.case {
             "spectrum_draw"
-                if screen.buffer.content[..screen.w]
+                if screen.buffer.content[screen.tab_row * screen.w + screen.active_tab.start
+                    ..screen.tab_row * screen.w + screen.active_tab.end]
                     .iter()
                     .map(|c| c.symbol().chars().next().unwrap())
                     .collect::<String>()
-                    .contains("▸ Spectrum") =>
+                    .contains("Spectrum") =>
             {
                 return Err(io::Error::other("test spectrum_draw failure"));
             }

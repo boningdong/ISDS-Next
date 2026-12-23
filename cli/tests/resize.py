@@ -61,7 +61,7 @@ def check_key(master, slave, child, output, key):
                 output.extend(os.read(master, 65536))
         resize(child, slave, 30, 120)
         # One step changes 200 to 500; a duplicate would show 1000.
-        read_until(master, output, "500 µs/div".encode())
+        read_until(master, output, "500 µs".encode())
         os.write(master, b"q")
     read_until(master, output, b"End shared session?")
     os.write(master, b"Y")

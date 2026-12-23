@@ -192,7 +192,7 @@ fn endpoint_and_shared_columns_keep_the_tallest_stem() {
     let mut s = Screen::new((80, 24));
     plot(&mut s, ch, TRACE[0], 80, 15, 10);
     assert_eq!(
-        s.buffer.content[3 * 80 + 77]
+        s.buffer.content[2 * 80 + 77]
             .symbol()
             .chars()
             .next()

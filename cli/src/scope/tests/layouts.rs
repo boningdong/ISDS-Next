@@ -17,6 +17,9 @@ pub(super) fn mouse(kind: MouseEventKind, x: usize, y: usize) -> Event {
 }
 
 pub(super) fn click(v: &mut View, input: &mut Input, a: Action) -> (usize, usize) {
+    if matches!(a, Action::Layout(_) | Action::Overlay) {
+        v.settings_open = Some(true);
+    }
     let s = display::render(v, (120, 30), None);
     let (x, y) = (0..s.h)
         .flat_map(|y| (0..s.w).map(move |x| (x, y)))
@@ -24,6 +27,9 @@ pub(super) fn click(v: &mut View, input: &mut Input, a: Action) -> (usize, usize
         .unwrap_or_else(|| panic!("missing {a:?}"));
     input.targets = s.targets;
     input.event(v, mouse(Down(Left), x, y));
+    if matches!(a, Action::Layout(_) | Action::Overlay) {
+        v.settings_open = None;
+    }
     (x, y)
 }
 
@@ -43,28 +49,27 @@ fn minimum_scale_fits_between_both_strip_buttons_without_becoming_clickable() {
                 let mut input = Input::default();
                 input.event(&mut v, Event::Resize(width, 24));
                 let spectrum = display::render(&v, (width, 24), None);
-                assert!(text(&spectrum).contains("Spectrum · CH2"));
+                assert!(text(&spectrum).contains("CH2") && v.target == 1);
                 key(&mut v, KeyCode::Char('v'));
                 key(&mut v, KeyCode::Char('v'));
                 let s = display::render(&v, (width, 24), None);
-                let row: String = s.buffer.content[3 * s.w..4 * s.w]
-                    .iter()
-                    .map(|c| c.symbol().chars().next().unwrap())
-                    .collect();
-                assert_eq!(
-                    row.matches("0.5 V/div").count(),
-                    2,
-                    "{layout:?} {overlay} {width}: {row}"
-                );
-                for (i, (byte, _)) in row.match_indices("0.5 V/div").enumerate() {
-                    let x = row[..byte].chars().count();
-                    for col in x..x + 9 {
-                        assert_eq!(s.targets.at(col, 3), None);
-                    }
-                    for (start, step) in [(x - 3, -1), (x + 9, 1)] {
-                        for col in start..start + 3 {
-                            assert_eq!(s.targets.at(col, 3), Some(Action::Scale(i, step)));
-                        }
+                for i in 0..2 {
+                    let target = |delta| {
+                        (0..s.h)
+                            .flat_map(|y| (0..s.w).map(move |x| (x, y)))
+                            .find(|&(x, y)| s.targets.at(x, y) == Some(Action::Scale(i, delta)))
+                            .unwrap()
+                    };
+                    let (x, y) = target(-1);
+                    let (end, row) = target(1);
+                    assert_eq!(y, row);
+                    let value: String = (x + 1..end)
+                        .map(|col| s.buffer.content[y * s.w + col].symbol())
+                        .collect();
+                    assert!(value.contains("0.5"), "{width} {value}");
+                    let start = x + 1 + value.chars().position(|c| c == '0').unwrap();
+                    for col in start..start + 3 {
+                        assert_eq!(s.targets.at(col, y), None);
                     }
                 }
             }
@@ -92,11 +97,7 @@ fn layout_changes_preserve_history_pending_controls_and_sample_selection() {
     let diff = plot::window(&v, snap).difference(&v, snap);
     let config = v.config;
     assert_eq!(v.layout, Layout::Sidebar);
-    for (layout, label) in [
-        (Layout::Sidebar, "B Sidebar"),
-        (Layout::OnPlot, "C On plot"),
-        (Layout::Top, "A Top"),
-    ] {
+    for layout in [Layout::Sidebar, Layout::OnPlot, Layout::Top] {
         assert_eq!(v.layout, layout);
         for overlay in [false, true] {
             assert_eq!(v.overlay, overlay);
@@ -120,7 +121,7 @@ fn layout_changes_preserve_history_pending_controls_and_sample_selection() {
                     "History 31/32",
                     "Pending",
                     "Shown:",
-                    "▸ CH2",
+                    "CH2",
                     "B  Δt",
                     "3.30 V",
                     "2.01 V",
@@ -128,17 +129,17 @@ fn layout_changes_preserve_history_pending_controls_and_sample_selection() {
                     "2.50 kHz",
                     "40.0%",
                     "43.8%",
-                    if overlay { "M Split" } else { "M Overlay" },
+                    if overlay { "Waveform" } else { "CH1" },
                 ] {
                     assert!(t.contains(part), "{part} {size:?} {layout:?}");
                 }
-                assert!(t.contains(&format!("▸ {label}")));
+                assert_eq!(v.layout, layout);
                 assert_eq!(t.contains("Peak–peak"), layout == Layout::Top);
                 assert_eq!(
                     s.buffer.content.len(),
                     usize::from(size.0.min(512)) * usize::from(size.1.min(256))
                 );
-                for ink in [0xffcb6a, 0x65e0e9] {
+                for ink in [0xf1cd70, 0x67d2e1] {
                     assert!(
                         s.buffer
                             .content
@@ -192,10 +193,10 @@ fn source_axis_and_both_handles_follow_each_layout() {
                 for a in [Action::Move(i, 1), Action::Scale(i, 1)] {
                     click(&mut v, &mut input, a);
                 }
-                assert_eq!((v.target, v.config.source), (1 - i, 1 + i as u8));
+                assert_eq!((v.target, v.config.source), (i, 1 + i as u8));
                 let s = display::render(&v, (120, 30), None);
                 let (top, last) = (0..30)
-                    .find_map(|y| match s.targets.at(0, y) {
+                    .find_map(|y| match s.targets.at(1, y) {
                         Some(Action::Voltage { top, last }) => Some((top, last)),
                         _ => None,
                     })
@@ -204,7 +205,7 @@ fn source_axis_and_both_handles_follow_each_layout() {
                 let low = if overlay { -7. } else { -3. };
                 if overlay {
                     assert_eq!(
-                        s.buffer.content[top * 120..top * 120 + 9]
+                        s.buffer.content[top * 120 + 1..top * 120 + 10]
                             .iter()
                             .map(|c| c.symbol().chars().next().unwrap())
                             .collect::<String>()
@@ -212,8 +213,8 @@ fn source_axis_and_both_handles_follow_each_layout() {
                         "9.00 V"
                     );
                     assert_eq!(
-                        s.buffer.content[top * 120].fg,
-                        crate::scope::cells::rgb([0xffcb6a, 0x65e0e9][i])
+                        s.buffer.content[top * 120 + 1].fg,
+                        crate::scope::cells::rgb([0xf1cd70, 0x67d2e1][i])
                     );
                 }
                 for (y, expected) in [
@@ -229,8 +230,8 @@ fn source_axis_and_both_handles_follow_each_layout() {
                     input.event(&mut v, mouse(Up(Left), 0, y));
                     assert!((v.config.level_v - expected).abs() < 0.0051);
                 }
-                for (x, p) in [(0, 0), (43, 50), (119, 100)] {
-                    click(&mut v, &mut input, Action::Origin { left: 10, last: 76 });
+                for (x, p) in [(0, 0), (43, 51), (119, 100)] {
+                    click(&mut v, &mut input, Action::Origin { left: 13, last: 72 });
                     input.event(&mut v, mouse(Drag(Left), x, 1));
                     assert_eq!(v.percent, p);
                 }
@@ -257,7 +258,7 @@ fn changes_invalidate_old_targets_and_drags_before_repaint() {
         let mut v = View::default();
         v.accept(fixture()).unwrap();
         let mut input = Input::default();
-        click(&mut v, &mut input, Action::Origin { left: 10, last: 76 });
+        click(&mut v, &mut input, Action::Origin { left: 13, last: 72 });
         input.event(&mut v, event);
         input.event(&mut v, mouse(Drag(Left), 0, 0));
         assert_eq!(v.percent, 50);
@@ -284,15 +285,17 @@ fn shared_cells_union_spikes_runs_and_crossings_while_preserving_blank_margins()
         .unwrap();
     v.overlay = true;
     v.cursors.visible = true;
-    // y=4..=26 (92 dots), 67 columns. Spike at dot x=67 (right half of cell 43).
-    let screen = display::render(&v, (120, 30), None);
+    // Detail widget with 67 columns and a centered crossing at relative cell 33.
+    let mut screen = Screen::new((84, 40));
+    let area = plot::Area::new(&v, 84, 0, 29);
+    plot::draw(&mut screen, &v, v.snapshot().unwrap(), &area);
     assert!(text(&screen).contains("0: midpoint"));
-    assert!(text(&screen).contains("↑ 10.00 V"));
+    assert!(text(&screen).contains("10.00 V ↑"));
     for row in 4..27 {
-        let cell = &screen.buffer.content[row * 120 + 43];
-        assert!(('⠁'..='⣿').contains(&cell.symbol().chars().next().unwrap()));
+        let cell = &screen.buffer.content[row * 84 + 45];
+        assert!(("⠁"..="⣿").contains(&cell.symbol()));
         assert_eq!(
-            crate::scope::cells::ink(cell.fg),
+            cells::ink(cell.fg),
             match row {
                 4..15 => 0xffcb6a,
                 15 => 0xfff4ed,
@@ -300,31 +303,14 @@ fn shared_cells_union_spikes_runs_and_crossings_while_preserving_blank_margins()
             }
         );
     }
-    assert_eq!(
-        screen.buffer.content[15 * 120 + 43]
-            .symbol()
-            .chars()
-            .next()
-            .unwrap(),
-        '\u{28bc}'
-    );
-    assert_eq!(
-        screen.buffer.content[15 * 120 + 20]
-            .symbol()
-            .chars()
-            .next()
-            .unwrap(),
-        '\u{2824}'
-    );
-    assert_eq!(
-        screen.buffer.content[15 * 120 + 20].fg,
-        crate::scope::cells::rgb(0xfff4ed)
-    );
+    assert_eq!(screen.buffer.content[15 * 84 + 45].symbol(), "⢼");
+    assert_eq!(screen.buffer.content[15 * 84 + 22].symbol(), "⠤");
+    assert_eq!(cells::ink(screen.buffer.content[15 * 84 + 22].fg), 0xfff4ed);
     v.time = 4;
     v.percent = 100;
     let screen = display::render(&v, (120, 31), None);
     assert!(text(&screen).contains("partial"));
-    assert!((4..29).all(|y| {
+    assert!((10..29).all(|y| {
         !('⠁'..='⣿').contains(
             &screen.buffer.content[y * 120 + 15]
                 .symbol()

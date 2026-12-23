@@ -34,7 +34,7 @@ fn spectrum_bin_spacing_keeps_units_in_both_layouts() {
         for width in [80, 107, 108, 120] {
             let screen = display::render(&v, (width, 24), None);
             let rows = screen.buffer.content.chunks(screen.w);
-            let expected = format!("Rectangular · {label} Hz/bin");
+            let expected = format!("{label} Hz/bin");
             assert!(
                 rows.map(|r| r
                     .iter()
@@ -79,7 +79,7 @@ fn only_current_tab_actions_reach_the_selected_lane() {
         }
         for (step, expected) in [(-1, 0.5), (1, 1.), (-1, 0.5), (1, 1.)] {
             click(&mut v, &mut input, Action::Scale(i, step));
-            assert_eq!((v.target, v.lanes[i].volts()), (1, expected));
+            assert_eq!((v.target, v.lanes[i].volts()), (i, expected));
             assert_eq!(v.lanes[1 - i].volts(), if i == 0 { 0.5 } else { 1. });
         }
     }
@@ -120,9 +120,9 @@ fn spectrum_palette_and_current_mouse_targets_follow_the_display() {
     click(&mut v, &mut input, Action::Rate);
     assert!(v.pending() && v.held);
     assert_eq!((v.target, v.span, v.settings.rate_hz), (1, 1, 4_000_000));
-    for col in 41..51 {
+    for col in 27..37 {
         assert_eq!(
-            screen(&v).targets.at(col, 0),
+            screen(&v).targets.at(col, 2),
             Some(Action::Tab(Tab::Recordings))
         )
     }
@@ -145,8 +145,8 @@ fn zoom_span_and_terminal_dimensions_leave_both_rows_unchanged() {
             let s = display::render(&v, (width, 24), None);
             let t = text(&s);
             for label in [
-                "▸ Spectrum",
-                "▸ 1 · CH1",
+                "Spectrum",
+                "CH1",
                 "F0 2.500 kHz",
                 "6.0 dBV",
                 "-4.2 dBV",
@@ -159,10 +159,10 @@ fn zoom_span_and_terminal_dimensions_leave_both_rows_unchanged() {
             ] {
                 assert!(t.contains(label), "{label} {width}");
             }
-            let right = if width >= 108 { s.w - 39 } else { s.w - 3 };
-            let col = 9 + ((right - 9) as f64 * 2.5 / hz as f64).round() as usize;
+            let right = if width >= 108 { s.w - 46 } else { s.w - 5 };
+            let col = 11 + ((right - 11) as f64 * 2.5 / hz as f64).round() as usize;
             assert_eq!(
-                s.buffer.content[3 * s.w + col]
+                s.buffer.content[6 * s.w + col]
                     .symbol()
                     .chars()
                     .next()
@@ -170,14 +170,14 @@ fn zoom_span_and_terminal_dimensions_leave_both_rows_unchanged() {
                 '▼'
             );
             assert_eq!(
-                s.buffer.content[5 * s.w + col]
+                s.buffer.content[8 * s.w + col]
                     .symbol()
                     .chars()
                     .next()
                     .unwrap(),
                 '┃'
             );
-            assert!(t.contains(&format!("{hz} kHz span")));
+            assert!(t.contains(&format!("{hz} kHz")));
         }
     }
 }

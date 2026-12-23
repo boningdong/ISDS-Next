@@ -7,22 +7,44 @@ pub fn draw(s: &mut Screen, v: &View, state: &Snapshot) {
         return;
     }
     let role = if v.owner { "Owner" } else { "Attached" };
-    let row = usize::from(s.usable());
+    let framed = s.usable() && !v.help && s.h >= 26;
+    let compact = s.usable() && !framed && !v.help && v.tab == super::view::Tab::Scope;
+    let row = if framed || compact {
+        0
+    } else {
+        usize::from(s.usable())
+    };
     let control = if state.controller == 0 {
         "Operator".into()
     } else {
         format!("AI #{}", state.controller)
     };
-    let label = format!(" {role}  {control}");
-    let mut x = label.len();
+    let label = format!(" {role}  {control} ");
+    let offset = if framed {
+        17
+    } else if compact {
+        1
+    } else {
+        0
+    };
+    let row = if compact { s.h - 1 } else { row };
+    if compact {
+        s.targets.clear_row(row);
+        s.text(0, row, DIM, &" ".repeat(s.w));
+    }
+    let mut x = offset + label.len();
     s.text(
-        0,
+        offset,
         row,
         if state.controller == 0 { DIM } else { TRACE[0] },
         &label,
     );
     if state.controller != 0 {
-        let reclaim = " Ctrl-G Reclaim ";
+        let reclaim = if s.w < 108 {
+            " Reclaim "
+        } else {
+            " Ctrl-G Reclaim "
+        };
         if x + reclaim.len() <= s.w {
             s.button(x, row, TRACE[0], reclaim, Action::Reclaim);
             x += reclaim.len();
@@ -39,7 +61,32 @@ pub fn draw(s: &mut Screen, v: &View, state: &Snapshot) {
         state.samples_per_channel,
         pending
     );
-    s.text(x, row, TEXT, &accepted);
+    if compact
+        && (v.palette.is_some()
+            || v.edit.is_some()
+            || v.player.is_some()
+            || v.library.active.is_some()
+            || v.library.failure.is_some())
+    {
+        let mut footer = Screen::new((s.w as u16, 1));
+        super::display::footer(&mut footer, v);
+        let from = if v.player.is_some() || v.edit.is_some() || v.palette.is_some() {
+            1
+        } else {
+            15
+        };
+        let width = (s.w - x).min(s.w - from);
+        s.buffer.content[row * s.w + x..row * s.w + x + width]
+            .clone_from_slice(&footer.buffer.content[from..from + width]);
+        if v.player.is_some() && v.palette.is_none() {
+            s.button(s.w - 12, row, TEXT, ": Commands", Action::Commands);
+        }
+    } else {
+        s.text(x, row, TEXT, &accepted);
+        if compact && s.w >= x + accepted.chars().count() + 12 {
+            s.button(s.w - 12, row, TEXT, ": Commands", Action::Commands);
+        }
+    }
     if s.usable() {
         if let Some(a) = v.snapshot() {
             let m = a.frame.metadata();
@@ -50,7 +97,13 @@ pub fn draw(s: &mut Screen, v: &View, state: &Snapshot) {
             let confirmed = if m.applied.is_none() { "?" } else { "" };
             s.text(
                 1,
-                2,
+                if compact {
+                    1
+                } else if framed {
+                    if s.h >= 28 { 1 } else { 2 }
+                } else {
+                    2
+                },
                 DIM,
                 &format!(
                     "Shown {origin}:{}:{}  {} Hz{confirmed} ×{}",

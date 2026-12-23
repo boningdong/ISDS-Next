@@ -9,6 +9,7 @@ mod recording;
 mod session;
 mod spectrum;
 mod status;
+mod style;
 mod terminal;
 mod view;
 
@@ -147,6 +148,8 @@ fn interact(
     view: &mut View,
 ) -> Result<(), Failure> {
     let mut ui = Interaction::default();
+    let mut style = style::Style::default();
+    style.reduced_motion = std::env::var_os("NO_MOTION").is_some_and(|v| !v.is_empty());
     let mut next = Instant::now();
     let mut refresh = Refresh::new(next);
     while !stop.load(Ordering::Relaxed) {
@@ -169,7 +172,8 @@ fn interact(
             } else if view.tab == view::Tab::Recordings {
                 library::clamp_scroll(&mut view.library, size);
             }
-            let mut screen = display::render(view, size, refresh.fps);
+            view.settings_expanded = size.1 >= 38;
+            let mut screen = style.render(view, size, refresh.fps, now);
             let painting = screen.usable()
                 && view.player.is_none()
                 && !view.held

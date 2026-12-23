@@ -78,21 +78,22 @@ fn replay_origin_cursors_and_frame_seek_have_distinct_targets() {
         assert_eq!(v.percent, limit);
     }
     type_keys(&mut v, "0");
-    let (_, row) = click(&mut v, &mut input, Action::Origin { left: 10, last: 76 });
-    for (x, expected) in [(0, 0), (119, 100), (30, 30), (43, 50)] {
+    let (_, row) = click(&mut v, &mut input, Action::Origin { left: 13, last: 72 });
+    for (x, expected) in [(0, 0), (119, 100), (31, 31), (43, 51)] {
         input.event(&mut v, mouse(Drag(Left), x, row));
         assert_eq!(v.percent, expected);
     }
     input.event(&mut v, mouse(Up(Left), 43, row));
     input.event(&mut v, mouse(Drag(Left), 0, row));
-    assert_eq!(v.percent, 50);
+    assert_eq!(v.percent, 51);
+    key(&mut v, KeyCode::Char('0'));
     assert_eq!(v.cursors.percent, [30, 50]);
     assert_eq!(v.snapshot().unwrap().frame.metadata().id, id);
     v.key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
     let snap = v.snapshot().unwrap();
     let d = plot::window(&v, snap).difference(&v, snap).unwrap();
     assert_eq!((d.a, d.b, d.rate_hz), (7620, 8000, 1_000_000));
-    let (_, bar) = click(&mut v, &mut input, Action::Seek { left: 43, last: 80 });
+    let (_, bar) = click(&mut v, &mut input, Action::Seek { left: 44, last: 76 });
     for (x, n) in [(0, 1), (119, 4), (55, 2)] {
         input.event(&mut v, mouse(Drag(Left), x, bar));
         v.advance_playback().unwrap();
@@ -118,7 +119,7 @@ fn read_failure_during_search_invalidates_the_old_command_until_escape() {
     type_keys(&mut v, ":ret");
     let mut input = Input::default();
     input.targets = display::render(&v, (120, 30), None).targets;
-    assert_eq!(input.targets.at(36, 11), Some(Action::Choose(0)));
+    assert_eq!(input.targets.at(36, 10), Some(Action::Choose(0)));
     fs::File::options()
         .write(true)
         .open(&clip.0)
@@ -127,13 +128,13 @@ fn read_failure_during_search_invalidates_the_old_command_until_escape() {
         .unwrap();
     v.advance_playback().unwrap();
     assert!(v.snapshot().is_none());
-    input.event(&mut v, mouse(Down(Left), 36, 11));
+    input.event(&mut v, mouse(Down(Left), 36, 10));
     key(&mut v, KeyCode::Enter);
     type_keys(&mut v, "urn rgq");
     input.event(&mut v, Event::Resize(79, 20));
     input.event(&mut v, Event::Resize(120, 30));
     let screen = text(&display::render(&v, (120, 30), None));
-    assert!(screen.contains(": return rgq") && screen.contains("Replay failed"));
+    assert!(screen.contains("return rgq") && screen.contains("Replay failed"));
     assert!(!v.library.requested && v.player.as_ref().unwrap().error.is_some());
     assert_eq!(v.config, original);
     key(&mut v, KeyCode::Esc);

@@ -104,17 +104,25 @@ fn centered_trigger_and_readings_match_the_full_pwm_and_rc_frame() {
     let s = display::render(&v, (160, 50), Some(28.));
     let content = text(&s);
     for expected in [
-        "1 MSa/s", "28.0 fps", "3.30 V", "1.32 V", "2.50 kHz", "40.0%", "2.01 V", "43.8%",
-        "T 1.65 V", "▼ 0 s",
+        "1 MSa/s",
+        "28.0 fps",
+        "3.30 V",
+        "1.32 V",
+        "2.50 kHz",
+        "40.0%",
+        "2.01 V",
+        "43.8%",
+        "1.65 V ▶",
+        "▼ 0 s",
     ] {
         assert!(content.contains(expected), "{expected}");
     }
     // At time zero column 63 crosses CH1 and lands near the RC minimum.
     for (col, row, fg) in [
-        (63, 12, 0xffcb6a),
-        (63, 42, 0x65e0e9),
-        (72, 31, 0x65e0e9),
-        (63, 1, 0xc4afff),
+        (63, 18, 0xf1cd70),
+        (63, 43, 0x67d2e1),
+        (72, 35, 0x67d2e1),
+        (63, 10, 0xb2c6dc),
     ] {
         assert!(
             (row - 1..=row + 1)
@@ -150,12 +158,14 @@ fn hold_keeps_both_waveforms_and_measurements_until_a_fresh_delivery() {
         assert!(content.contains(expected))
     }
     assert!(!content.contains("2.50 kHz"));
-    for (y, color) in [(2, 0xffcb6a), (15, 0x65e0e9)] {
-        let rows = (y..y + 13)
+    for (y, color) in [(11, 0xf1cd70), (19, 0x67d2e1)] {
+        let rows = (y..y + 6)
             .filter(|row| {
                 resumed.buffer.content[row * 120 + 10..row * 120 + 77]
                     .iter()
-                    .any(|c| c.fg == crate::scope::cells::rgb(color))
+                    .any(|c| {
+                        c.fg == crate::scope::cells::rgb(color) && ("⠁"..="⣿").contains(&c.symbol())
+                    })
             })
             .count();
         assert_eq!(rows, 1);
@@ -204,19 +214,19 @@ fn resize_and_scale_bounds_preserve_measurements_and_target() {
             let content = text(&s);
             if w >= 80 && h >= 24 {
                 for expected in [
-                    "↑ 1.65 V",
-                    "▸ CH2",
+                    "1.65 V ↑",
+                    "1 2 CH2",
                     "3.30 V",
                     "2.01 V",
-                    "50 µs/div",
-                    "+2.00 div",
-                    "-2.00 div",
+                    "50 µs",
+                    "+2.00",
+                    "-2.00",
                     "q Quit",
                 ] {
                     assert!(content.contains(expected), "{w} {h}: {expected}");
                 }
                 assert!(!content.contains('╌'));
-                assert_eq!(content.contains("Acquisition"), w >= 108);
+                assert!(content.contains("Acquisition"));
             } else if w * h.min(1) > 0 {
                 assert!(content.contains('q'));
             }

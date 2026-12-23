@@ -71,12 +71,12 @@ fn filter_is_modal_bounded_and_rejects_stale_mouse_rows() {
     }
     assert!(text(&screen(&v)).contains("▸ Space"));
     let old = screen(&v);
-    assert_eq!(old.targets.at(36, 11), Some(Action::Choose(0)));
+    assert_eq!(old.targets.at(36, 10), Some(Action::Choose(0)));
     input.targets = old.targets;
     input.event(&mut v, Event::Key(KeyCode::Char('T').into()));
     input.event(
         &mut v,
-        mouse(MouseEventKind::Down(MouseButton::Left), 36, 11),
+        mouse(MouseEventKind::Down(MouseButton::Left), 36, 10),
     );
     assert!(v.palette.is_some());
     type_keys(&mut v, "rig");
