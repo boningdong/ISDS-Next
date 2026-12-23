@@ -12,7 +12,7 @@ pub fn render(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
         s.h -= 2;
         s = body(v, s, fps, true);
         s.h += 2;
-        s.cells[s.w..].rotate_right(2 * s.w);
+        s.buffer.content[s.w..].rotate_right(2 * s.w);
         s.targets.shift_body(2);
     } else {
         let usable = s.usable();

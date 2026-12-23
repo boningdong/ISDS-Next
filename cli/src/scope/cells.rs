@@ -11,11 +11,22 @@ pub fn usable((width, height): (u16, u16)) -> bool {
     width >= 80 && height >= 24
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Cell {
-    pub ch: char,
-    pub fg: Ink,
-    pub bg: Ink,
+use ratatui::{
+    buffer::{Buffer, Cell},
+    layout::Rect,
+    style::{Color, Modifier, Style},
+    text::Span,
+    widgets::Widget,
+};
+
+pub fn rgb(value: Ink) -> Color {
+    Color::from_u32(value)
+}
+pub fn ink(color: Color) -> Ink {
+    let Color::Rgb(r, g, b) = color else {
+        unreachable!("scope palette uses RGB")
+    };
+    u32::from_be_bytes([0, r, g, b])
 }
 
 #[derive(Default)]
@@ -23,7 +34,7 @@ pub struct Screen {
     pub targets: super::input::Targets,
     pub w: usize,
     pub h: usize,
-    pub cells: Vec<Cell>,
+    pub buffer: Buffer,
 }
 
 impl Screen {
@@ -36,41 +47,67 @@ impl Screen {
             targets: Default::default(),
             w,
             h,
-            cells: vec![
-                Cell {
-                    ch: ' ',
-                    fg: TEXT,
-                    bg: BASE
-                };
-                w * h
-            ],
+            buffer: Buffer::filled(
+                Rect::new(0, 0, w as u16, h as u16),
+                Cell::default().set_fg(rgb(TEXT)).set_bg(rgb(BASE)).clone(),
+            ),
         }
     }
     pub fn usable(&self) -> bool {
         usable((self.w as u16, self.h as u16))
     }
     pub fn button(&mut self, x: usize, y: usize, fg: Ink, text: &str, a: super::input::Action) {
-        let n = text.chars().count();
-        self.fill(x, y, n, 0x243748);
-        self.text(x, y, fg, text);
-        self.targets.add(x, y, n, a);
+        let label = Span::styled(
+            text,
+            Style::new()
+                .fg(rgb(fg))
+                .bg(rgb(0x243748))
+                .remove_modifier(Modifier::BOLD),
+        );
+        let n = label.width().min(self.w.saturating_sub(x));
+        if n > 0 && y < self.h {
+            label.render(Rect::new(x as u16, y as u16, n as u16, 1), &mut self.buffer);
+            self.targets.add(x, y, n, a);
+        }
     }
     pub fn fill(&mut self, x: usize, y: usize, width: usize, bg: Ink) {
-        for cell in &mut self.cells[y * self.w + x..y * self.w + x + width] {
-            cell.bg = bg;
-        }
+        self.buffer.set_style(
+            Rect::new(x as u16, y as u16, width as u16, 1),
+            Style::new().bg(rgb(bg)),
+        );
     }
     pub fn put(&mut self, x: usize, y: usize, fg: Ink, ch: char) {
-        let cell = &mut self.cells[y * self.w + x];
-        cell.ch = ch;
-        cell.fg = fg;
+        let cell = &mut self.buffer[(x as u16, y as u16)];
+        cell.set_char(ch).set_fg(rgb(fg));
+        cell.modifier.remove(Modifier::BOLD);
     }
     pub fn text(&mut self, x: usize, y: usize, fg: Ink, text: &str) {
-        if y >= self.h {
+        if y < self.h && x < self.w {
+            self.buffer.set_string(
+                x as u16,
+                y as u16,
+                text,
+                Style::new().fg(rgb(fg)).remove_modifier(Modifier::BOLD),
+            );
+        }
+    }
+}
+
+// Child widgets use local coordinates. Clip if a resize arrived during drawing.
+impl Widget for Screen {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        let dest = area.intersection(buf.area);
+        if dest.is_empty() || self.w == 0 {
             return;
         }
-        for (col, ch) in (x..self.w).zip(text.chars()) {
-            self.put(col, y, fg, ch);
+        if area == buf.area && area == self.buffer.area {
+            *buf = self.buffer;
+            return;
+        }
+        let width = self.w.min(dest.width as usize);
+        for (y, row) in dest.rows().zip(self.buffer.content.chunks(self.w)) {
+            let start = buf.index_of(y.x, y.y);
+            buf.content[start..start + width].clone_from_slice(&row[..width]);
         }
     }
 }

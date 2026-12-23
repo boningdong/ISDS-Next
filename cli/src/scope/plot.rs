@@ -5,6 +5,7 @@ use super::{
 };
 use isds_acquisition::{Samples, trigger::Position};
 use isds_analysis::{Clipping, CursorDifference, Input, Reciprocal, cursor_difference};
+use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
 use std::ops::Range;
 
 const LEFT: usize = 10;
@@ -195,10 +196,13 @@ fn guides(s: &mut Screen, view: &View, cols: usize, area: &Area) {
             if !area.lanes.iter().any(|lane| lane.contains(&y)) {
                 continue;
             }
-            let cell = &mut s.cells[y * s.w + x];
-            if !TRACE.contains(&cell.fg) && cell.fg != OVERLAP && cell.ch != '│' {
-                cell.ch = if active { '│' } else { '┆' };
-                cell.fg = ink;
+            let cell = &mut s.buffer.content[y * s.w + x];
+            if !TRACE.contains(&super::cells::ink(cell.fg))
+                && cell.fg != rgb(OVERLAP)
+                && cell.symbol() != "│"
+            {
+                cell.set_char(if active { '│' } else { '┆' })
+                    .set_fg(rgb(ink));
             }
         }
     }
@@ -367,20 +371,15 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
             rasterize(&mut raster, fractions, start, axis, cols);
             start = end;
         }
-        for (index, dots) in raster.into_iter().enumerate() {
-            if dots != 0 {
-                let x = LEFT + index % cols;
-                let y = top + index / cols;
-                let previous = s.cells[y * s.w + x];
-                // A terminal cell has one foreground. Keep both sets of Braille dots.
-                let (dots, ink) = if view.overlay && i == 1 && previous.fg == TRACE[0] {
-                    (dots | previous.ch as u8, OVERLAP)
-                } else {
-                    (dots, color)
-                };
-                s.put(x, y, ink, char::from_u32(0x2800 + u32::from(dots)).unwrap());
-            }
+        BrailleTrace {
+            raster,
+            color,
+            overlay: view.overlay && i == 1,
         }
+        .render(
+            Rect::new(LEFT as u16, top as u16, cols as u16, height as u16),
+            &mut s.buffer,
+        );
     }
     if view.cursors.visible {
         guides(s, view, cols, area);
@@ -389,6 +388,33 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
 
 // Braille has two columns of four dots. Draw every sample, joining adjacent
 // values vertically so even a one-sample excursion survives column reduction.
+struct BrailleTrace {
+    raster: Vec<u8>,
+    color: Ink,
+    overlay: bool,
+}
+
+impl Widget for BrailleTrace {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        for (pos, dots) in area.positions().zip(self.raster) {
+            if dots == 0 {
+                continue;
+            }
+            let Some(cell) = buf.cell_mut(pos) else {
+                continue;
+            };
+            // A terminal cell has one foreground. Keep both sets of Braille dots.
+            let (dots, color) = if self.overlay && cell.fg == rgb(TRACE[0]) {
+                (dots | cell.symbol().chars().next().unwrap() as u8, OVERLAP)
+            } else {
+                (dots, self.color)
+            };
+            cell.set_char(char::from_u32(0x2800 + u32::from(dots)).unwrap())
+                .set_fg(rgb(color));
+        }
+    }
+}
+
 fn rasterize(
     cells: &mut [u8],
     fractions: impl Iterator<Item = f64>,

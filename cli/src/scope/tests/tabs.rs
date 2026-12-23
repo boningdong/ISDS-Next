@@ -33,10 +33,13 @@ fn spectrum_bin_spacing_keeps_units_in_both_layouts() {
         keys(&mut v, "v");
         for width in [80, 107, 108, 120] {
             let screen = display::render(&v, (width, 24), None);
-            let rows = screen.cells.chunks(screen.w);
+            let rows = screen.buffer.content.chunks(screen.w);
             let expected = format!("Rectangular · {label} Hz/bin");
             assert!(
-                rows.map(|r| r.iter().map(|c| c.ch).collect::<String>())
+                rows.map(|r| r
+                    .iter()
+                    .map(|c| c.symbol().chars().next().unwrap())
+                    .collect::<String>())
                     .any(|row| row.contains(&expected)),
                 "{width}: {expected}"
             );
@@ -158,8 +161,22 @@ fn zoom_span_and_terminal_dimensions_leave_both_rows_unchanged() {
             }
             let right = if width >= 108 { s.w - 39 } else { s.w - 3 };
             let col = 9 + ((right - 9) as f64 * 2.5 / hz as f64).round() as usize;
-            assert_eq!(s.cells[3 * s.w + col].ch, '▼');
-            assert_eq!(s.cells[5 * s.w + col].ch, '┃');
+            assert_eq!(
+                s.buffer.content[3 * s.w + col]
+                    .symbol()
+                    .chars()
+                    .next()
+                    .unwrap(),
+                '▼'
+            );
+            assert_eq!(
+                s.buffer.content[5 * s.w + col]
+                    .symbol()
+                    .chars()
+                    .next()
+                    .unwrap(),
+                '┃'
+            );
             assert!(t.contains(&format!("{hz} kHz span")));
         }
     }

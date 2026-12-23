@@ -47,7 +47,10 @@ fn minimum_scale_fits_between_both_strip_buttons_without_becoming_clickable() {
                 key(&mut v, KeyCode::Char('v'));
                 key(&mut v, KeyCode::Char('v'));
                 let s = display::render(&v, (width, 24), None);
-                let row: String = s.cells[3 * s.w..4 * s.w].iter().map(|c| c.ch).collect();
+                let row: String = s.buffer.content[3 * s.w..4 * s.w]
+                    .iter()
+                    .map(|c| c.symbol().chars().next().unwrap())
+                    .collect();
                 assert_eq!(
                     row.matches("0.5 V/div").count(),
                     2,
@@ -132,14 +135,16 @@ fn layout_changes_preserve_history_pending_controls_and_sample_selection() {
                 assert!(t.contains(&format!("▸ {label}")));
                 assert_eq!(t.contains("Peak–peak"), layout == Layout::Top);
                 assert_eq!(
-                    s.cells.len(),
+                    s.buffer.content.len(),
                     usize::from(size.0.min(512)) * usize::from(size.1.min(256))
                 );
                 for ink in [0xffcb6a, 0x65e0e9] {
                     assert!(
-                        s.cells
+                        s.buffer
+                            .content
                             .iter()
-                            .any(|c| c.fg == ink && ('⠁'..='⣿').contains(&c.ch))
+                            .any(|c| c.fg == crate::scope::cells::rgb(ink)
+                                && ('⠁'..='⣿').contains(&c.symbol().chars().next().unwrap()))
                     );
                 }
             }
@@ -199,14 +204,17 @@ fn source_axis_and_both_handles_follow_each_layout() {
                 let low = if overlay { -7. } else { -3. };
                 if overlay {
                     assert_eq!(
-                        s.cells[top * 120..top * 120 + 9]
+                        s.buffer.content[top * 120..top * 120 + 9]
                             .iter()
-                            .map(|c| c.ch)
+                            .map(|c| c.symbol().chars().next().unwrap())
                             .collect::<String>()
                             .trim(),
                         "9.00 V"
                     );
-                    assert_eq!(s.cells[top * 120].fg, [0xffcb6a, 0x65e0e9][i]);
+                    assert_eq!(
+                        s.buffer.content[top * 120].fg,
+                        crate::scope::cells::rgb([0xffcb6a, 0x65e0e9][i])
+                    );
                 }
                 for (y, expected) in [
                     (0, high),
@@ -281,10 +289,10 @@ fn shared_cells_union_spikes_runs_and_crossings_while_preserving_blank_margins()
     assert!(text(&screen).contains("0: midpoint"));
     assert!(text(&screen).contains("↑ 10.00 V"));
     for row in 4..27 {
-        let cell = screen.cells[row * 120 + 43];
-        assert!(('⠁'..='⣿').contains(&cell.ch));
+        let cell = &screen.buffer.content[row * 120 + 43];
+        assert!(('⠁'..='⣿').contains(&cell.symbol().chars().next().unwrap()));
         assert_eq!(
-            cell.fg,
+            crate::scope::cells::ink(cell.fg),
             match row {
                 4..15 => 0xffcb6a,
                 15 => 0xfff4ed,
@@ -292,12 +300,37 @@ fn shared_cells_union_spikes_runs_and_crossings_while_preserving_blank_margins()
             }
         );
     }
-    assert_eq!(screen.cells[15 * 120 + 43].ch, '\u{28bc}');
-    assert_eq!(screen.cells[15 * 120 + 20].ch, '\u{2824}');
-    assert_eq!(screen.cells[15 * 120 + 20].fg, 0xfff4ed);
+    assert_eq!(
+        screen.buffer.content[15 * 120 + 43]
+            .symbol()
+            .chars()
+            .next()
+            .unwrap(),
+        '\u{28bc}'
+    );
+    assert_eq!(
+        screen.buffer.content[15 * 120 + 20]
+            .symbol()
+            .chars()
+            .next()
+            .unwrap(),
+        '\u{2824}'
+    );
+    assert_eq!(
+        screen.buffer.content[15 * 120 + 20].fg,
+        crate::scope::cells::rgb(0xfff4ed)
+    );
     v.time = 4;
     v.percent = 100;
     let screen = display::render(&v, (120, 31), None);
     assert!(text(&screen).contains("partial"));
-    assert!((4..29).all(|y| !('⠁'..='⣿').contains(&screen.cells[y * 120 + 15].ch)));
+    assert!((4..29).all(|y| {
+        !('⠁'..='⣿').contains(
+            &screen.buffer.content[y * 120 + 15]
+                .symbol()
+                .chars()
+                .next()
+                .unwrap(),
+        )
+    }));
 }

@@ -25,7 +25,11 @@ fn key(view: &mut View, code: KeyCode) {
 }
 
 fn text(s: &Screen) -> String {
-    s.cells.iter().map(|c| c.ch).collect()
+    s.buffer
+        .content
+        .iter()
+        .map(|c| c.symbol().chars().next().unwrap())
+        .collect()
 }
 
 #[test]
@@ -113,7 +117,8 @@ fn centered_trigger_and_readings_match_the_full_pwm_and_rc_frame() {
         (63, 1, 0xc4afff),
     ] {
         assert!(
-            (row - 1..=row + 1).any(|y| s.cells[y * 160 + col].fg == fg),
+            (row - 1..=row + 1)
+                .any(|y| s.buffer.content[y * 160 + col].fg == crate::scope::cells::rgb(fg)),
             "{col} {row}"
         );
     }
@@ -136,7 +141,7 @@ fn hold_keeps_both_waveforms_and_measurements_until_a_fresh_delivery() {
         Frame::new(meta, channels).unwrap()
     };
     v.accept(flat(3)).unwrap();
-    assert!(held.cells == display::render(&v, (120, 30), None).cells);
+    assert!(held.buffer.content == display::render(&v, (120, 30), None).buffer.content);
     key(&mut v, KeyCode::Char(' '));
     v.accept(flat(7)).unwrap();
     let resumed = display::render(&v, (120, 30), None);
@@ -148,9 +153,9 @@ fn hold_keeps_both_waveforms_and_measurements_until_a_fresh_delivery() {
     for (y, color) in [(2, 0xffcb6a), (15, 0x65e0e9)] {
         let rows = (y..y + 13)
             .filter(|row| {
-                resumed.cells[row * 120 + 10..row * 120 + 77]
+                resumed.buffer.content[row * 120 + 10..row * 120 + 77]
                     .iter()
-                    .any(|c| c.fg == color)
+                    .any(|c| c.fg == crate::scope::cells::rgb(color))
             })
             .count();
         assert_eq!(rows, 1);
@@ -195,7 +200,7 @@ fn resize_and_scale_bounds_preserve_measurements_and_target() {
     for w in [0, 1, 79, 80, 81, 107, 108, 109, 512, u16::MAX] {
         for h in [0, 1, 23, 24, 25, 47, 48, 49, u16::MAX] {
             let s = display::render(&v, (w, h), None);
-            assert!(s.cells.len() <= 512 * 256);
+            assert!(s.buffer.content.len() <= 512 * 256);
             let content = text(&s);
             if w >= 80 && h >= 24 {
                 for expected in [

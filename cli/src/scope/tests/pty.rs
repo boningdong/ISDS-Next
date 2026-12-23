@@ -89,9 +89,9 @@ impl<C: Console> Console for Observed<'_, C> {
     fn draw(&mut self, screen: cells::Screen) -> io::Result<()> {
         match self.case {
             "spectrum_draw"
-                if screen.cells[..screen.w]
+                if screen.buffer.content[..screen.w]
                     .iter()
-                    .map(|c| c.ch)
+                    .map(|c| c.symbol().chars().next().unwrap())
                     .collect::<String>()
                     .contains("▸ Spectrum") =>
             {

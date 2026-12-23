@@ -191,7 +191,14 @@ fn endpoint_and_shared_columns_keep_the_tallest_stem() {
     let ch = v.spectra().unwrap()[0].as_ref().unwrap();
     let mut s = Screen::new((80, 24));
     plot(&mut s, ch, TRACE[0], 80, 15, 10);
-    assert_eq!(s.cells[3 * 80 + 77].ch, '▼');
+    assert_eq!(
+        s.buffer.content[3 * 80 + 77]
+            .symbol()
+            .chars()
+            .next()
+            .unwrap(),
+        '▼'
+    );
     let mut bins = ch.fft.clone();
     for bin in &mut bins.bins {
         bin.peak_dbv = None
@@ -206,8 +213,22 @@ fn endpoint_and_shared_columns_keep_the_tallest_stem() {
     };
     let mut s = Screen::new((80, 24));
     plot(&mut s, &shared, TRACE[0], 80, 20, 50);
-    assert_eq!(s.cells[12 * 80 + 12].ch, '┃');
-    assert_ne!(s.cells[11 * 80 + 12].ch, '┃');
+    assert_eq!(
+        s.buffer.content[12 * 80 + 12]
+            .symbol()
+            .chars()
+            .next()
+            .unwrap(),
+        '┃'
+    );
+    assert_ne!(
+        s.buffer.content[11 * 80 + 12]
+            .symbol()
+            .chars()
+            .next()
+            .unwrap(),
+        '┃'
+    );
 }
 
 #[test]

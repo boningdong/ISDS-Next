@@ -129,7 +129,14 @@ fn painted_lane_buttons_do_not_steal_keyboard_focus_and_drag_uses_source_lane() 
         chars(&mut v, "s");
         let s = display::render(&v, (w, h), None);
         let row = (0..h)
-            .find(|&r| s.cells[usize::from(r * w)].ch == 'T')
+            .find(|&r| {
+                s.buffer.content[usize::from(r * w)]
+                    .symbol()
+                    .chars()
+                    .next()
+                    .unwrap()
+                    == 'T'
+            })
             .unwrap();
         input.targets = s.targets;
         input.event(&mut v, pointer(Down(left), 0, row));
@@ -242,13 +249,16 @@ fn mixed_history_preserves_readings_and_trigger_until_fresh_single_hit() {
         assert!(text(&held).contains(expected));
     }
     assert!(!text(&held).contains("fps"));
-    for (i, c) in original.cells.iter().enumerate() {
-        if ('\u{2800}'..='\u{28ff}').contains(&c.ch) {
-            assert_eq!(held.cells[i].ch, c.ch)
+    for (i, c) in original.buffer.content.iter().enumerate() {
+        if ('\u{2800}'..='\u{28ff}').contains(&c.symbol().chars().next().unwrap()) {
+            assert_eq!(
+                held.buffer.content[i].symbol().chars().next().unwrap(),
+                c.symbol().chars().next().unwrap()
+            )
         }
     }
     v.accept(steps(3, &[])).unwrap();
-    assert!(held.cells == display::render(&v, (120, 30), None).cells);
+    assert!(held.buffer.content == display::render(&v, (120, 30), None).buffer.content);
     chars(&mut v, "ffffst[[gg");
     v.accept(steps(4, &[])).unwrap();
     assert!(v.waiting && !v.held);
@@ -422,7 +432,13 @@ fn every_rate_and_span_keeps_both_lanes_on_the_same_partial_window() {
                     let slot = (x * n + 33) / 66;
                     if slot + zero + n / 60 < before || slot + zero >= before + 16000 + n / 60 {
                         assert!((2..28).all(|y| {
-                            !('\u{2800}'..='\u{28ff}').contains(&s.cells[y * 120 + 10 + x].ch)
+                            !('\u{2800}'..='\u{28ff}').contains(
+                                &s.buffer.content[y * 120 + 10 + x]
+                                    .symbol()
+                                    .chars()
+                                    .next()
+                                    .unwrap(),
+                            )
                         }));
                     }
                 }
@@ -521,10 +537,14 @@ fn cursor_guides_leave_mouse_zoom_and_both_trigger_drags_available() {
                 zoom
             } else {
                 let i = s
-                    .cells
+                    .buffer
+                    .content
                     .iter()
                     .enumerate()
-                    .position(|(index, c)| c.ch == marker && (marker != 'T' || index % s.w == 0))
+                    .position(|(index, c)| {
+                        c.symbol().chars().next().unwrap() == marker
+                            && (marker != 'T' || index % s.w == 0)
+                    })
                     .unwrap();
                 ((i % s.w) as u16, (i / s.w) as u16)
             };

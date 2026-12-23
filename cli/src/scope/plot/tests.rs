@@ -36,8 +36,9 @@ fn dots(s: &Screen, rows: Range<usize>, lane: usize) -> Vec<usize> {
     (10..=76)
         .filter(|x| {
             rows.clone().any(|y| {
-                let cell = s.cells[y * s.w + x];
-                cell.fg == TRACE[lane] && ('\u{2801}'..='\u{28ff}').contains(&cell.ch)
+                let cell = &s.buffer.content[y * s.w + x];
+                cell.fg == crate::scope::cells::rgb(TRACE[lane])
+                    && ('\u{2801}'..='\u{28ff}').contains(&cell.symbol().chars().next().unwrap())
             })
         })
         .collect()

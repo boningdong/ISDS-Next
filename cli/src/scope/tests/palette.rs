@@ -41,7 +41,10 @@ fn palette_results_match_shortcuts_and_do_not_expose_future_commands() {
         type_keys(&mut v, query);
         key(&mut v, KeyCode::Enter);
         assert!(v.palette.is_none());
-        assert!(screen(&v).cells == screen(&other).cells, "{query}");
+        assert!(
+            screen(&v).buffer.content == screen(&other).buffer.content,
+            "{query}"
+        );
     }
 }
 

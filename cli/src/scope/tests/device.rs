@@ -31,9 +31,14 @@ fn device_view() -> View {
 fn show(v: &View, size: (u16, u16)) -> String {
     let s = display::render(v, size, Some(27.));
     let rows = s
-        .cells
+        .buffer
+        .content
         .chunks(s.w)
-        .map(|r| r.iter().map(|c| c.ch).collect::<String>())
+        .map(|r| {
+            r.iter()
+                .map(|c| c.symbol().chars().next().unwrap())
+                .collect::<String>()
+        })
         .collect::<Vec<_>>()
         .join("\n");
     eprintln!("{}x{}\n{rows}", s.w, s.h);
