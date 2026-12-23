@@ -28,10 +28,6 @@ pub fn draw(s: &mut Screen, v: &View, state: &Snapshot) {
         0
     };
     let row = if compact { s.h - 1 } else { row };
-    if compact {
-        s.targets.clear_row(row);
-        s.text(0, row, DIM, &" ".repeat(s.w));
-    }
     let mut x = offset + label.len();
     s.text(
         offset,

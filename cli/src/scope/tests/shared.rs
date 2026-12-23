@@ -398,6 +398,106 @@ fn selected_channel_remains_visible_with_reclaim_after_resize() {
 }
 
 #[test]
+fn pending_footer_keeps_one_working_command_and_the_selected_channel() {
+    use crossterm::event::{Event, MouseButton, MouseEventKind};
+    use input::Action;
+    if !isolated("shared::pending_footer_keeps_one_working_command_and_the_selected_channel") {
+        return;
+    }
+    let (host, mut client) =
+        sessions::simulated(SETTINGS, CHANNELS, |id| Box::new(Simulator::new(id))).unwrap();
+    let mut peer = attach_shared(Origin::Simulator, Role::Ai).unwrap();
+    let basis = peer.inspect().unwrap();
+    peer.claim(&basis).unwrap();
+    let mut input = input::Input::default();
+    for owner in [true, false] {
+        let mut v = View::default();
+        v.owner = owner;
+        v.update_session(client.inspect().unwrap());
+        let mut sim = Simulator::new(5);
+        sim.start(SETTINGS).unwrap();
+        for _ in 0..2 {
+            v.accept(sim.pull().unwrap()).unwrap();
+        }
+        for c in " e2.67".chars() {
+            key(&mut v, KeyCode::Char(c));
+        }
+        key(&mut v, KeyCode::Enter);
+        assert!(v.held && v.pending());
+        for history in [false, true] {
+            if history {
+                key(&mut v, KeyCode::PageUp);
+            }
+            assert_eq!(v.history_position().is_some(), history);
+            for (w, h) in (80..=110).flat_map(|w| [(w, 26), (w, 27)]).chain(
+                [80, 107, 108, 109, 120]
+                    .into_iter()
+                    .flat_map(|w| [24, 25, 28, 29, 30, 33, 34, 35, 37, 38, 39, 40].map(|h| (w, h))),
+            ) {
+                input.event(&mut v, Event::Resize(w, h));
+                key(&mut v, KeyCode::Char('2'));
+                let s = display::render(&v, (w, h), None);
+                let rows = text(&s);
+                let footer: String = rows.chars().skip((s.h - 1) * s.w).collect();
+                for label in [
+                    if owner { "Owner" } else { "Attached" },
+                    "Reclaim",
+                    "1 2 CH2",
+                    "Pending",
+                    "Shown: 1 MSa/s CH1↑ 1.65 V",
+                    "Shown simulated:5:",
+                ] {
+                    assert!(rows.contains(label), "{w}x{h} missing {label}: {footer}");
+                }
+                let label = ": Commands";
+                assert_eq!(rows.matches(label).count(), 1, "{w}x{h}: {footer}");
+                let x = footer.split_once(label).unwrap().0.chars().count();
+                for col in 0..s.w {
+                    assert_eq!(
+                        s.targets.at(col, s.h - 1) == Some(Action::Commands),
+                        (x..x + label.len()).contains(&col),
+                        "{w}x{h} col {col}"
+                    );
+                }
+                if w == 80 {
+                    input.targets = s.targets;
+                    input.event(
+                        &mut v,
+                        layouts::mouse(MouseEventKind::Down(MouseButton::Left), x + 3, s.h - 1),
+                    );
+                    assert!(v.palette.is_some());
+                    key(&mut v, KeyCode::Esc);
+                    key(&mut v, KeyCode::Char('1'));
+                    let first = display::render(&v, (w, h), None);
+                    assert!(text(&first).contains("1 2 CH1"));
+                    let p = first
+                        .buffer
+                        .area
+                        .positions()
+                        .find(|p| {
+                            first.buffer[*p].symbol() == "C"
+                                && first.targets.at(p.x.into(), p.y.into())
+                                    == Some(Action::Target(1))
+                        })
+                        .unwrap();
+                    input.targets = first.targets;
+                    input.event(
+                        &mut v,
+                        layouts::mouse(
+                            MouseEventKind::Down(MouseButton::Left),
+                            p.x.into(),
+                            p.y.into(),
+                        ),
+                    );
+                    assert!(text(&display::render(&v, (w, h), None)).contains("1 2 CH2"));
+                }
+            }
+        }
+    }
+    host.unwrap().shutdown().unwrap();
+}
+
+#[test]
 fn compact_session_preserves_full_id_when_settings_change() {
     if !isolated("shared::compact_session_preserves_full_id_when_settings_change") {
         return;

@@ -65,12 +65,7 @@ pub fn layout(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
             false,
         );
     }
-    if v.palette.is_some() || v.help || v.confirming || v.edit.is_some() {
-        s.targets.retain_choices();
-    }
-    if let Some(state) = &v.session {
-        super::status::draw(&mut s, v, state);
-    }
+    let mut footer_status = None;
     if scope_view && !v.confirming && v.palette.is_none() && v.adjustable() {
         let mut label = trigger_status(v).to_owned();
         if let Some(a) = v.snapshot()
@@ -108,19 +103,25 @@ pub fn layout(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
                     } else if let Some((_, shown)) = label.split_once("  Shown: ") {
                         s.text(x, y, DIM, &format!("Shown: {shown}"));
                     }
-                } else if !v.library.recording()
-                    && v.library.failure.is_none()
-                    && v.edit.is_none()
-                    && v.notice.is_none()
-                {
-                    s.text(1, s.h - 1, TEXT, &format!("{label:<45}"));
-                    s.targets.clear_row(s.h - 1);
-                    s.button(s.w - 12, s.h - 1, TEXT, ": Commands", Action::Commands);
+                } else {
+                    footer_status = Some(label);
                 }
             } else {
                 s.text(s.w - 2 - width, row, DIM, &label);
             }
         }
+    }
+    // The compact session owns its footer. Otherwise place the controls once,
+    // after resolving how much room the trigger and shown capture need.
+    let session_footer = scope_view && !framed && v.session.is_some();
+    if s.usable() && !v.help && !session_footer {
+        footer(&mut s, v, footer_status.as_deref());
+    }
+    if v.palette.is_some() || v.help || v.confirming || v.edit.is_some() {
+        s.targets.retain_choices();
+    }
+    if let Some(state) = &v.session {
+        super::status::draw(&mut s, v, state);
     }
     if s.usable()
         && !v.confirming
@@ -299,7 +300,6 @@ fn body(v: &View, mut s: Screen, fps: Option<f64>, usable: bool) -> Screen {
             s.text(left, 0, DIM, source(v));
         }
     }
-    footer(&mut s, v);
     if let Some(p) = &v.player
         && p.snapshot.is_none()
         && v.tab != Tab::Recordings
@@ -459,7 +459,7 @@ pub(super) fn replay_label(p: &super::playback::Player, width: usize) -> String 
     format!("{name}  {position}")
 }
 
-fn footer(s: &mut Screen, v: &View) {
+fn footer(s: &mut Screen, v: &View, trigger: Option<&str>) {
     let (w, h) = (s.w, s.h);
     if let Some(p) = &v.player {
         let end = if v.tab == Tab::Scope {
@@ -506,6 +506,16 @@ fn footer(s: &mut Screen, v: &View) {
                 "Enter a decimal voltage   Backspace Delete   Esc Cancel"
             },
         );
+        return;
+    }
+    if let Some(label) = trigger
+        && !v.library.recording()
+        && v.library.failure.is_none()
+        && v.notice.is_none()
+    {
+        channel_target(s, v, 1);
+        s.text(10, h - 1, TEXT, label);
+        s.button(w - 12, h - 1, TEXT, ": Commands", Action::Commands);
         return;
     }
     let action = if v.held { "Resume" } else { "Freeze" };
