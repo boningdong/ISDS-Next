@@ -136,8 +136,11 @@ fn compact_and_framed_layouts_keep_hit_regions_bounded() {
                             rows.contains("Settings › Appearance") && rows.contains("F6 Nerd"),
                             "{w}x{h}"
                         );
-                        let close=rows[..rows.find("F10 Close").unwrap()].chars().count();
-                        assert_eq!(s.targets.at(close%s.w,close/s.w),Some(Action::Settings(false)));
+                        let close = rows[..rows.find("F10 Close").unwrap()].chars().count();
+                        assert_eq!(
+                            s.targets.at(close % s.w, close / s.w),
+                            Some(Action::Settings(false))
+                        );
                         v.settings_open = None;
                     }
                 }

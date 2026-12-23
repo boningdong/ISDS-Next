@@ -32,12 +32,19 @@ pub fn with_screen<W: Write>(
     out: W,
     body: impl FnOnce(&mut Terminal<W>) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
-    let ui = ratatui::Terminal::with_options(ratatui::backend::CrosstermBackend::new(io::BufWriter::new(
-        out,
-    )),ratatui::TerminalOptions{viewport:ratatui::Viewport::Fixed(Default::default())})
+    let ui = ratatui::Terminal::with_options(
+        ratatui::backend::CrosstermBackend::new(io::BufWriter::new(out)),
+        ratatui::TerminalOptions {
+            viewport: ratatui::Viewport::Fixed(Default::default()),
+        },
+    )
     .map_err(error)?;
     terminal::enable_raw_mode().map_err(error)?;
-    let mut term = Terminal { ui, active: true,viewport:None };
+    let mut term = Terminal {
+        ui,
+        active: true,
+        viewport: None,
+    };
     let result = execute!(
         term.ui.backend_mut(),
         terminal::EnterAlternateScreen,
@@ -88,7 +95,7 @@ impl<W: Write> Console for Terminal<W> {
         if event::poll(timeout)? {
             let event = event::read()?;
             if matches!(event, Event::Resize(..)) {
-                self.viewport=None;
+                self.viewport = None;
             }
             return Ok(Some(event));
         }
@@ -97,9 +104,9 @@ impl<W: Write> Console for Terminal<W> {
     fn draw(&mut self, next: Screen) -> io::Result<()> {
         // Use the bounded frame size, including when resize events coalesce.
         // Terminal::clear would query the cursor on our keyboard input stream.
-        if self.viewport!=Some(next.buffer.area){
+        if self.viewport != Some(next.buffer.area) {
             self.ui.resize(next.buffer.area)?;
-            self.viewport=Some(next.buffer.area);
+            self.viewport = Some(next.buffer.area);
         }
         self.ui
             .draw(|frame| frame.render_widget(next, frame.area()))?;
