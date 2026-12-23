@@ -651,7 +651,14 @@ fn shortcuts(row: &mut Footer<'_>, v: &View) {
             },
         );
     } else if v.tab == Tab::Spectrum {
-        row.push(TEXT, "=− Span   V View   f Rate");
+        row.push(
+            TEXT,
+            if v.estimated() {
+                "=− Span   V View   Fixed rate"
+            } else {
+                "=− Span   V View   f Rate"
+            },
+        );
     } else {
         row.push(TEXT, "↑↓ Pos  =- Time  +_ V/div");
         if w >= 108 {

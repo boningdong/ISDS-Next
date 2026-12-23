@@ -153,6 +153,13 @@ fn probe_changes_recompute_held_data_without_retrigger_and_raw_fallback_clears_e
     assert!(!v.adjustable());
     v.accept(square(4, 50)).unwrap();
     assert!(v.estimated() && v.snapshot().unwrap().event.is_some());
+    key(&mut v, KeyCode::Char('v'));
+    let fft = text(&display::render(&v, (120, 40), None));
+    assert!(fft.contains("Fixed rate") && !fft.contains("f Rate"));
+    let preset = v.settings;
+    key(&mut v, KeyCode::Char('f'));
+    assert_eq!(v.settings, preset);
+    assert!(!v.rate_available());
 }
 
 #[test]
