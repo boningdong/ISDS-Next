@@ -22,6 +22,141 @@ fn type_keys(view: &mut View, seq: &str) {
 }
 
 #[test]
+fn recording_feedback_survives_footer_content_and_resize() {
+    use isds_session::{Role, attach_shared, fixture as sessions};
+    if !shared::isolated("recordings::recording_feedback_survives_footer_content_and_resize") {
+        return;
+    }
+    let (host, mut client) =
+        sessions::simulated(SETTINGS, CHANNELS, |id| Box::new(Simulator::new(id))).unwrap();
+    let mut ai = attach_shared(Origin::Simulator, Role::Ai).unwrap();
+    let basis = ai.inspect().unwrap();
+    ai.claim(&basis).unwrap();
+    for owner in [true, false] {
+        let mut v = View::default();
+        v.owner = owner;
+        v.update_session(client.inspect().unwrap());
+        let mut sim = Simulator::new(5);
+        sim.start(SETTINGS).unwrap();
+        for _ in 0..2 {
+            v.accept(sim.pull().unwrap()).unwrap();
+        }
+        v.library.active = Some((capture(1), Instant::now()));
+        for size in [(80, 24), (80, 26), (80, 28), (95, 30), (96, 30), (120, 40)] {
+            for tab in [Tab::Scope, Tab::Spectrum] {
+                v.tab = tab;
+                type_keys(&mut v, "2");
+                let screen = display::render(&v, size, None);
+                let rows = text(&screen);
+                assert!(rows.contains("1 2 CH2") && rows.contains("■ Stop"));
+                assert!(rows.contains("01.isds") || rows.contains("Capture 01"));
+                assert_eq!(rows.matches(": Commands").count(), 1);
+            }
+        }
+        v.tab = Tab::Scope;
+        type_keys(&mut v, " e2.67");
+        key(&mut v, KeyCode::Enter);
+        for history in [false, true] {
+            if history {
+                key(&mut v, KeyCode::PageUp);
+            }
+            assert_eq!(v.history_position().is_some(), history);
+            for size in [
+                (80, 26),
+                (80, 27),
+                (80, 24),
+                (80, 25),
+                (80, 28),
+                (81, 29),
+                (97, 26),
+                (98, 27),
+                (99, 26),
+                (107, 24),
+                (108, 25),
+                (109, 27),
+                (120, 30),
+                (120, 40),
+            ] {
+                for state in [
+                    "active",
+                    "stopping",
+                    "notice",
+                    "hint",
+                    "error",
+                    "preferences",
+                    "saved",
+                ] {
+                    v.library.active =
+                        (!matches!(state, "error" | "saved")).then(|| (capture(1), Instant::now()));
+                    v.library.stopping = state == "stopping";
+                    v.library.failure =
+                        (state == "error").then(|| Failure::new("recording_io", "disk full"));
+                    v.notice = (state == "notice").then_some("Rate draft cancelled");
+                    v.preference_error =
+                        (state == "preferences").then_some("Appearance not saved · check HOME");
+                    v.setting = (state == "hint").then_some(1);
+                    v.settings_open = Some(state == "hint");
+                    for ch in ['1', '2'] {
+                        key(&mut v, KeyCode::Char(ch));
+                        let s = display::render(&v, size, None);
+                        let rows = text(&s);
+                        let context = format!("{owner} {history} {size:?} {state}");
+                        for label in [
+                            if owner { "Owner" } else { "Attached" },
+                            "Pending",
+                            "Shown: 1 MSa/s CH1↑ 1.65 V",
+                            "Shown simulated:5:",
+                            if ch == '1' { "1 2 CH1" } else { "1 2 CH2" },
+                        ] {
+                            assert!(rows.contains(label), "{context} missing {label}");
+                        }
+                        let target = |label: &str, action: Option<Action>| {
+                            assert_eq!(rows.matches(label).count(), 1, "{context} {label}");
+                            let start = rows.split_once(label).unwrap().0.chars().count();
+                            for i in start..start + label.chars().count() {
+                                assert_eq!(
+                                    s.targets.at(i % s.w, i / s.w),
+                                    action,
+                                    "{context} {label}"
+                                );
+                            }
+                        };
+                        target("Reclaim", Some(Action::Reclaim));
+                        target(": Commands", Some(Action::Commands));
+                        let footer: String = rows.chars().skip((s.h - 1) * s.w).collect();
+                        let x = footer.split_once(": Commands").unwrap().0.chars().count();
+                        for col in 0..s.w {
+                            assert_eq!(
+                                s.targets.at(col, s.h - 1) == Some(Action::Commands),
+                                (x..x + 10).contains(&col),
+                                "{context}"
+                            );
+                        }
+                        if v.library.stopping {
+                            target("Stopping…", None);
+                        } else if v.library.recording() {
+                            target("■ Stop ", Some(Action::Record));
+                        } else {
+                            target("● Record", Some(Action::Record));
+                        }
+                        if let Some(message) = v.notice {
+                            assert!(rows.contains(message), "{context}");
+                        }
+                        if state == "error" {
+                            assert!(rows.contains("Recording error"), "{context}");
+                        }
+                        if state == "preferences" {
+                            assert!(rows.contains("Appearance not saved"), "{context}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    host.unwrap().shutdown().unwrap();
+}
+
+#[test]
 fn recording_errors_keep_help_and_trigger_edit_in_focus() {
     for mode in ["?", "e1"] {
         let mut v = View::default();

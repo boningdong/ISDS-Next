@@ -212,7 +212,8 @@ Use the characters your terminal sends: Shift with `=` / `-` usually sends `+` /
 
 Launch in a trusted, stable local directory with hard links and sufficient free space.
 Press `r` or `R`, click Record, or choose Start recording in Commands to start immediately.
-The footer shows `./capture-<session>-<sequence>.isds` in the current directory.
+The recording is saved as `./capture-<session>-<sequence>.isds` in the current directory.
+The footer shows the path when it fits, shortening it to the capture number or omitting it to keep the selected channel, shown settings and controls visible.
 The shared session ID is printed in hexadecimal in filenames; each terminal numbers its own attempts.
 If terminals in the same directory choose the same name, retry for a new sequence number.
 Existing files are never replaced.

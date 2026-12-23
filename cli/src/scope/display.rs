@@ -111,52 +111,16 @@ pub fn layout(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
             }
         }
     }
-    // The compact session owns its footer. Otherwise place the controls once,
-    // after resolving how much room the trigger and shown capture need.
+    // Compact sessions call the same footer after placing role and reclaim.
     let session_footer = scope_view && !framed && v.session.is_some();
     if s.usable() && !v.help && !session_footer {
-        footer(&mut s, v, footer_status.as_deref());
+        footer(&mut s, v, footer_status.as_deref(), None);
     }
     if v.palette.is_some() || v.help || v.confirming || v.edit.is_some() {
         s.targets.retain_choices();
     }
     if let Some(state) = &v.session {
         super::status::draw(&mut s, v, state);
-    }
-    if s.usable()
-        && !v.confirming
-        && v.palette.is_none()
-        && v.edit.is_none()
-        && !v.help
-        && v.notice.is_none()
-        && v.library.failure.is_none()
-    {
-        let hint = v.setting.filter(|_| scope_view).map(|index| {
-            if index == 1 {
-                let panel = v.border_target.checked_sub(1).map_or_else(
-                    || "All".into(),
-                    |i| format!("{:?}", super::style::PANELS[i]),
-                );
-                format!("b Panel: {panel}   Enter Cycle   Esc Close")
-            } else {
-                "↑↓ Select   Enter Cycle   ←→ Tint   Esc Close".to_owned()
-            }
-        });
-        if let Some(message) = v.preference_error.or(hint.as_deref()) {
-            let y = if v.session.is_some() && s.h < 26 && scope_view {
-                s.h - 2
-            } else {
-                s.h - 1
-            };
-            let (x, n) = if y == s.h - 2 {
-                (2, s.w - 19)
-            } else {
-                (1, s.w - 2)
-            };
-            s.targets
-                .clear_area(ratatui::layout::Rect::new(x as u16, y as u16, n as u16, 1));
-            s.text(x, y, TRACE[0], &format!("{message:<n$}"));
-        }
     }
     s
 }
@@ -428,7 +392,7 @@ pub(super) fn context(s: &mut Screen, v: &View, x: usize, y: usize) {
         &format!("Before: {:?} · {within}", m.preceding),
     );
 }
-pub(super) fn channel_target(s: &mut Screen, v: &View, x: usize) {
+fn channel_target(s: &mut Screen, v: &View, x: usize) {
     s.text(
         x,
         s.h - 1,
@@ -437,7 +401,7 @@ pub(super) fn channel_target(s: &mut Screen, v: &View, x: usize) {
     );
 }
 
-pub(super) fn replay_label(p: &super::playback::Player, width: usize) -> String {
+fn replay_label(p: &super::playback::Player, width: usize) -> String {
     let t = &p.transport;
     let position = if p.error.is_some() {
         "Failed".into()
@@ -459,67 +423,145 @@ pub(super) fn replay_label(p: &super::playback::Player, width: usize) -> String 
     format!("{name}  {position}")
 }
 
-fn footer(s: &mut Screen, v: &View, trigger: Option<&str>) {
+// Row contents use terminal columns. Never draw a partial hint over a button.
+struct Footer<'a> {
+    screen: &'a mut Screen,
+    next: usize,
+    end: usize,
+}
+
+impl Footer<'_> {
+    fn push(&mut self, ink: Ink, label: &str) -> bool {
+        let width = ratatui::text::Span::raw(label).width();
+        if self.next + width > self.end {
+            return false;
+        }
+        self.screen.text(self.next, self.screen.h - 1, ink, label);
+        self.next += width + 2;
+        true
+    }
+
+    fn detail(&mut self, ink: Ink, full: &str, short: &str) {
+        if !self.push(ink, full) {
+            self.push(ink, short);
+        }
+    }
+}
+
+pub(super) fn footer(
+    s: &mut Screen,
+    v: &View,
+    trigger: Option<&str>,
+    session: Option<(usize, &str)>,
+) {
     let (w, h) = (s.w, s.h);
+    let start = session.map_or(1, |(x, _)| x);
     if let Some(p) = &v.player {
-        let end = if v.tab == Tab::Scope {
+        let commands = if session.is_some() { w - 12 } else { w - 27 };
+        let (x, end) = if session.is_some() {
+            channel_target(s, v, start);
+            (start + 9, commands - 1)
+        } else if v.tab == Tab::Scope {
             channel_target(s, v, w - 36);
-            w - 38
+            (1, w - 38)
         } else {
-            w - 29
+            (1, w - 29)
         };
-        s.text(1, h - 1, VIOLET, &replay_label(p, end - 1));
-        if v.palette.is_some() {
+        let label = replay_label(p, end.saturating_sub(x));
+        s.text(x, h - 1, VIOLET, &label);
+        if v.palette.is_some() && session.is_none() {
             s.text(w - 25, h - 1, DIM, "Esc Close   Ctrl-C Quit");
-        } else {
-            s.button(w - 27, h - 1, TEXT, ": Commands", Action::Commands);
-            s.text(w - 15, h - 1, DIM, "? Help  q Quit");
+        } else if v.palette.is_none() && !v.confirming {
+            s.button(commands, h - 1, TEXT, ": Commands", Action::Commands);
+            if session.is_none() {
+                s.text(w - 15, h - 1, DIM, "? Help  q Quit");
+            }
         }
         return;
     }
-    if v.library.failure.is_some() && (v.edit.is_some() || v.palette.is_some()) {
-        s.text(
-            1,
-            h - 1,
-            library::RED,
-            "Recording error. See Recordings   Esc Close   Ctrl-C Quit",
-        );
-        return;
+
+    // Reserve selection, shown settings and the exact Commands hit region first.
+    // Space and Help repeat controls available elsewhere and can yield their space.
+    let modal = v.edit.is_some() || v.palette.is_some() || v.confirming;
+    let details = trigger.is_some()
+        || v.notice.is_some()
+        || v.preference_error.is_some()
+        || v.setting.is_some()
+        || v.library.failure.is_some();
+    let mut x = start;
+    if session.is_none() && !modal && !details {
+        let action = if v.held { "Resume" } else { "Freeze" };
+        s.button(x, h - 1, TEXT, &format!("Space {action}"), Action::Hold);
+        x = 16;
     }
-    if v.palette.is_some() {
-        s.text(
-            1,
-            h - 1,
-            DIM,
-            "Type to search   Backspace Delete   Esc Close   Ctrl-C Quit",
-        );
-        return;
+    if v.tab != Tab::Recordings {
+        channel_target(s, v, x);
+        x += 9;
     }
-    if let Some(edit) = &v.edit {
-        s.text(
-            1,
-            h - 1,
-            VIOLET,
-            if decimal(edit).is_some() {
-                "Enter Apply   Esc Cancel   Level clamps to ±10 V"
+    let mut end = w - 1;
+    if !modal {
+        let help = session.is_none()
+            && !details
+            && (!v.library.recording() || v.tab == Tab::Recordings || w >= 96);
+        let commands = if help { w - 28 } else { w - 12 };
+        s.button(commands, h - 1, TEXT, ": Commands", Action::Commands);
+        if help {
+            s.text(w - 15, h - 1, DIM, "? Help  q Quit");
+        }
+        end = commands;
+    }
+    let mut row = Footer {
+        screen: s,
+        next: x,
+        end,
+    };
+    if let Some(label) = trigger {
+        row.push(TEXT, label);
+    }
+    if let Some(message) = v.notice {
+        row.detail(
+            TRACE[0],
+            message,
+            if message == "Rate draft cancelled" {
+                "Rate cancelled"
             } else {
-                "Enter a decimal voltage   Backspace Delete   Esc Cancel"
+                message
             },
         );
-        return;
     }
-    if let Some(label) = trigger
-        && !v.library.recording()
+    footer_details(
+        &mut row,
+        v,
+        session.map(|(_, accepted)| accepted),
+        modal,
+        details,
+    );
+}
+
+fn footer_details(
+    row: &mut Footer<'_>,
+    v: &View,
+    accepted: Option<&str>,
+    modal: bool,
+    details: bool,
+) {
+    if let Some(edit) = &v.edit
         && v.library.failure.is_none()
-        && v.notice.is_none()
     {
-        channel_target(s, v, 1);
-        s.text(10, h - 1, TEXT, label);
-        s.button(w - 12, h - 1, TEXT, ": Commands", Action::Commands);
-        return;
+        if decimal(edit).is_some() {
+            row.detail(
+                VIOLET,
+                "Enter Apply   Esc Cancel   Level clamps to ±10 V",
+                "Enter Apply   Esc Cancel",
+            );
+        } else {
+            row.detail(
+                VIOLET,
+                "Enter a decimal voltage   Backspace Delete   Esc Cancel",
+                "Enter a decimal   Esc Cancel",
+            );
+        }
     }
-    let action = if v.held { "Resume" } else { "Freeze" };
-    s.button(1, h - 1, TEXT, &format!("Space {action}"), Action::Hold);
     if let Some(failure) = &v.library.failure {
         let message = match failure.code {
             "recording_exists" => "File exists. R retries a new name.",
@@ -529,44 +571,90 @@ fn footer(s: &mut Screen, v: &View, trigger: Option<&str>) {
             "recording_incomplete" => "No recording. See Recordings",
             _ => "Recording error. See Recordings",
         };
-        s.text(15, h - 1, library::RED, message);
-    } else if let Some((capture, _)) = &v.library.active {
-        s.text(15, h - 1, library::RED, &capture.path);
-    } else if v.tab == Tab::Recordings {
-        s.text(16, h - 1, TEXT, "↑↓ Select  Enter Replay  R Record");
-    } else if v.tab == Tab::Scope && v.cursors.visible {
-        channel_target(s, v, 16);
-        s.text(25, h - 1, TEXT, "Tab A/B  Shift ←→  Esc Hide");
-    } else if v.tab == Tab::Scope && v.adjustable() && v.focus == super::view::Focus::Trigger {
-        channel_target(s, v, 16);
-        s.text(25, h - 1, TEXT, "[] Level  e Edit  ←→ Zero");
-        if w >= 108 {
-            s.text(53, h - 1, DIM, "g Mode   s Source   t Edge");
-        }
-    } else {
-        channel_target(s, v, 16);
-        if v.indexed() {
-            s.text(
-                25,
-                h - 1,
-                TEXT,
-                if v.tab == Tab::Spectrum {
-                    "V View"
-                } else {
-                    "↑↓ Pos  =- Zoom  C Cursors"
-                },
-            );
-        } else if v.tab == Tab::Spectrum {
-            s.text(25, h - 1, TEXT, "=− Span   V View   f Rate");
-        } else {
-            s.text(25, h - 1, TEXT, "↑↓ Pos  =- Time  +_ V/div");
-            if w >= 108 {
-                s.text(54, h - 1, VIOLET, "C Cursors  [ ] Level")
-            }
+        row.detail(library::RED, message, "Recording error");
+        if v.edit.is_some() {
+            row.push(VIOLET, "Esc Cancel");
         }
     }
-    s.button(w - 28, h - 1, TEXT, ": Commands", Action::Commands);
-    s.text(w - 15, h - 1, DIM, "? Help  q Quit");
+    if v.palette.is_some() {
+        row.detail(
+            DIM,
+            "Type to search   Backspace Delete   Esc Close   Ctrl-C Quit",
+            "Type to search   Esc Close",
+        );
+    }
+    if modal {
+        return;
+    }
+    if let Some(message) = v.preference_error {
+        row.detail(
+            TRACE[0],
+            message,
+            message.split(" · ").next().unwrap_or(message),
+        );
+    }
+    if let Some(index) = v.setting.filter(|_| v.tab == Tab::Scope) {
+        if index == 1 {
+            let panel = v.border_target.checked_sub(1).map_or_else(
+                || "All".into(),
+                |i| format!("{:?}", super::style::PANELS[i]),
+            );
+            row.detail(
+                TRACE[0],
+                &format!("b Panel: {panel}   Enter Cycle   Esc Close"),
+                &format!("b Panel: {panel}"),
+            );
+        } else {
+            row.detail(
+                TRACE[0],
+                "↑↓ Select   Enter Cycle   ←→ Tint   Esc Close",
+                "Enter Cycle  Esc Close",
+            );
+        }
+    }
+    if let Some((capture, _)) = &v.library.active {
+        row.detail(
+            library::RED,
+            &capture.path,
+            &format!("Capture {:02}", capture.number),
+        );
+    } else if let Some(accepted) = accepted {
+        row.push(TEXT, accepted);
+    } else if !details {
+        shortcuts(row, v);
+    }
+}
+
+fn shortcuts(row: &mut Footer<'_>, v: &View) {
+    let w = row.screen.w;
+    if v.tab == Tab::Recordings {
+        row.push(TEXT, "↑↓ Select  Enter Replay  R Record");
+    } else if v.tab == Tab::Scope && v.cursors.visible {
+        row.push(TEXT, "Tab A/B  Shift ←→  Esc Hide");
+    } else if v.tab == Tab::Scope && v.adjustable() && v.focus == super::view::Focus::Trigger {
+        row.push(TEXT, "[] Level  e Edit  ←→ Zero");
+        if w >= 108 {
+            row.next = 53;
+            row.push(DIM, "g Mode   s Source   t Edge");
+        }
+    } else if v.indexed() {
+        row.push(
+            TEXT,
+            if v.tab == Tab::Spectrum {
+                "V View"
+            } else {
+                "↑↓ Pos  =- Zoom  C Cursors"
+            },
+        );
+    } else if v.tab == Tab::Spectrum {
+        row.push(TEXT, "=− Span   V View   f Rate");
+    } else {
+        row.push(TEXT, "↑↓ Pos  =- Time  +_ V/div");
+        if w >= 108 {
+            row.next = 54;
+            row.push(VIOLET, "C Cursors  [ ] Level");
+        }
+    }
 }
 
 fn selectors(v: &View) -> [(&'static str, String, Action); 3] {
