@@ -510,8 +510,9 @@ impl View {
         self.detector.arm_single();
     }
     pub fn pending(&self) -> bool {
-        self.snapshot()
-            .is_some_and(|s| s.settings != self.settings || s.config != self.config)
+        self.snapshot().is_some_and(|s| {
+            s.settings != self.settings || (!s.indexed() && s.config != self.config)
+        })
     }
     pub fn deliver(&mut self, delivery: Delivery) -> Result<(), Failure> {
         if self.held {

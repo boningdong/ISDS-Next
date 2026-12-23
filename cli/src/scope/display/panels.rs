@@ -687,7 +687,16 @@ fn channel(s: &mut Screen, v: &View, i: usize, rect: [usize; 4], measure: bool) 
     .enumerate()
     {
         if j == 0 && v.raw(i) {
-            s.text(a, first, ink, "Fixed ADC");
+            s.text(
+                a,
+                first,
+                ink,
+                if v.player.is_some() {
+                    "Fixed ADC: no V"
+                } else {
+                    "Fixed ADC"
+                },
+            );
             continue;
         }
         if stacked {

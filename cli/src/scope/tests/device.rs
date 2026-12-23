@@ -149,9 +149,31 @@ fn probe_changes_recompute_held_data_without_retrigger_and_raw_fallback_clears_e
     v.accept(raw(Default::default()).into_frame(9, 3).unwrap())
         .unwrap();
     assert!(v.indexed() && v.edit.is_none() && v.spectra().is_none());
+    assert!(!v.pending());
     assert!(!v.adjustable());
     v.accept(square(4, 50)).unwrap();
     assert!(v.estimated() && v.snapshot().unwrap().event.is_some());
+}
+
+#[test]
+fn raw_to_estimates_raises_rail_warning_and_no_crossing_survives_between_frames() {
+    let mut v = device_view();
+    v.config.level_v = 1.;
+    for (number, code) in [(1, 0), (2, 255)] {
+        let mut source = raw(Default::default());
+        source.adc_codes.fill(code);
+        source.scales = Some(
+            [isds_acquisition::VoltageScale {
+                step_v: 0.05,
+                at_zero_v: -5.,
+            }; 2],
+        );
+        v.accept(source.into_frame(9, number).unwrap()).unwrap();
+        let shown = v.snapshot().unwrap();
+        assert!(shown.event.is_none() && shown.first.is_none());
+        assert!(shown.readings[0].as_ref().unwrap().quality.rail_hit);
+        assert!(text(&display::render(&v, (80, 24), None)).contains("Rail"));
+    }
 }
 
 fn show(v: &View, size: (u16, u16)) -> String {
