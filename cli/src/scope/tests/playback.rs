@@ -56,6 +56,35 @@ fn type_keys(v: &mut View, keys: &str) {
 }
 
 #[test]
+fn attached_replay_names_the_clip_with_channel_and_reclaim() {
+    use isds_session::{Role, attach_shared, fixture as sessions};
+    if !shared::isolated("playback::attached_replay_names_the_clip_with_channel_and_reclaim") {
+        return;
+    }
+    let (host, mut client) =
+        sessions::simulated(SETTINGS, CHANNELS, |id| Box::new(Simulator::new(id))).unwrap();
+    let mut ai = attach_shared(Origin::Simulator, Role::Ai).unwrap();
+    let state = ai.inspect().unwrap();
+    ai.claim(&state).unwrap();
+    let mut v = View::default();
+    v.update_session(client.inspect().unwrap());
+    let _clip = clip(&mut v);
+    type_keys(&mut v, "2");
+    for size in [(80, 24), (120, 40), (108, 24), (80, 25)] {
+        let s = display::render(&v, size, None);
+        let rows = text(&s);
+        let footer = &rows.chars().skip((s.h - 1) * s.w).collect::<String>();
+        for label in ["Capture 42", "1/4", "Paused", "1 2 CH2"] {
+            assert!(footer.contains(label), "{size:?} {label}: {footer}");
+        }
+        for label in ["Attached", "AI #", "Reclaim", "Shown simulated:77:1"] {
+            assert!(rows.contains(label), "{size:?} {label}");
+        }
+    }
+    host.unwrap().shutdown().unwrap();
+}
+
+#[test]
 fn replay_origin_cursors_and_frame_seek_have_distinct_targets() {
     let mut v = View::default();
     v.accept(fixture()).unwrap();

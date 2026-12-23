@@ -327,6 +327,77 @@ fn trigger_editor_survives_settings_and_resize() {
 }
 
 #[test]
+fn selected_channel_remains_visible_with_reclaim_after_resize() {
+    use crossterm::event::{Event, MouseButton, MouseEventKind};
+    if !isolated("shared::selected_channel_remains_visible_with_reclaim_after_resize") {
+        return;
+    }
+    let (host, client) =
+        sessions::simulated(SETTINGS, CHANNELS, |id| Box::new(Simulator::new(id))).unwrap();
+    let mut live = session::Live::new(client);
+    let mut ai = attach_shared(Origin::Simulator, Role::Ai).unwrap();
+    let basis = ai.inspect().unwrap();
+    ai.claim(&basis).unwrap();
+    let mut v = View::default();
+    v.owner = host.is_some();
+    live.refresh(&mut v).unwrap();
+    v.accept(fixture()).unwrap();
+    key(&mut v, KeyCode::Char(' '));
+    let mut ui = Interaction::default();
+    for size in [(80, 24), (120, 30), (108, 24), (107, 25)] {
+        ui.painted_size = Some(size);
+        ui.input.event(&mut v, Event::Resize(size.0, size.1));
+        let first = display::render(&v, size, None);
+        assert!(text(&first).contains("1 2 CH1"));
+        key(&mut v, KeyCode::Char('2'));
+        let second = display::render(&v, size, None);
+        assert_ne!(first.buffer, second.buffer);
+        let rows = text(&second);
+        for label in ["Owner", "AI #", "Reclaim", "1 2 CH2", "Shown simulated:"] {
+            assert!(rows.contains(label), "{size:?} {label}");
+        }
+        assert!(!rows.contains("1 2 CH1"));
+        let click = |s: &Screen, action, symbol: &str| {
+            let p = s
+                .buffer
+                .area
+                .positions()
+                .find(|p| {
+                    s.buffer[*p].symbol() == symbol
+                        && s.targets.at(p.x.into(), p.y.into()) == Some(action)
+                })
+                .unwrap();
+            layouts::mouse(
+                MouseEventKind::Down(MouseButton::Left),
+                p.x.into(),
+                p.y.into(),
+            )
+        };
+        let title = click(&second, input::Action::Target(0), "C");
+        ui.input.targets = second.targets;
+        ui.input.event(&mut v, title);
+        let selected = display::render(&v, size, None);
+        assert!(text(&selected).contains("1 2 CH1"));
+        let plus = click(&selected, input::Action::Scale(1, 1), "+");
+        ui.input.targets = selected.targets;
+        ui.input.event(&mut v, plus);
+        assert!(text(&display::render(&v, size, None)).contains("1 2 CH2"));
+        assert_eq!((v.lanes[0].volts(), v.lanes[1].volts()), (1., 2.));
+        key(&mut v, KeyCode::Char('_'));
+        key(&mut v, KeyCode::Char('1'));
+        if size == (107, 25) {
+            let frame = display::render(&v, size, None);
+            let reclaim = click(&frame, input::Action::Reclaim, "R");
+            ui.input.targets = frame.targets;
+            ui.handle(reclaim, Some(&mut live), &mut v, &RUNNING)
+                .unwrap();
+            assert!(text(&display::render(&v, size, None)).contains("Operator"));
+        }
+    }
+    host.unwrap().shutdown().unwrap();
+}
+
+#[test]
 fn compact_session_preserves_full_id_when_settings_change() {
     if !isolated("shared::compact_session_preserves_full_id_when_settings_change") {
         return;

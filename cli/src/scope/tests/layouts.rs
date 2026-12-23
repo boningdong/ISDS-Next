@@ -49,7 +49,7 @@ fn minimum_scale_fits_between_both_strip_buttons_without_becoming_clickable() {
                 let mut input = Input::default();
                 input.event(&mut v, Event::Resize(width, 24));
                 let spectrum = display::render(&v, (width, 24), None);
-                assert!(text(&spectrum).contains("CH2") && v.target == 1);
+                assert!(text(&spectrum).contains("1 2 CH2"));
                 key(&mut v, KeyCode::Char('v'));
                 key(&mut v, KeyCode::Char('v'));
                 let s = display::render(&v, (width, 24), None);
@@ -121,7 +121,7 @@ fn layout_changes_preserve_history_pending_controls_and_sample_selection() {
                     "History 31/32",
                     "Pending",
                     "Shown:",
-                    "CH2",
+                    "1 2 CH2",
                     "B  Δt",
                     "3.30 V",
                     "2.01 V",

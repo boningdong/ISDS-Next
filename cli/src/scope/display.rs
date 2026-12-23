@@ -428,28 +428,47 @@ pub(super) fn context(s: &mut Screen, v: &View, x: usize, y: usize) {
         &format!("Before: {:?} · {within}", m.preceding),
     );
 }
+pub(super) fn channel_target(s: &mut Screen, v: &View, x: usize) {
+    s.text(
+        x,
+        s.h - 1,
+        TRACE[v.target],
+        ["1 2 CH1", "1 2 CH2"][v.target],
+    );
+}
+
+pub(super) fn replay_label(p: &super::playback::Player, width: usize) -> String {
+    let t = &p.transport;
+    let position = if p.error.is_some() {
+        "Failed".into()
+    } else if t.shown == 0 {
+        "Checking".into()
+    } else {
+        format!(
+            "{}/{} {}",
+            t.shown,
+            t.total,
+            if t.playing() { "Playing" } else { "Paused" }
+        )
+    };
+    let name: String = p
+        .name
+        .chars()
+        .take(width.saturating_sub(position.len() + 2))
+        .collect();
+    format!("{name}  {position}")
+}
+
 fn footer(s: &mut Screen, v: &View) {
     let (w, h) = (s.w, s.h);
     if let Some(p) = &v.player {
-        let t = &p.transport;
-        let position = if p.error.is_some() {
-            "Failed".into()
-        } else if t.shown == 0 {
-            "Checking".into()
+        let end = if v.tab == Tab::Scope {
+            channel_target(s, v, w - 36);
+            w - 38
         } else {
-            format!(
-                "{}/{} {}",
-                t.shown,
-                t.total,
-                if t.playing() { "Playing" } else { "Paused" }
-            )
+            w - 29
         };
-        let name: String = p
-            .name
-            .chars()
-            .take((w - 32).saturating_sub(position.len()))
-            .collect();
-        s.text(1, h - 1, VIOLET, &format!("{name}  {position}"));
+        s.text(1, h - 1, VIOLET, &replay_label(p, end - 1));
         if v.palette.is_some() {
             s.text(w - 25, h - 1, DIM, "Esc Close   Ctrl-C Quit");
         } else {
@@ -506,19 +525,16 @@ fn footer(s: &mut Screen, v: &View) {
     } else if v.tab == Tab::Recordings {
         s.text(16, h - 1, TEXT, "↑↓ Select  Enter Replay  R Record");
     } else if v.tab == Tab::Scope && v.cursors.visible {
-        s.text(16, h - 1, TEXT, "Tab A/B   Shift ←→ Move   Esc Hide");
+        channel_target(s, v, 16);
+        s.text(25, h - 1, TEXT, "Tab A/B  Shift ←→  Esc Hide");
     } else if v.tab == Tab::Scope && v.adjustable() && v.focus == super::view::Focus::Trigger {
-        s.text(16, h - 1, TEXT, "[ ] Level   e Edit   ←→ Time zero");
+        channel_target(s, v, 16);
+        s.text(25, h - 1, TEXT, "[] Level  e Edit  ←→ Zero");
         if w >= 108 {
             s.text(53, h - 1, DIM, "g Mode   s Source   t Edge");
         }
     } else {
-        s.text(
-            16,
-            h - 1,
-            TRACE[v.target],
-            &format!("1 2 CH{}", v.target + 1),
-        );
+        channel_target(s, v, 16);
         if v.indexed() {
             s.text(
                 25,

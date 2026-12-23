@@ -61,6 +61,12 @@ pub fn draw(s: &mut Screen, v: &View, state: &Snapshot) {
         state.samples_per_channel,
         pending
     );
+    // The compact session row replaces the ordinary Scope footer. Reserve the
+    // keyboard target before placing optional shortcuts and transport details.
+    if compact && v.edit.is_none() && v.palette.is_none() {
+        super::display::channel_target(s, v, x);
+        x += 9;
+    }
     if compact && let Some(message) = v.notice {
         // A rejected rate draft can arrive while a different peer holds control.
         // Never erase the operator's route to reclaim that grant.
@@ -73,17 +79,11 @@ pub fn draw(s: &mut Screen, v: &View, state: &Snapshot) {
             || v.library.failure.is_some())
     {
         if let Some(p) = &v.player {
-            let t = &p.transport;
-            let state = if p.error.is_some() {
-                "Failed"
-            } else if t.shown == 0 {
-                "Checking"
-            } else if t.playing() {
-                "Playing"
-            } else {
-                "Paused"
-            };
-            s.text(x, row, VIOLET, &format!("{state} {}/{}", t.shown, t.total));
+            let label = super::display::replay_label(p, s.w - x);
+            s.text(x, row, VIOLET, &label);
+            if v.palette.is_none() && x + label.len() + 13 <= s.w {
+                s.button(s.w - 12, row, TEXT, ": Commands", Action::Commands);
+            }
         } else if v.library.failure.is_some() {
             s.text(x, row, RED, "Recording error · See Recordings");
         } else if v.palette.is_some() {
@@ -97,9 +97,6 @@ pub fn draw(s: &mut Screen, v: &View, state: &Snapshot) {
             s.text(x, row, VIOLET, hint);
         } else if let Some((capture, _)) = &v.library.active {
             s.text(x, row, RED, &capture.path);
-        }
-        if v.player.is_some() && v.palette.is_none() && s.w - x >= 52 {
-            s.button(s.w - 12, row, TEXT, ": Commands", Action::Commands);
         }
     } else {
         s.text(x, row, TEXT, &accepted);
