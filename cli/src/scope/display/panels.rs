@@ -610,7 +610,9 @@ fn scope(s: &mut Screen, v: &View) {
             focused(v, Focus::Plot),
         );
     }
-    if overlay {
+    // An overlay can cover the trigger field, including after a resize.
+    // Keep the user's expansion choice for when the modal edit finishes.
+    if overlay && v.edit.is_none() {
         settings.y = settings.bottom() - settings_height;
         settings.height = settings_height;
         s.targets.clear_area(settings);

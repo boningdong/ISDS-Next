@@ -245,6 +245,88 @@ fn record_across_settings_while_the_display_waits() {
 }
 
 #[test]
+fn trigger_editor_survives_settings_and_resize() {
+    if !isolated("shared::trigger_editor_survives_settings_and_resize") {
+        return;
+    }
+    let (host, mut client) =
+        sessions::simulated(SETTINGS, CHANNELS, |id| Box::new(Simulator::new(id))).unwrap();
+    let mut v = View::default();
+    v.owner = host.is_some();
+    v.update_session(client.inspect().unwrap());
+    v.accept(fixture()).unwrap();
+    key(&mut v, KeyCode::Char(' '));
+    let mut input = input::Input::default();
+    for layout in [
+        view::Layout::Top,
+        view::Layout::OnPlot,
+        view::Layout::Sidebar,
+    ] {
+        v.layout = layout;
+        for size in [
+            (80, 24),
+            (107, 25),
+            (108, 24),
+            (120, 30),
+            (120, 34),
+            (120, 40),
+        ] {
+            v.settings_open = Some(true);
+            let render = |v: &View| text(&display::render(v, size, None));
+            assert!(render(&v).contains("F10 Close"));
+            key(&mut v, KeyCode::Char('e'));
+            assert!(render(&v).contains('▏'), "{layout:?} {size:?}");
+            for draft in ["2", "2.", "2.6", "2.67"] {
+                key(&mut v, KeyCode::Char(draft.chars().last().unwrap()));
+                assert!(render(&v).contains(&format!("{draft}▏")));
+            }
+            for dims in [(120, 40), (80, 24), size] {
+                input.event(&mut v, crossterm::event::Event::Resize(dims.0, dims.1));
+                let frame = text(&display::render(&v, dims, None));
+                assert!(
+                    frame.contains("2.67▏") && frame.contains("Enter Apply"),
+                    "{layout:?} {dims:?}"
+                );
+            }
+            assert_eq!(v.config.level_v, 1.65);
+            key(&mut v, KeyCode::Enter);
+            assert!(!render(&v).contains('▏') && render(&v).contains("F10 Close"));
+            key(&mut v, KeyCode::F(10));
+            let s = display::render(&v, size, None);
+            let pos = s
+                .buffer
+                .area
+                .positions()
+                .find(|p| {
+                    s.buffer[*p].symbol() == "2"
+                        && s.targets.at(p.x.into(), p.y.into()) == Some(input::Action::Edit)
+                })
+                .unwrap();
+            assert!(text(&s).contains("2.67"));
+            input.targets = s.targets;
+            input.event(
+                &mut v,
+                layouts::mouse(
+                    crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                    pos.x.into(),
+                    pos.y.into(),
+                ),
+            );
+            assert!(render(&v).contains('▏'));
+            for ch in "3.14".chars() {
+                key(&mut v, KeyCode::Char(ch));
+            }
+            assert!(render(&v).contains("3.14▏"));
+            key(&mut v, KeyCode::Esc);
+            assert_eq!(v.config.level_v, 2.67);
+            assert!(render(&v).contains("2.67") && !render(&v).contains('▏'));
+            v.config.level_v = 1.65;
+        }
+    }
+    host.unwrap().shutdown().unwrap();
+}
+
+#[test]
 fn compact_session_preserves_full_id_when_settings_change() {
     if !isolated("shared::compact_session_preserves_full_id_when_settings_change") {
         return;

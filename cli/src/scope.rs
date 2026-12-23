@@ -240,6 +240,22 @@ fn event_loop(
         let Some(event) = console.wait(timeout).map_err(terminal::error)? else {
             continue;
         };
+        // A burst of keys may contain the entire edit between live paints.
+        // Flush the empty field before typing and the draft before applying,
+        // without advancing acquisition or the live refresh deadline.
+        if let Some(draft) = &view.edit
+            && !view.confirming
+            && let crossterm::event::Event::Key(key) = &event
+            && (draft.is_empty() || key.code == crossterm::event::KeyCode::Enter)
+        {
+            let size = console.size().map_err(terminal::error)?;
+            if dirty || ui.painted_size != Some(size) {
+                let mut preview = style.render(view, size, refresh.fps, Instant::now());
+                ui.input.targets = std::mem::take(&mut preview.targets);
+                console.draw(preview).map_err(terminal::error)?;
+                ui.painted_size = Some(size);
+            }
+        }
         dirty = true;
         if ui.handle(event, live.as_deref_mut(), view, stop)? {
             break;

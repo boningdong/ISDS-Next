@@ -118,6 +118,8 @@ Time Overview shows the whole capture when both traces fit; the shaded band foll
 
 Press F10 or click Settings to expand or collapse the panel on Scope.
 On short screens it can cover the lower controls until closed.
+While editing the trigger level, overlapping Settings collapse temporarily so the draft and caret stay visible through resize.
+Enter applies a valid draft and Esc cancels; both restore the previous expansion choice.
 Press `p` to open Settings with keyboard focus, ↑/↓ or Tab to select a row, Enter to change it and Esc to close.
 On Border, `b` selects the panel to change; on Tint, ←/→ adjusts strength.
 The following shortcuts also work with the panel closed.

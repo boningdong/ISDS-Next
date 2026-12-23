@@ -95,7 +95,7 @@ pub fn layout(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
                 let y = if s.w >= 108 {
                     s.h - 2
                 } else {
-                    if v.settings_open.unwrap_or(false) {
+                    if v.settings_open.unwrap_or(false) && v.edit.is_none() {
                         s.h - 6
                     } else {
                         s.h - 2
