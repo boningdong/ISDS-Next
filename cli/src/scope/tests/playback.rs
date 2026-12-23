@@ -78,6 +78,22 @@ fn replay_origin_cursors_and_frame_seek_have_distinct_targets() {
         assert_eq!(v.percent, limit);
     }
     type_keys(&mut v, "0");
+    for size in [(80, 24), (120, 30), (120, 40)] {
+        let screen = display::render(&v, size, None);
+        for (action, symbol) in [
+            (Action::Shift(-1), "←"),
+            (Action::Center, "%"),
+            (Action::Shift(1), "→"),
+        ] {
+            assert!(
+                screen.buffer.area.positions().any(|p| {
+                    screen.buffer[p].symbol() == symbol
+                        && screen.targets.at(p.x.into(), p.y.into()) == Some(action)
+                }),
+                "{size:?} {action:?}"
+            );
+        }
+    }
     let (_, row) = click(&mut v, &mut input, Action::Origin { left: 13, last: 72 });
     for (x, expected) in [(0, 0), (119, 100), (31, 31), (43, 51)] {
         input.event(&mut v, mouse(Drag(Left), x, row));

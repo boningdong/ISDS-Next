@@ -977,7 +977,7 @@ fn trigger(s: &mut Screen, v: &View, area: Rect, clearance: usize) {
         adjustment(s, v, controls, pre, false);
     } else if h == 4 {
         context(s, v, left, y + 1);
-        origin(s, v, x + w - 16, y);
+        origin(s, v, x + 24, y + 1);
     } else {
         origin(s, v, left, first);
         context(s, v, left, first + 1);
