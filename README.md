@@ -101,8 +101,8 @@ External SIGINT interrupts without an interactive prompt.
 
 Use a true-color terminal with a font or fallback supporting Braille dots, arrows and box drawing.
 Crossterm honors `NO_COLOR`; remove it from the environment to see the amber CH1 and cyan CH2 traces.
-Click A, B or C to choose a layout.
-A puts channel controls above the plot and measurements in a table below; B (default) groups controls with readings in a sidebar; C puts controls above and readings inside the plot.
+In Settings, click Top, Sidebar or On plot to choose a layout.
+Top puts channel controls above the plot and measurements in a table below; Sidebar (default) groups controls with readings on the right; On plot puts controls above and readings inside the plot.
 At 80–107 columns sidebar controls move below the plot.
 Click Overlay or Split to change the trace arrangement independently.
 Split gives each lane four vertical divisions; overlay shares eight divisions with independent channel scales and positions.
@@ -110,12 +110,43 @@ The overlay voltage labels follow the trigger source, identified on the right.
 Light dots mark a character cell containing both traces; their dot patterns are combined.
 Resize to at least 80 columns and 24 rows to leave the small-window prompt.
 The display uses at most 512 columns by 256 rows and inherits your terminal font size.
+At 28 rows the menu adds space for capture details; tall views add Status at 34 rows and expand Settings by default at 38.
+Wide Spectrum keeps Status even at 24 rows.
+Time Overview shows the whole capture when both traces fit; the shaded band follows the detail window.
+
+#### Settings and appearance
+
+Press F10 or click Settings to expand or collapse the panel on Scope.
+On short screens it can cover the lower controls until closed.
+Press `p` to open Settings with keyboard focus, ↑/↓ or Tab to select a row, Enter to change it and Esc to close.
+On Border, `b` selects the panel to change; on Tint, ←/→ adjusts strength.
+The following shortcuts also work with the panel closed.
+
+| Key       | Appearance control                                                        |
+| --------- | ------------------------------------------------------------------------- |
+| F3        | Cycle all outlines: Rounded, Square, Double. Clears panel overrides.       |
+| F5 or F4  | Cycle Slanted, Rounded and Square titles independently of the outlines.    |
+| F6        | Switch Nerd Font icons to Classic Unicode symbols or back.                 |
+| F8 / F9   | Cycle the trigger line and voltage marker independently.                   |
+| `i`       | Toggle channel tint, initially off. First use selects 3%.                  |
+| `,` / `.` | Decrease or increase tint from off through 1–20%.                         |
+| `n`       | Toggle the 180 ms tab and command transitions.                             |
+
+RX23 is the only theme.
+Click a panel corner to override its outline, or click the value beside a setting to change it.
+If glyphs are missing, press F6 for Classic and F5 twice from the Slanted default for Square titles.
+Set `NO_MOTION=1` to suppress animations regardless of the saved choice.
+Appearance changes replace `$HOME/.isds-appearance.json` atomically; layout, capture settings and session state stay separate.
+An unreadable or invalid file leaves the defaults in effect.
+If saving fails, the change still applies locally; check that HOME is absolute and writable, then change a setting to retry.
+
+#### Scope controls
 
 | Keys            | Action                                                        |
 | --------------- | ------------------------------------------------------------- |
 | `V`             | Cycle Scope, Spectrum and Recordings.                        |
 | `R`             | Start or stop recording both live channels to disk.          |
-| `1` / `2`       | Select the channel marked ▸ for position and voltage changes. |
+| `1` / `2`       | Select the channel for position and voltage changes.          |
 | `L` / `M`       | Cycle layouts A/B/C or toggle split and overlay.             |
 | `↑` / `↓`       | Move it in quarter divisions, up to two either way.           |
 | `=` / `-`       | Increase / decrease time per division for both traces.        |
@@ -164,11 +195,11 @@ If a write fails while searching, the query stays in the palette and commands ar
 Open Recordings for details or explicitly retry with `R` after closing search.
 
 Click the rate, mode, source or edge to cycle choices, and the minus/plus or arrow buttons to step values.
-Clicking a channel's controls leaves the keyboard target and trigger source alone.
-Drag the violet `T` vertically in the source lane, or click the level to enter up to eight decimal characters (rounded to hundredths and limited to ±10 V).
-An arrow replaces `T` outside the lane.
+Click a channel title or control to select its keyboard target while preserving the trigger source.
+Drag the violet voltage label or marker vertically in the source lane, or click the level to enter up to eight decimal characters (rounded to hundredths and limited to ±10 V).
+An arrow points to off-screen levels; dragging still works with the line hidden.
 Drag `▼` horizontally, or click the pre-trigger percentage to center it.
-Click Live/Frozen to toggle hold and Arm single to rearm.
+Click Live/Freeze to toggle hold and Arm to rearm Single.
 
 Mouse input depends on terminal mouse reporting and uses whole character cells.
 Native text selection may require a terminal-specific override.
