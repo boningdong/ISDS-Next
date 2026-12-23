@@ -61,24 +61,44 @@ pub fn draw(s: &mut Screen, v: &View, state: &Snapshot) {
         state.samples_per_channel,
         pending
     );
-    if compact
+    if compact && let Some(message) = v.notice {
+        // A rejected rate draft can arrive while a different peer holds control.
+        // Never erase the operator's route to reclaim that grant.
+        s.text(x, row, TRACE[0], message);
+    } else if compact
         && (v.palette.is_some()
             || v.edit.is_some()
             || v.player.is_some()
             || v.library.active.is_some()
             || v.library.failure.is_some())
     {
-        let mut footer = Screen::new((s.w as u16, 1));
-        super::display::footer(&mut footer, v);
-        let from = if v.player.is_some() || v.edit.is_some() || v.palette.is_some() {
-            1
-        } else {
-            15
-        };
-        let width = (s.w - x).min(s.w - from);
-        s.buffer.content[row * s.w + x..row * s.w + x + width]
-            .clone_from_slice(&footer.buffer.content[from..from + width]);
-        if v.player.is_some() && v.palette.is_none() {
+        if let Some(p) = &v.player {
+            let t = &p.transport;
+            let state = if p.error.is_some() {
+                "Failed"
+            } else if t.shown == 0 {
+                "Checking"
+            } else if t.playing() {
+                "Playing"
+            } else {
+                "Paused"
+            };
+            s.text(x, row, VIOLET, &format!("{state} {}/{}", t.shown, t.total));
+        } else if v.library.failure.is_some() {
+            s.text(x, row, RED, "Recording error · See Recordings");
+        } else if v.palette.is_some() {
+            s.text(x, row, DIM, "Type to search   Esc Close   Ctrl-C Quit");
+        } else if let Some(edit) = &v.edit {
+            let hint = if super::input::decimal(edit).is_some() {
+                "Enter Apply   Esc Cancel"
+            } else {
+                "Enter a decimal voltage   Esc Cancel"
+            };
+            s.text(x, row, VIOLET, hint);
+        } else if let Some((capture, _)) = &v.library.active {
+            s.text(x, row, RED, &capture.path);
+        }
+        if v.player.is_some() && v.palette.is_none() && s.w - x >= 52 {
             s.button(s.w - 12, row, TEXT, ": Commands", Action::Commands);
         }
     } else {
@@ -111,7 +131,7 @@ pub fn draw(s: &mut Screen, v: &View, state: &Snapshot) {
                 ),
             );
         }
-        if let Some(message) = v.notice {
+        if !compact && let Some(message) = v.notice {
             let start = s.w - message.len() - 1;
             if start > x + accepted.chars().count() {
                 s.text(start, row, TRACE[0], message);

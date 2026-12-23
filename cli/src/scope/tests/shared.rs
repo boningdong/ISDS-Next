@@ -67,6 +67,8 @@ fn frozen_draft_and_palette_do_not_survive_a_control_change() {
     assert_eq!(v.settings, SETTINGS);
     let locked = display::render(&v, (80, 24), None);
     assert!(text(&locked).contains("Rate locked · reopen Commands"));
+    assert!(text(&locked).contains("Reclaim"));
+    assert!((0..80).any(|x| locked.targets.at(x, 23) == Some(input::Action::Reclaim)));
     key(&mut v, KeyCode::Enter);
     assert!(v.palette.is_some());
     key(&mut v, KeyCode::Esc);

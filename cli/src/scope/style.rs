@@ -110,6 +110,7 @@ impl TriggerLine {
 const FADE: Duration = Duration::from_millis(180);
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Tint {
     intensity: u8,
     enabled: bool,
@@ -249,6 +250,7 @@ enum Outline {
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Outlines {
     base: Outline,
     overrides: Vec<(Section, Outline)>,

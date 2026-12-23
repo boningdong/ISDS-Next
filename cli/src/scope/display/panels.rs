@@ -49,7 +49,14 @@ pub(super) fn help(s: &mut Screen, v: &View) {
             "Scope",
             "L  Layout    M  Overlay / split    1 2  Select channel",
         ),
-        ("", "↑ ↓  Position    + _  Volts/div    = -  Time/div"),
+        (
+            "",
+            if v.indexed() {
+                "↑ ↓  Position    Fixed ADC scale    = -  Samples/div"
+            } else {
+                "↑ ↓  Position    + _  Volts/div    = -  Time/div"
+            },
+        ),
         (
             "",
             "← →  Move time zero    0  Center    Drag ▼ horizontally",
@@ -62,18 +69,37 @@ pub(super) fn help(s: &mut Screen, v: &View) {
             "Live",
             "Space  Freeze / resume    PgUp PgDn  Browse history",
         ),
-        ("", "f  Cycle sample rate    Frozen edits wait for resume"),
+        (
+            "",
+            if !v.adjustable() {
+                "Read-only sampling settings"
+            } else {
+                "f  Cycle sample rate    Frozen edits wait for resume"
+            },
+        ),
         (
             "Trigger",
-            "g  Mode    s  Source    t  Edge    a  Arm Single",
+            if !v.adjustable() {
+                "Trigger controls unavailable"
+            } else {
+                "g  Mode    s  Source    t  Edge    a  Arm Single"
+            },
         ),
         (
             "",
-            "[ ]  Level    e  Edit    Enter  Apply    Drag level vertically",
+            if !v.adjustable() {
+                ""
+            } else {
+                "[ ] Level   e Edit   Enter Apply   Drag level vertically"
+            },
         ),
         (
             "Spectrum",
-            "1 2  Select channel    = -  Span    f  Live sample rate",
+            if v.indexed() {
+                "FFT unavailable for indexed captures"
+            } else {
+                "1 2  Select channel    = -  Span    f  Live sample rate"
+            },
         ),
         (
             "Recordings",

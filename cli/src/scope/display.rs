@@ -101,8 +101,13 @@ pub fn layout(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
                         s.h - 2
                     }
                 };
-                if !framed && s.w < 108 {
-                    s.text(if y == s.h - 2 { 14 } else { 27 }, y, DIM, &label);
+                if !framed {
+                    let x = if y == s.h - 2 { 14 } else { 27 };
+                    if x + width + 14 <= s.w {
+                        s.text(x, y, DIM, &label);
+                    } else if let Some((_, shown)) = label.split_once("  Shown: ") {
+                        s.text(x, y, DIM, &format!("Shown: {shown}"));
+                    }
                 } else if !v.library.recording()
                     && v.library.failure.is_none()
                     && v.edit.is_none()
@@ -423,7 +428,7 @@ pub(super) fn context(s: &mut Screen, v: &View, x: usize, y: usize) {
         &format!("Before: {:?} · {within}", m.preceding),
     );
 }
-pub(super) fn footer(s: &mut Screen, v: &View) {
+fn footer(s: &mut Screen, v: &View) {
     let (w, h) = (s.w, s.h);
     if let Some(p) = &v.player {
         let t = &p.transport;

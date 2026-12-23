@@ -323,6 +323,12 @@ impl View {
             return;
         }
         self.focus_action(a);
+        if matches!(
+            a,
+            Action::NextView | Action::Tab(_) | Action::Layout(_) | Action::Open(_)
+        ) {
+            self.setting = None;
+        }
         match a {
             Action::Tint(step) => self.appearance.tint.adjust(step),
             Action::LabelShape => self.appearance.title_shape = self.appearance.title_shape.next(),
