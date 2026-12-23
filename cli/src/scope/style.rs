@@ -11,6 +11,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, BorderType, Widget},
 };
+use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
 pub const BORDER: Ink = 0x505b67;
@@ -22,7 +23,7 @@ pub const TRIGGER: Ink = 0xed9374;
 pub const LEVEL: Ink = 0xc7a2ff;
 const GUIDE: Ink = 0x987ac5;
 
-#[derive(Default, Clone, Copy)]
+#[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq)]
 pub enum LevelMarker {
     Slim,
     Tag,
@@ -80,10 +81,13 @@ impl LevelMarker {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq)]
 pub struct TriggerLine(usize);
 
 impl TriggerLine {
+    pub fn valid(self) -> bool {
+        self.0 < Self::STYLES.len()
+    }
     const STYLES: [(&str, &[char]); 6] = [
         ("Dash", &['─', '─', ' ']),
         ("Dots", &['·', ' ']),
@@ -105,6 +109,7 @@ impl TriggerLine {
 }
 const FADE: Duration = Duration::from_millis(180);
 
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub struct Tint {
     intensity: u8,
     enabled: bool,
@@ -120,6 +125,9 @@ impl Default for Tint {
 }
 
 impl Tint {
+    pub fn valid(&self) -> bool {
+        (1..=20).contains(&self.intensity)
+    }
     pub fn adjust(&mut self, step: i8) {
         if step == 0 {
             self.enabled = !self.enabled;
@@ -178,11 +186,12 @@ fn rx23(ink: Ink) -> Ink {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TitleShape {
     Rounded,
     Square,
     #[default]
+    #[serde(rename = "Slanted")]
     Parallelogram,
 }
 
@@ -212,7 +221,7 @@ impl TitleShape {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Section {
     Acquisition,
     Trigger,
@@ -231,7 +240,7 @@ pub enum Section {
     Recordings,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Eq)]
 enum Outline {
     #[default]
     Rounded,
@@ -239,16 +248,54 @@ enum Outline {
     Double,
 }
 
-#[derive(Clone, Default)]
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
 pub struct Outlines {
     base: Outline,
-    overrides: std::collections::BTreeMap<Section, Outline>,
+    overrides: Vec<(Section, Outline)>,
 }
 
+pub const PANELS: [Section; 17] = {
+    use Section::*;
+    [
+        Menu,
+        Status,
+        Acquisition,
+        Trigger,
+        Channel(0),
+        Channel(1),
+        TimeOverview,
+        Trace(0),
+        Trace(1),
+        Overlay,
+        Settings,
+        Spectrum,
+        SpectrumAcquisition,
+        SpectrumChannel,
+        SpectrumSettings,
+        SpectrumControls,
+        Recordings,
+    ]
+};
 impl Outlines {
+    pub fn valid(&self) -> bool {
+        self.overrides
+            .iter()
+            .enumerate()
+            .all(|(i, (key, outline))| {
+                PANELS.contains(key)
+                    && *outline != self.base
+                    && !self.overrides[..i].iter().any(|(k, _)| k == key)
+            })
+    }
+
     fn get(&self, section: Option<Section>) -> Outline {
         section
-            .and_then(|key| self.overrides.get(&key).copied())
+            .and_then(|key| {
+                self.overrides
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| *v)
+            })
             .unwrap_or(self.base)
     }
     pub fn cycle(&mut self, section: Option<Section>) {
@@ -258,10 +305,9 @@ impl Outlines {
             Outline::Double => Outline::Rounded,
         };
         if let Some(key) = section {
-            if next == self.base {
-                self.overrides.remove(&key);
-            } else {
-                self.overrides.insert(key, next);
+            self.overrides.retain(|(k, _)| *k != key);
+            if next != self.base {
+                self.overrides.push((key, next));
             }
         } else {
             self.base = next;
@@ -340,14 +386,22 @@ pub fn settings_panel(s: &mut Screen, v: &View, area: Rect) {
     let open = area.height > 1;
     let enabled = v.palette.is_none() && v.edit.is_none() && !v.confirming;
 
-    let line = format!("F8 {}", TriggerLine::STYLES[v.trigger_line.0].0);
+    let line = format!("F8 {}", TriggerLine::STYLES[v.appearance.trigger_line.0].0);
     let entries = [
         ("Theme", "RX23", Action::Theme),
-        ("Border", v.outlines.control().trim(), Action::Corners(None)),
-        ("Title", v.title_shape.control().trim(), Action::LabelShape),
+        (
+            "Border",
+            v.appearance.outlines.control().trim(),
+            Action::Corners(None),
+        ),
+        (
+            "Title",
+            v.appearance.title_shape.control().trim(),
+            Action::LabelShape,
+        ),
         (
             "Icons",
-            if v.nerd_icons {
+            if v.appearance.nerd_icons {
                 "F6 Nerd"
             } else {
                 "F6 Classic"
@@ -356,13 +410,13 @@ pub fn settings_panel(s: &mut Screen, v: &View, area: Rect) {
         ),
         (
             "Motion",
-            if v.motion { "On" } else { "Off" },
+            if v.appearance.motion { "On" } else { "Off" },
             Action::Motion,
         ),
         ("Line", &line, Action::TriggerLine),
         (
             "Marker",
-            v.level_marker.control().trim(),
+            v.appearance.level_marker.control().trim(),
             Action::LevelMarker,
         ),
         ("Tint", "", Action::Tint(0)),
@@ -381,10 +435,13 @@ pub fn settings_panel(s: &mut Screen, v: &View, area: Rect) {
             let col = x + 2 + (i / rows) * (w - 3) / columns;
             let row = y + 1 + i % rows;
             s.text(col, row, DIM, label);
+            if v.setting == Some(i) {
+                s.put(col - 1, row, TEXT, '▸');
+            }
             if action == Action::Theme {
                 s.text(col + 7, row, TEXT, value);
             } else if action == Action::Tint(0) {
-                v.tint.controls(s, col + 7, row);
+                v.appearance.tint.controls(s, col + 7, row);
             } else {
                 s.button(col + 7, row, TEXT, value, action);
             }
@@ -424,17 +481,22 @@ pub fn settings_panel(s: &mut Screen, v: &View, area: Rect) {
         s.text(x + 2, y, GENERAL, " Settings ");
     }
     s.button(
-        x + w - 16,
+        x + w - if open { 13 } else { 16 },
         y,
         GENERAL,
         if open {
-            " F10 Collapse "
+            " F10 Close "
         } else {
             " F10 Expand   "
         },
         Action::Settings(!open),
     );
-    s.targets.add(x + 2, y, 12, Action::Settings(!open));
+    s.targets.add(
+        x + 2,
+        y,
+        if open { 23 } else { 10 },
+        Action::Settings(!open),
+    );
     if !enabled {
         s.targets.clear_area(area);
     }
@@ -449,8 +511,11 @@ pub struct Style {
     commands_open: bool,
 }
 impl Style {
+    pub fn animating(&self) -> bool {
+        self.started.is_some() || self.commands_started.is_some()
+    }
     pub fn render(&mut self, v: &View, size: (u16, u16), fps: Option<f64>, now: Instant) -> Screen {
-        let motion = v.motion && !self.reduced_motion;
+        let motion = v.appearance.motion && !self.reduced_motion;
         if !motion {
             self.started = None;
             self.commands_started = None;

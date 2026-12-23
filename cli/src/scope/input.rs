@@ -324,14 +324,17 @@ impl View {
         }
         self.focus_action(a);
         match a {
-            Action::Tint(step) => self.tint.adjust(step),
-            Action::LabelShape => self.title_shape = self.title_shape.next(),
-            Action::Corners(section) => self.outlines.cycle(section),
-            Action::Icons => self.nerd_icons = !self.nerd_icons,
-            Action::Motion => self.motion = !self.motion,
-            Action::TriggerLine => self.trigger_line.cycle(),
-            Action::LevelMarker => self.level_marker.cycle(),
-            Action::Settings(open) => self.settings_open = Some(open),
+            Action::Tint(step) => self.appearance.tint.adjust(step),
+            Action::LabelShape => self.appearance.title_shape = self.appearance.title_shape.next(),
+            Action::Corners(section) => self.appearance.outlines.cycle(section),
+            Action::Icons => self.appearance.nerd_icons = !self.appearance.nerd_icons,
+            Action::Motion => self.appearance.motion = !self.appearance.motion,
+            Action::TriggerLine => self.appearance.trigger_line.cycle(),
+            Action::LevelMarker => self.appearance.level_marker.cycle(),
+            Action::Settings(open) => {
+                self.settings_open = Some(open);
+                self.setting = None;
+            }
             Action::Open(number) => self.open_saved(number),
             Action::SelectCapture(index) => self.library.selected = index,
             Action::Return => self.return_live(),
@@ -460,12 +463,23 @@ impl View {
             }
             return false;
         }
+        if self.setting.is_some()
+            && self.tab == ViewTab::Scope
+            && !self.help
+            && self.appearance_key(key.code)
+        {
+            return false;
+        }
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         let i = self.target;
         match key.code {
             Char('?') => self.help = !self.help,
             Esc if self.help => self.help = false,
             _ if self.help => {}
+            Char('p') if self.tab == ViewTab::Scope => {
+                self.settings_open = Some(true);
+                self.setting = Some(1);
+            }
             F(3) => self.apply(Action::Corners(None)),
             F(4 | 5) => self.apply(Action::LabelShape),
             F(6) => self.apply(Action::Icons),
@@ -558,5 +572,43 @@ impl View {
             _ => {}
         }
         false
+    }
+
+    fn appearance_key(&mut self, code: KeyCode) -> bool {
+        use KeyCode::*;
+        let Some(i) = self.setting else {
+            return false;
+        };
+        match code {
+            Esc => self.apply(Action::Settings(false)),
+            Up | BackTab => self.setting = Some(if i == 1 { 7 } else { i - 1 }),
+            Down | Tab => self.setting = Some(i % 7 + 1),
+            Char('b') if i == 1 => {
+                self.border_target = (self.border_target + 1) % (super::style::PANELS.len() + 1)
+            }
+            Enter | Left | Right => {
+                let panel = self
+                    .border_target
+                    .checked_sub(1)
+                    .map(|index| super::style::PANELS[index]);
+                let tint = match code {
+                    Left => -1,
+                    Right => 1,
+                    _ => 0,
+                };
+                let action = match i {
+                    1 => Action::Corners(panel),
+                    2 => Action::LabelShape,
+                    3 => Action::Icons,
+                    4 => Action::Motion,
+                    5 => Action::TriggerLine,
+                    6 => Action::LevelMarker,
+                    _ => Action::Tint(tint),
+                };
+                self.apply(action);
+            }
+            _ => return false,
+        }
+        true
     }
 }

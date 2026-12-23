@@ -179,7 +179,8 @@ pub(super) fn overview(s: &mut Screen, view: &View, area: Rect) {
     for (i, color) in TRACE.into_iter().enumerate() {
         let row = top + i;
         let mut raster = vec![0; cols];
-        let sample = |j: usize| match snap.samples(i) {
+        let samples = snap.samples(i);
+        let sample = |j: usize| match samples {
             Samples::Volts(v) => v[j],
             Samples::AdcCodes(v) => f64::from(v[j]),
         };
@@ -188,17 +189,17 @@ pub(super) fn overview(s: &mut Screen, view: &View, area: Rect) {
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
                 (a.min(v), b.max(v))
             });
-        let mut start = 0;
+        let mut segment = 0;
         for end in breaks(snap).iter().copied().chain([count]) {
-            let fractions = (start..end).map(|j| {
+            let fractions = (segment..end).map(|j| {
                 if hi == lo {
                     0.5
                 } else {
                     (hi - sample(j)) / (hi - lo)
                 }
             });
-            rasterize(&mut raster, fractions, start, &axis, cols);
-            start = end;
+            rasterize(&mut raster, fractions, segment, &axis, cols);
+            segment = end;
         }
         BrailleTrace {
             raster,
@@ -323,8 +324,8 @@ impl Area {
     }
     fn badge(s: &mut Screen, view: &View, i: usize, x: usize, y: usize, width: usize) {
         let ink = TRACE[i];
-        let inset = usize::from(view.title_shape.ends().is_some());
-        if let Some((left, right)) = view.title_shape.ends() {
+        let inset = usize::from(view.appearance.title_shape.ends().is_some());
+        if let Some((left, right)) = view.appearance.title_shape.ends() {
             s.put(x, y, ink, left);
             s.put(x + width - 1, y, ink, right);
         }
@@ -502,14 +503,15 @@ pub fn draw(s: &mut Screen, view: &View, snap: &Snapshot, area: &Area) {
             } else if level > last {
                 Some('↓')
             } else {
-                view.trigger_line.draw(s, left, row, cols);
+                view.appearance.trigger_line.draw(s, left, row, cols);
                 None
             };
             let drag = Action::Voltage {
                 top,
                 last: top + height - 1,
             };
-            view.level_marker
+            view.appearance
+                .level_marker
                 .draw(s, row, view.config.level_v, direction, drag);
         }
     }

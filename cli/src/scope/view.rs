@@ -201,14 +201,12 @@ pub enum Focus {
 }
 
 pub struct View {
-    pub title_shape: super::style::TitleShape,
-    pub outlines: super::style::Outlines,
-    pub nerd_icons: bool,
-    pub motion: bool,
-    pub trigger_line: super::style::TriggerLine,
-    pub level_marker: super::style::LevelMarker,
+    pub appearance: super::preferences::Appearance,
+    pub preference_error: Option<&'static str>,
+    pub setting: Option<usize>,
+    pub border_target: usize,
+
     pub settings_open: Option<bool>,
-    pub tint: super::style::Tint,
     pub focus: Focus,
     pub settings_expanded: bool,
 
@@ -252,15 +250,12 @@ impl View {
     pub fn new(rates: &[u32]) -> Self {
         Self {
             session: None,
-            title_shape: Default::default(),
-            outlines: Default::default(),
-            nerd_icons: true,
-            motion: true,
-            trigger_line: Default::default(),
-            level_marker: Default::default(),
+            appearance: Default::default(),
+            preference_error: None,
+            setting: None,
+            border_target: 0,
             settings_open: None,
             settings_expanded: false,
-            tint: Default::default(),
             focus: Focus::Channel(0),
             owner: false,
             notice: None,

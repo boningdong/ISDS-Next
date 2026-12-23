@@ -44,7 +44,8 @@ def resize(child, slave, rows, cols):
 def check_key(master, slave, child, output, key):
     resize(child, slave, 80, 250)
     # Stop draining the large repaint while queuing the second resize and key.
-    read_until(master, output, b"\x1b[2J")
+    # Ratatui clears the fixed viewport from its top-left cell.
+    read_until(master, output, b"\x1b[J")
     resize(child, slave, 16, 60)
     # Let the signal handler queue the resize first while the terminal is
     # still backpressuring the large paint. Both inputs must survive.
@@ -91,6 +92,9 @@ def trial(binary, master, slave, key):
                         output.extend(os.read(master, 65536))
                 if child.returncode:
                     raise RuntimeError(child.stderr.read().decode())
+        except TimeoutError:
+            print(repr(output[-500:]))
+            raise
         finally:
             if child.poll() is None:
                 child.kill()

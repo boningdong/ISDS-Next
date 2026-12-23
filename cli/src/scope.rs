@@ -5,6 +5,7 @@ mod library;
 mod palette;
 mod playback;
 mod plot;
+mod preferences;
 mod recording;
 mod session;
 mod spectrum;
@@ -142,22 +143,38 @@ struct Interaction {
 }
 
 fn interact(
+    live: Option<&mut session::Live>,
+    console: &mut impl Console,
+    stop: &'static AtomicBool,
+    view: &mut View,
+) -> Result<(), Failure> {
+    let mut preferences = preferences::Store::open(view);
+    let result = event_loop(live, console, stop, view, &mut preferences);
+    preferences.update(view, true);
+    result
+}
+
+fn event_loop(
     mut live: Option<&mut session::Live>,
     console: &mut impl Console,
     stop: &'static AtomicBool,
     view: &mut View,
+    preferences: &mut preferences::Store,
 ) -> Result<(), Failure> {
     let mut ui = Interaction::default();
     let mut style = style::Style::default();
     style.reduced_motion = std::env::var_os("NO_MOTION").is_some_and(|v| !v.is_empty());
     let mut next = Instant::now();
     let mut refresh = Refresh::new(next);
+    let mut dirty = true;
+    let mut painted_state = None;
     while !stop.load(Ordering::Relaxed) {
         let busy = view.advance_playback()?;
         let now = Instant::now();
         if now >= next {
             // Publish writer completion only with the next paint. Until then
             // Stop still targets the old worker and Reclaim keeps its grant.
+            dirty |= view.library.recording();
             view.library.check();
             if let Some(session) = live.as_deref_mut() {
                 session.refresh(view)?;
@@ -166,6 +183,7 @@ fn interact(
             if ui.painted_size != Some(size) {
                 ui.input = input::Input::default();
                 ui.painted_size = Some(size);
+                dirty = true;
             }
             if !cells::usable(size) {
                 view.shrink();
@@ -173,6 +191,29 @@ fn interact(
                 library::clamp_scroll(&mut view.library, size);
             }
             view.settings_expanded = size.1 >= 38;
+            preferences.update(view, false);
+            // Continue polling the owner even when a frozen display needs no paint.
+            let state = (
+                view.session
+                    .as_ref()
+                    .map(|s| (s.epoch, s.revision, s.latest_revision, s.pending)),
+                view.player
+                    .as_ref()
+                    .map(|p| (p.transport.shown, p.transport.playing(), p.error.is_some())),
+                view.preference_error,
+                view.notice,
+                view.snapshot().map(|a| a.frame.metadata().id),
+            );
+            if !dirty
+                && (view.held || view.player.is_some())
+                && !style.animating()
+                && painted_state == Some(state)
+            {
+                next = Instant::now() + PERIOD;
+                continue;
+            }
+            painted_state = Some(state);
+            dirty = false;
             let mut screen = style.render(view, size, refresh.fps, now);
             let painting = screen.usable()
                 && view.player.is_none()
@@ -199,6 +240,7 @@ fn interact(
         let Some(event) = console.wait(timeout).map_err(terminal::error)? else {
             continue;
         };
+        dirty = true;
         if ui.handle(event, live.as_deref_mut(), view, stop)? {
             break;
         }

@@ -10,6 +10,7 @@ mod palette;
 mod playback;
 mod pty;
 mod recordings;
+mod rx23;
 mod shared;
 mod tabs;
 mod transitions;

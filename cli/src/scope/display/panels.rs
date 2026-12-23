@@ -87,7 +87,7 @@ pub(super) fn help(s: &mut Screen, v: &View) {
         ("", "Drag the Scope timeline to seek"),
         (
             "Appearance",
-            "F3 Border  F5 Title  F6 Icons  F10 Settings  n Motion",
+            "p Settings   F3 Border   F5 Title   F6 Icons   n Motion",
         ),
         (
             "",
@@ -612,7 +612,7 @@ fn channel(s: &mut Screen, v: &View, i: usize, rect: [usize; 4], measure: bool) 
     let [x, y, w, h] = rect;
     let ink = TRACE[i];
     let lane = &v.lanes[i];
-    let surface = v.tint.surface(i);
+    let surface = v.appearance.tint.surface(i);
     for row in y..y + h {
         s.fill(x, row, w, surface);
     }

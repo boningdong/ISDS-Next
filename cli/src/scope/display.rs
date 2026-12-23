@@ -22,9 +22,9 @@ fn source(v: &View) -> &'static str {
 }
 pub fn layout(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
     let mut s = Screen::new(size);
-    s.title_shape = v.title_shape;
-    s.outlines = v.outlines.clone();
-    s.nerd_icons = v.nerd_icons;
+    s.title_shape = v.appearance.title_shape;
+    s.outlines = v.appearance.outlines.clone();
+    s.nerd_icons = v.appearance.nerd_icons;
     let scope_view = s.usable() && v.tab == Tab::Scope && !v.help;
     let framed = s.usable() && !v.help && s.h >= 26;
     let tab_row = if framed {
@@ -115,6 +115,41 @@ pub fn layout(v: &View, size: (u16, u16), fps: Option<f64>) -> Screen {
             } else {
                 s.text(s.w - 2 - width, row, DIM, &label);
             }
+        }
+    }
+    if s.usable()
+        && !v.confirming
+        && v.palette.is_none()
+        && v.edit.is_none()
+        && !v.help
+        && v.notice.is_none()
+        && v.library.failure.is_none()
+    {
+        let hint = v.setting.filter(|_| scope_view).map(|index| {
+            if index == 1 {
+                let panel = v.border_target.checked_sub(1).map_or_else(
+                    || "All".into(),
+                    |i| format!("{:?}", super::style::PANELS[i]),
+                );
+                format!("b Panel: {panel}   Enter Cycle   Esc Close")
+            } else {
+                "↑↓ Select   Enter Cycle   ←→ Tint   Esc Close".to_owned()
+            }
+        });
+        if let Some(message) = v.preference_error.or(hint.as_deref()) {
+            let y = if v.session.is_some() && s.h < 26 && scope_view {
+                s.h - 2
+            } else {
+                s.h - 1
+            };
+            let (x, n) = if y == s.h - 2 {
+                (2, s.w - 19)
+            } else {
+                (1, s.w - 2)
+            };
+            s.targets
+                .clear_area(ratatui::layout::Rect::new(x as u16, y as u16, n as u16, 1));
+            s.text(x, y, TRACE[0], &format!("{message:<n$}"));
         }
     }
     s
