@@ -169,6 +169,10 @@ If saving fails, the change still applies locally; check that HOME is absolute a
 | Ctrl-G          | Reclaim settings control from the displayed AI peer.          |
 | `q` or Ctrl-C   | Request quit; live owners confirm with Y or cancel with Esc.  |
 
+Space, `g` and `a` act once per key press when the terminal identifies repeat events.
+Terminals that send repeated presses without identifying them cannot distinguish a held key from separate presses.
+In Status, `Freeze` means the display is held; the footer shows the available action (`Space Resume` while held).
+
 Click a tab in the header, press `V`, or run Next view from Commands.
 Spectrum shares the selected channel (`1`/`2`), sample rate (`f`), freeze and history with Scope.
 Click the channel or span buttons, or use `=` / `-` in Spectrum to increase or decrease the span through 10, 25 (default) and 50 kHz.

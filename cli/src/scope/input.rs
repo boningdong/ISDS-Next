@@ -514,7 +514,7 @@ impl View {
                     Action::Record
                 })
             }
-            Char(' ') => self.apply(Action::Hold),
+            Char(' ') if key.kind == KeyEventKind::Press => self.apply(Action::Hold),
             _ if self.tab == ViewTab::Recordings => match key.code {
                 PageDown | Down => {
                     self.library.selected =
@@ -572,7 +572,7 @@ impl View {
                     Action::Time(d)
                 })
             }
-            Char('g') => self.apply(Action::Mode),
+            Char('g') if key.kind == KeyEventKind::Press => self.apply(Action::Mode),
             Char('x') if self.estimated() => self.apply(Action::Probe(i)),
             Char('s') => self.apply(Action::Source),
             Char('t' | 'T') => self.apply(Action::Edge),
@@ -582,7 +582,7 @@ impl View {
             Left => self.apply(Action::Shift(-1)),
             Right => self.apply(Action::Shift(1)),
             Char('0') => self.apply(Action::Center),
-            Char('a') => self.apply(Action::Arm),
+            Char('a') if key.kind == KeyEventKind::Press => self.apply(Action::Arm),
             _ => {}
         }
         false

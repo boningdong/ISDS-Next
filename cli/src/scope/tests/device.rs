@@ -52,6 +52,59 @@ fn square(n: u64, phase: usize) -> Frame {
 }
 
 #[test]
+fn repeating_a_trigger_shortcut_cannot_advance_to_single_or_rearm_it() {
+    use crossterm::event::KeyEventKind::{Press, Release, Repeat};
+    use isds_acquisition::trigger::Mode;
+
+    let mut v = device_view();
+    let mut input = Input::default();
+    let mut send = |v: &mut View, c, kind| {
+        let mut key = KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        key.kind = kind;
+        assert!(!input.event(v, Event::Key(key)));
+    };
+    v.config.level_v = 1.;
+    v.accept(square(1, 0)).unwrap();
+    for kind in [Press, Repeat, Release] {
+        send(&mut v, 'g', kind);
+    }
+    v.accept(square(2, 100)).unwrap();
+    assert_eq!(v.config.mode, Mode::Normal);
+    assert!(!v.held);
+
+    send(&mut v, 'g', Press);
+    v.accept(square(3, 200)).unwrap();
+    assert!(v.held);
+    send(&mut v, 'a', Press);
+    v.accept(square(4, 300)).unwrap();
+    send(&mut v, 'a', Repeat);
+    v.accept(square(5, 400)).unwrap();
+    assert_eq!(v.snapshot().unwrap().frame.metadata().id.number, 4);
+}
+
+#[test]
+fn one_space_press_resumes_once_even_if_the_terminal_reports_repeats() {
+    use crossterm::event::KeyEventKind::{Press, Release, Repeat};
+
+    let mut v = device_view();
+    let mut input = Input::default();
+    v.accept(square(1, 0)).unwrap();
+    key(&mut v, KeyCode::Char(' '));
+    assert!(v.held);
+    for (n, kind) in [Press, Repeat, Release].into_iter().enumerate() {
+        let mut event = KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE);
+        event.kind = kind;
+        input.event(&mut v, Event::Key(event));
+        v.accept(square(n as u64 + 2, n * 100)).unwrap();
+        assert!(!v.held);
+        assert_eq!(
+            v.snapshot().unwrap().frame.metadata().id.number,
+            n as u64 + 2
+        );
+    }
+}
+
+#[test]
 fn device_phase_changes_move_real_decision_and_center_the_selected_edge() {
     let mut v = device_view();
     v.config.level_v = 1.;
