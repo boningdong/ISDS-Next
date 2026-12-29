@@ -112,7 +112,7 @@ export async function initialize() {
   update({ busy: true });
   try {
     const info = await bootstrap();
-    restore(info);
+    restore(info, info.shutdownError ?? "");
     if (info.first && !info.source && !info.player) {
       if (info.offline) await open();
       else await start();
@@ -179,7 +179,7 @@ async function reconcile(error = "") {
   update({ busy: true });
   try {
     const info = await bootstrap();
-    if (id === generation) restore(info, error);
+    if (id === generation) restore(info, info.shutdownError ?? error);
   } catch (e) {
     update({ error: message(e), connected: false });
   } finally {

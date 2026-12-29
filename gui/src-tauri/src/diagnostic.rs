@@ -44,6 +44,26 @@ pub async fn stage(app: tauri::AppHandle, name: String) -> Result<bool, String> 
     );
     match name.as_str() {
         "begin" => return Ok(app.state::<State>().lock().map_err(|_| "state")?.offline),
+        "failure test" => return Ok(std::env::var_os("ISDS_TEST_FAILURE").is_some()),
+        "after failure" => {
+            return Ok(app
+                .state::<State>()
+                .lock()
+                .map_err(|_| "state")?
+                .shutdown_error
+                .is_some());
+        }
+        "fault" => {
+            app.state::<State>()
+                .lock()
+                .map_err(|_| "state")?
+                .library
+                .failure = Some(isds_instrument::failure::Failure::new(
+                "recording_incomplete",
+                "fixture finalization error",
+            ));
+            window.close().map_err(|e| e.to_string())?;
+        }
         "reloaded" => return Ok(PEER.lock().unwrap().is_some()),
         "claim" => {
             use isds_session::{Role, Source, attach_shared};

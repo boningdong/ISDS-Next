@@ -24,7 +24,7 @@ export type Session = z.infer<typeof session>;
 export async function bootstrap() {
   if (!isTauri()) throw Error("Open the desktop application to connect.");
   return session
-    .extend({ first: z.boolean() })
+    .extend({ first: z.boolean(), shutdownError: z.string().nullable() })
     .parse(await invoke("bootstrap"));
 }
 export async function connect(generation: number, simulator = false) {

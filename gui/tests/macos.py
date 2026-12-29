@@ -1,4 +1,4 @@
-"""Check a freshly built offline-test .app inside a private, short fixture root."""
+"""Check a verified offline-test executable on macOS or an isolated Linux Xvfb."""
 import hashlib
 import os
 from pathlib import Path
@@ -15,11 +15,15 @@ def require(condition, reason):
 
 
 root = Path(sys.argv[1])
-require(sys.platform == "darwin" and root == root.resolve() and
+require(sys.platform in ("darwin","linux") and root == root.resolve() and
         root.name.startswith("isds-test-") and root.stat().st_uid == os.getuid() and
         root.stat().st_mode & 0o077 == 0 and (root / "isds-offline.fixture").is_file(),
         "private marked fixture root required")
 exe = Path(sys.argv[2]).resolve(strict=True)
+if sys.platform == "linux":
+    require(os.environ.get("ISDS_PRIVATE_XVFB") == "1" and os.environ.get("DISPLAY","").startswith(":")
+            and "DBUS_SESSION_BUS_ADDRESS" in os.environ, "private Xvfb and D-Bus required")
+    require("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS" not in os.environ, "sandbox required")
 image = exe.read_bytes()
 for marker in [b"private offline home required", b"Device disabled in offline test build",
                b"stage: private offline home verified", b"ISDS_TEST_WINDOW"]:
@@ -27,7 +31,7 @@ for marker in [b"private offline home required", b"Device disabled in offline te
 print(exe, hashlib.sha256(image).hexdigest(), flush=True)
 
 
-def launch(capture=None):
+def launch(capture=None, failure=False):
     home = Path(tempfile.mkdtemp(prefix="isds-test-", dir=root))
     (home / "isds-offline.fixture").touch()
     args = [exe]
@@ -36,6 +40,13 @@ def launch(capture=None):
         args.append("--offline")
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
                TMPDIR=str(home), ISDS_TEST_WINDOW="1")
+    if failure:
+        env["ISDS_TEST_FAILURE"] = "1"
+    if sys.platform == "linux":
+        for key in ["XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","XDG_RUNTIME_DIR"]:
+            directory = home / key
+            directory.mkdir(mode=0o700)
+            env[key] = str(directory)
     print(home.name, args[1:], flush=True)
     with subprocess.Popen(args, cwd=home, env=env, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True) as process:
@@ -48,7 +59,13 @@ def launch(capture=None):
     print(log, flush=True)
     require(process.returncode == 0 and "stage: failed" not in log and
             "stage: shutdown complete" in log, "native check failed")
-    if capture:
+    if failure:
+        for marker in ["shutdown failed reload=true", "stage: error visible",
+                       "stage: restart after fault", "stage: peer on quit",
+                       "stage: application ExitRequested"]:
+            require(marker in log, marker)
+        require(len(list((home / "captures").glob("*.isds"))) == 1, "quit did not save")
+    elif capture:
         require("stage: quit factory=0 discovery=0" in log and
                 not (home / ".isds").exists(), "unexpected live startup")
     else:
@@ -62,4 +79,6 @@ def launch(capture=None):
 
 
 launch(launch())
-print("max child RSS bytes", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
+launch(failure=True)
+print("max child RSS bytes", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss *
+      (1024 if sys.platform == "linux" else 1))

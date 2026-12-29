@@ -87,4 +87,7 @@ The offline factory denies device requests before election, permits simulator el
    The stage log distinguishes hidden windows from visible ones; a hidden WebKit window can suspend animation callbacks.
    Test builds allow background timers, and the application polls at reduced frequency when hidden and scheduled by the OS.
    The WebKit probe reports Canvas drawing activity and packet bytes; the process RSS measurement excludes separate WebKit services.
+   A third isolated launch injects a retained finalization error, requires the recovered window to surface it, then restarts the simulator and quits with a recorder and AI peer.
+   On Linux use the same script only in an isolated disposable environment with `dbus-run-session -- xvfb-run -a env ISDS_PRIVATE_XVFB=1 python3 tests/macos.py FIXTURE_HOME VERIFIED_OFFLINE_EXECUTABLE`.
+   Leave the WebKit sandbox enabled and report a blocked native check if the host cannot provide it.
    Keep test and production artifacts separate.

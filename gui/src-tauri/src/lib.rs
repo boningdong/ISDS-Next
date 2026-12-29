@@ -9,6 +9,7 @@ use std::sync::Mutex;
 #[derive(Default)]
 pub struct Desktop {
     generation: u32,
+    pub shutdown_error: Option<String>,
     pub offline: bool,
     pub live: Option<live::Live>,
     pub player: Option<isds_instrument::playback::Player>,
@@ -36,6 +37,7 @@ impl Desktop {
         self.generation += 1;
         let mut info = self.session();
         info["first"] = first.into();
+        info["shutdownError"] = self.shutdown_error.clone().into();
         info
     }
     pub fn check(&self, generation: u32) -> Result<(), Failure> {
@@ -59,6 +61,7 @@ impl Desktop {
         } else {
             Source::Device
         })?);
+        self.shutdown_error = None;
         self.generation += 1;
         Ok(())
     }
@@ -73,6 +76,10 @@ impl Desktop {
                 Err(first) => first.with_cleanup(e),
             })
         }
+        self.shutdown_error = result
+            .as_ref()
+            .err()
+            .map(|e| format!("Shutdown failed: {}", e.message));
         result
     }
     pub fn open(&mut self, path: &std::path::Path) -> Result<(), Failure> {
@@ -92,6 +99,7 @@ impl Desktop {
             return Err(error);
         }
         self.player = Some(player);
+        self.shutdown_error = None;
         self.generation += 1;
         Ok(())
     }

@@ -31,6 +31,30 @@
       );
       return stage("quit");
     }
+    if (await stage("failure test")) {
+      const recovering = await stage("after failure");
+      await wait(recovering ? "error visible" : "start failure test", () =>
+        get(".empty")?.textContent.includes(
+          recovering
+            ? "Shutdown failed: fixture finalization error"
+            : "Device disabled",
+        ),
+      );
+      get(".empty button:nth-child(2)").click();
+      await wait(recovering ? "restart after fault" : "host before fault", () =>
+        get("#groups")?.innerText.includes("3.30 V"),
+      );
+      if (!recovering) return stage("fault");
+      get("#record").click();
+      await wait("record on quit", () =>
+        get("#status").innerText.includes("Recording"),
+      );
+      await stage("claim");
+      await wait("peer on quit", () =>
+        get("footer button")?.innerText.includes("Reclaim"),
+      );
+      return stage("quit");
+    }
     if (await stage("reloaded")) {
       await wait(
         "retained recording and AI",
@@ -66,6 +90,9 @@
       traceArrays = 0,
       first,
       latest;
+    const ids = new Set(),
+      intervals = [];
+    let prior;
     const decode = TextDecoder.prototype.decode;
     const FloatArray = window.Float32Array;
     window.Float32Array = new Proxy(FloatArray, {
@@ -83,6 +110,10 @@
         if (id) {
           first ??= id;
           latest = id;
+          ids.add(id);
+          const now = performance.now();
+          if (prior !== undefined) intervals.push(now - prior);
+          prior = now;
           bytes += data.buffer.byteLength;
           packets++;
         }
@@ -101,6 +132,7 @@
     };
     const start = performance.now();
     await delay(3000);
+    intervals.sort((a, b) => a - b);
     await stage(
       JSON.stringify({
         paints,
@@ -108,6 +140,8 @@
         ms: performance.now() - start,
         bytes,
         packets,
+        unique: ids.size,
+        packetIntervalP95: intervals[Math.floor(intervals.length * 0.95)],
         traceArrays,
         traceBytes,
         first,

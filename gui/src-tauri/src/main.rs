@@ -82,7 +82,13 @@ fn main() {
                     api.prevent_close()
                 }
             }
-            tauri::RunEvent::ExitRequested { api, .. } if !close(app) => api.prevent_exit(),
+            tauri::RunEvent::ExitRequested { api, .. } => {
+                #[cfg(feature = "offline-test")]
+                eprintln!("stage: application ExitRequested");
+                if !close(app) {
+                    api.prevent_exit()
+                }
+            }
             _ => {}
         });
 }
@@ -112,14 +118,23 @@ fn close(app: &tauri::AppHandle) -> bool {
         return false;
     }
     if let Err(e) = desktop.close() {
+        // Shutdown consumes the old owner even on error. Re-bootstrap the
+        // retained window with the new generation before permitting retry.
+        drop(desktop);
+        let reload = app
+            .get_webview_window("main")
+            .is_some_and(|w| w.reload().is_ok());
         #[cfg(feature = "offline-test")]
         if diagnostic::enabled() {
-            panic!("fixture close: {}", e.message)
+            eprintln!("stage: shutdown failed reload={reload}: {}", e.message);
+            return false;
         }
-        MessageDialog::new()
-            .set_title("Shutdown failed")
-            .set_description(&e.message)
-            .show();
+        if !reload {
+            MessageDialog::new()
+                .set_title("Shutdown failed")
+                .set_description(&e.message)
+                .show();
+        }
         return false;
     }
     #[cfg(feature = "offline-test")]
