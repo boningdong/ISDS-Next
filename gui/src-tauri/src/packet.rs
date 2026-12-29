@@ -196,7 +196,10 @@ impl Desktop {
         header["saved"]=json!(self.library.saved.iter().rev().take(100).map(|s|json!({"id":s.capture.number,"frames":s.frames,"seconds":s.elapsed.as_secs_f64()})).collect::<Vec<_>>());
         header["player"] = json!(null);
         let frame = if let Some(p) = self.player.as_mut() {
-            if let Err(e) = p.advance() {
+            // An occluded webview can leave several hundred milliseconds between
+            // polls. Spend up to four terminal scan slices on initial indexing,
+            // then release the desktop lock for control and shutdown.
+            if let Err(e) = advance_player(p) {
                 p.error = Some(e);
                 p.file = None;
                 p.snapshot = None;
@@ -230,6 +233,15 @@ impl Desktop {
         packet.extend(data);
         Ok(packet)
     }
+}
+
+fn advance_player(player: &mut isds_instrument::playback::Player) -> Result<(), Failure> {
+    for _ in 0..4 {
+        if !player.advance()? || player.transport.total != 0 {
+            break;
+        }
+    }
+    Ok(())
 }
 
 pub fn disconnected() -> Failure {
@@ -405,7 +417,7 @@ fn replay_units_and_clock_are_independent() {
         spectrum: true,
         pan: 0.,
     };
-    for raw in [[true, false], [true, true], [false, false]] {
+    for raw in [[true, false], [false, true], [true, true], [false, false]] {
         for (applied, within) in [
             (Some(settings), Continuity::Continuous),
             (None, Continuity::Unknown),
@@ -438,12 +450,23 @@ fn replay_units_and_clock_are_independent() {
                     applied: None,
                 })
                 .collect();
-            let s = Snapshot::recorded(Frame::new(metadata, channels).unwrap());
+            let frame = Frame::new(metadata, channels).unwrap();
+            let mut writer = isds_recording::Writer::begin(Vec::new()).unwrap();
+            writer.append(&frame).unwrap();
+            let (bytes, _) = writer.finish().unwrap();
+            let s = Snapshot::recorded(isds_recording::single_frame(&bytes).unwrap());
             let h = signals(&s, &view, &mut vec![]);
             assert_eq!(h["span"], 1000.);
             assert_eq!(h["raw"], json!(raw));
             assert_eq!(h["spectra"], json!(raw.map(|code| usable && !code)));
-            assert_eq!(h["frequency"], if usable && !raw[1] { 8000. } else { 0. });
+            assert_eq!(
+                h["frequency"],
+                if usable && raw.contains(&false) {
+                    8000.
+                } else {
+                    0.
+                }
+            );
         }
     }
 }

@@ -14,6 +14,14 @@ fn exchange(app: &mut Desktop, input: Value) -> Result<Value, Failure> {
     }
     match input["cmd"].as_str() {
         Some("connect") => app.connect(input["simulator"].as_bool().ok_or_else(invalid)?)?,
+        Some("open_file") => {
+            isds_desktop::live::authorize(isds_session::Source::Simulator)?;
+            app.open(
+                &std::env::home_dir()
+                    .ok_or_else(invalid)?
+                    .join("fixture.isds"),
+            )?;
+        }
         Some("poll") => {
             return app
                 .poll(serde_json::from_value(input["view"].clone()).map_err(|_| invalid())?)
@@ -28,6 +36,7 @@ fn exchange(app: &mut Desktop, input: Value) -> Result<Value, Failure> {
 }
 fn main() {
     let mut app = Desktop::default();
+    app.offline = std::env::args_os().skip(1).any(|arg| arg == "--offline");
     app.library.directory = std::env::home_dir().map(|p| p.join("captures"));
     for line in io::stdin().lock().lines().map_while(Result::ok) {
         let result = exchange(&mut app, serde_json::from_str(&line).unwrap_or_default());
