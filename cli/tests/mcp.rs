@@ -45,5 +45,56 @@ fn stdio_negotiates_before_calls_and_retires_on_eof() {
     assert_eq!(status["owner"], true);
     assert_eq!(status["controller"], "0");
     assert_eq!(replies[3]["result"]["tools"].as_array().unwrap().len(), 7);
-    assert!(!home.0.join(".isds/simulator").exists());
+    assert!(
+        !home
+            .0
+            .join(if cfg!(windows) {
+                ".isds/simulator.pipe"
+            } else {
+                ".isds/simulator"
+            })
+            .exists()
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn stopped_reader_releases_owner() {
+    use std::time::{Duration, Instant};
+    let home = support::Home::new();
+    let start = || {
+        Command::new(env!("CARGO_BIN_EXE_isds"))
+            .args(["mcp", "--simulate"])
+            .env("USERPROFILE", &home.0)
+            .current_dir(&home.0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let mut child = start();
+    let mut input = child.stdin.take().unwrap();
+    let feeder = std::thread::spawn(move || {
+        while writeln!(
+            input,
+            "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}}"
+        )
+        .is_ok()
+        {}
+    });
+    let deadline = Instant::now() + Duration::from_secs(12);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("blocked MCP exit");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    feeder.join().unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains("timed out"));
+    assert!(!home.0.join(".isds/simulator.pipe").exists());
+    assert!(start().wait_with_output().unwrap().status.success());
 }

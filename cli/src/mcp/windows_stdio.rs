@@ -1,12 +1,35 @@
 use super::{Failure, SharedClient, protocol::Protocol};
 use std::{
+    fs::File,
     io::{self, Read, Write},
+    os::windows::io::{AsHandle, AsRawHandle},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+// Never hold Rust's process-wide stdout lock across a potentially blocked write.
+// Only the worker owns the duplicated handle; it owns no session resources.
+fn cancel(writer: std::thread::JoinHandle<()>) {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CancelSynchronousIo(thread: std::os::windows::io::RawHandle) -> i32;
+    }
+    let deadline = Instant::now() + Duration::from_millis(250);
+    while !writer.is_finished() && Instant::now() < deadline {
+        // SAFETY: the JoinHandle keeps the thread handle valid. Cancellation
+        // can race entry to WriteFile, so retry within a bounded grace period.
+        unsafe {
+            CancelSynchronousIo(writer.as_raw_handle());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    if writer.is_finished() {
+        let _ = writer.join();
+    }
+}
 
 // Windows console and pipe handles have different readiness APIs. Bounded
 // workers keep a stalled stdio peer from holding up session shutdown.
@@ -34,9 +57,14 @@ pub(super) fn serve(
         .map_err(io_error)?;
     let (send, receive) = mpsc::sync_channel::<Vec<u8>>(1);
     let (ack, done) = mpsc::sync_channel(1);
-    std::thread::Builder::new()
+    let mut out = File::from(
+        io::stdout()
+            .as_handle()
+            .try_clone_to_owned()
+            .map_err(io_error)?,
+    );
+    let writer = std::thread::Builder::new()
         .spawn(move || {
-            let mut out = io::stdout().lock();
             for bytes in receive {
                 if ack
                     .send(out.write_all(&bytes).and_then(|_| out.flush()))
@@ -69,9 +97,28 @@ pub(super) fn serve(
                     response.push(b'\n');
                     send.send(response)
                         .map_err(|_| Failure::new("output_failed", "MCP output closed"))?;
-                    done.recv_timeout(Duration::from_secs(5))
-                        .map_err(|_| Failure::new("output_failed", "MCP output timed out"))?
-                        .map_err(io_error)?;
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    loop {
+                        match done.recv_timeout(Duration::from_millis(50)) {
+                            Ok(result) => {
+                                result.map_err(io_error)?;
+                                break;
+                            }
+                            Err(mpsc::RecvTimeoutError::Timeout)
+                                if !stop.load(Ordering::Relaxed) && Instant::now() < deadline =>
+                            {
+                                continue;
+                            }
+                            Err(_) => {
+                                drop(send);
+                                cancel(writer);
+                                return Err(Failure::new(
+                                    "output_failed",
+                                    "MCP output interrupted or timed out",
+                                ));
+                            }
+                        }
+                    }
                 }
                 line.clear()
             } else if line.len() == 65536 {
@@ -84,7 +131,10 @@ pub(super) fn serve(
             }
         }
     }
-    Ok(())
+    drop(send);
+    writer
+        .join()
+        .map_err(|_| Failure::new("output_failed", "MCP writer stopped"))
 }
 fn io_error(e: io::Error) -> Failure {
     Failure::new("session_io", format!("MCP pipe: {e}"))
