@@ -455,7 +455,7 @@ try {
   await page.getByRole("button", { name: "Live", exact: true }).click();
   await page
     .locator("#status")
-    .filter({ hasText: "Simulated" })
+    .filter({ hasText: "Simulated · Single" })
     .waitFor({ timeout: 4000 });
   page.once("dialog", (dialog) => dialog.accept());
   await click(".device");

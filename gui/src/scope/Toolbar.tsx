@@ -13,6 +13,7 @@ import { modes } from "./Inspector";
 import { rate } from "./state";
 export function pause() {
   const state = useSession.getState().status;
+  if (!state || (state.player && !state.frame)) return;
   void send({ op: state?.player ? "play" : state?.held ? "resume" : "pause" });
 }
 export function Toolbar({
@@ -124,7 +125,7 @@ export function Toolbar({
         <button
           id="pause"
           className="primary"
-          disabled={!state}
+          disabled={!state || (!!state.player && !state.frame)}
           onClick={pause}
         >
           {state?.held ? "▶ Run" : "Ⅱ  Pause"}
@@ -179,7 +180,11 @@ export function Footer() {
                 ? ` · CH${f.raw.indexOf(true) + 1} raw ADC`
                 : ""}
           {f.unknown ? " · Nominal time" : ""}
-          {f.continuity !== "Continuous" ? " · Continuity unknown" : ""}
+          {f.continuity === "Breaks"
+            ? " · Known gap"
+            : f.continuity !== "Continuous"
+              ? " · Continuity unknown"
+              : ""}
         </span>
       )}
       {status && status.ai !== "0" && (
@@ -187,12 +192,14 @@ export function Footer() {
           AI {status.ai} · Reclaim
         </button>
       )}
-      <span className="push" id="summary">
-        {changed &&
-          `Held: ${modes[held.mode]} CH${held.source} ${held.falling ? "Falling" : "Rising"} ${held.level.toFixed(2)} V · Next: `}
-        {modes[s.mode]} trigger &nbsp; CH{s.source + 1} &nbsp;{" "}
-        {s.edge ? "Falling" : "Rising"} &nbsp; {(s.level / 10).toFixed(2)} V
-      </span>
+      {!status?.player && (
+        <span className="push" id="summary">
+          {changed &&
+            `Held: ${modes[held.mode]} CH${held.source} ${held.falling ? "Falling" : "Rising"} ${held.level.toFixed(2)} V · Next: `}
+          {modes[s.mode]} trigger &nbsp; CH{s.source + 1} &nbsp;{" "}
+          {s.edge ? "Falling" : "Rising"} &nbsp; {(s.level / 10).toFixed(2)} V
+        </span>
+      )}
     </footer>
   );
 }

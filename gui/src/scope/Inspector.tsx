@@ -142,7 +142,13 @@ export function Inspector() {
               send({ op: "rate", basis: state.basis, rate: +e.target.value })
             }
           >
-            {(state?.player ? [state.rate] : state?.rates)?.map((r) => (
+            {state?.player && !state.rate && <option value={0}>—</option>}
+            {(state?.player
+              ? state.rate
+                ? [state.rate]
+                : []
+              : state?.rates
+            )?.map((r) => (
               <option key={r} value={r}>
                 {rate(r)}
               </option>
@@ -155,7 +161,7 @@ export function Inspector() {
             Record length
           </span>
           <span className="num" id="length">
-            {state ? state.length / 1000 + " kSa" : "—"}
+            {state?.length ? state.length / 1000 + " kSa" : "—"}
           </span>
         </div>
       </section>

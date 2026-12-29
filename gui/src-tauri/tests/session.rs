@@ -102,6 +102,11 @@ fn shared_control_trigger_record_reopen() {
     assert!(saved.frames > 1);
     let file = saved.capture.path.clone();
     let frames = saved.frames;
+    owner.open(std::path::Path::new(&file)).unwrap();
+    owner.action(Action::Live).unwrap();
+    let restored = header(&owner.poll(view(2, 0.5, false)).unwrap());
+    assert_eq!(restored["status"], "Single");
+    assert_eq!(restored["frame"]["number"], held["frame"]["number"]);
     owner.close().unwrap();
     drop(ai);
     let mut offline = Desktop::default();
@@ -123,6 +128,18 @@ fn shared_control_trigger_record_reopen() {
     };
     assert_eq!(number(&last) - number(&first) + 1, frames);
     assert!(offline.live.is_none());
+    offline.close().unwrap();
+    let truncated = std::env::home_dir().unwrap().join("truncated.isds");
+    let mut bytes = std::fs::read(&file).unwrap();
+    bytes.pop();
+    std::fs::write(&truncated, bytes).unwrap();
+    offline.open(&truncated).unwrap();
+    let failed = poll_until(&mut offline, 0, 0.5, |h| h["failure"].is_string());
+    assert_eq!(failed["status"], "Playback failed");
+    assert!(failed["frame"].is_null());
+    assert_eq!(failed["rate"], 0);
+    assert!(offline.action(Action::Play).is_err());
+    assert!(offline.action(Action::Seek { number: 1 }).is_err());
     offline.close().unwrap();
     desktop().close().unwrap();
     println!(

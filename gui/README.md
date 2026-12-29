@@ -44,6 +44,8 @@ Reloading the webview reconnects its controls to the retained native state.
 After a lost display reply, Restore retries the retained session without ending it.
 Replacing a live session requires confirmation.
 The footer distinguishes a held capture's trigger from edits for the next acquisition.
+Returning from replay preserves a live hold.
+Playback controls stay disabled until a validated frame is available; close a failed file or choose another recording to recover.
 The desktop rejects commands originating from an older renderer or source generation.
 Coupling is unavailable through the current session settings API.
 

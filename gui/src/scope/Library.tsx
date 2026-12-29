@@ -83,22 +83,26 @@ export function Transport() {
       <span>{player.name}</span>
       <button
         aria-label="Previous frame"
+        disabled={!status.frame || player.index <= 1}
         onClick={() => seek(Math.max(1, player.index - 1))}
       >
         −
       </button>
       <input
         aria-label="Frame"
+        disabled={!status.frame}
         type="range"
         min={1}
         max={player.total || 1}
         value={player.index}
         onChange={(e) => seek(+e.target.value)}
       />
-      <output>
-        {player.index}/{player.total}
-      </output>
-      <button aria-label="Next frame" onClick={() => seek(player.index + 1)}>
+      <output>{status.frame ? `${player.index}/${player.total}` : "—"}</output>
+      <button
+        aria-label="Next frame"
+        disabled={!status.frame || player.index >= player.total}
+        onClick={() => seek(player.index + 1)}
+      >
         +
       </button>
       <button onClick={() => send({ op: source ? "live" : "disconnect" })}>

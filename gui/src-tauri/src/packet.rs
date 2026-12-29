@@ -212,6 +212,7 @@ impl Desktop {
                 p.error = Some(e);
                 p.file = None;
                 p.snapshot = None;
+                p.transport = Default::default();
             }
             if let Some(e) = &p.error {
                 header["failure"] = json!(e.message)
@@ -219,7 +220,9 @@ impl Desktop {
             let t = &p.transport;
             header["player"] = json!({"name":p.name,"index":t.shown,"total":t.total});
             header["held"] = json!(!t.playing());
-            header["status"] = json!(if t.playing() {
+            header["status"] = json!(if p.error.is_some() {
+                "Playback failed"
+            } else if t.playing() {
                 "Playing"
             } else if t.total == 0 {
                 "Opening"
@@ -229,6 +232,9 @@ impl Desktop {
             if let Some(s) = &p.snapshot {
                 header["rate"] = json!(s.settings.rate_hz);
                 header["length"] = json!(s.settings.samples_per_channel);
+            } else {
+                header["rate"] = json!(0);
+                header["length"] = json!(0);
             }
             p.snapshot.as_ref()
         } else {
@@ -290,6 +296,9 @@ impl Desktop {
         }
         if let Some(p) = self.player.as_mut() {
             match action {
+                Action::Seek { .. } | Action::Play if p.snapshot.is_none() => {
+                    return Err(Failure::unsupported());
+                }
                 Action::Seek { number } => {
                     p.transport.seek(number, std::time::Instant::now());
                     return Ok(());
@@ -334,9 +343,11 @@ impl Desktop {
                 Ok(())
             }
             Action::Live => {
+                if self.player.is_none() {
+                    return Err(Failure::unsupported());
+                }
                 self.player = None;
                 self.generation += 1;
-                live.resume();
                 Ok(())
             }
             _ => Err(Failure::unsupported()),
