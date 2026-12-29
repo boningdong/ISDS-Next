@@ -1,6 +1,6 @@
 //! The observer saves every exact capture before replacing its display slot.
-use super::Failure;
-use crate::record::{PROGRESS_LIMIT, healthy, next_exact};
+use crate::failure::Failure;
+use crate::progress::{PROGRESS_LIMIT, healthy, next_exact};
 use isds_recording::{Destination, FileError};
 use isds_session::{Identity, Role, attach_shared};
 use std::{
@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests;
 
 fn incomplete(reason: &str) -> Failure {
@@ -45,6 +45,7 @@ pub struct Library {
     pub requested: bool,
     pub stopping: bool,
     pub failure: Option<Failure>,
+    pub directory: Option<std::path::PathBuf>,
     sequence: u64,
     worker: Option<Worker>,
 }
@@ -60,7 +61,7 @@ enum End {
 struct Output {
     latest: Mutex<Option<isds_session::Capture>>,
     cancel: AtomicBool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     observing: AtomicBool,
 }
 
@@ -106,7 +107,7 @@ impl Interval {
         let mut number = state.latest;
         let mut progress = Instant::now();
         let mut boundary = None;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             eprintln!("record after {number}");
             output.observing.store(true, Ordering::Release);
@@ -132,7 +133,7 @@ impl Interval {
                     return Err(incomplete("no frames yet"));
                 }
                 healthy(client.inspect()?.fault)?;
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 eprintln!("record through {number}, {} frames", self.frames);
                 return Ok(end);
             }
@@ -142,7 +143,7 @@ impl Interval {
             else {
                 continue;
             };
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             tests::before_append(self.frames)?;
             self.file.append(&capture.frame)?;
             self.frames += 1;
@@ -230,7 +231,7 @@ impl Drop for Worker {
 }
 
 impl Library {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn observing(&self) -> bool {
         self.worker
             .as_ref()
@@ -311,7 +312,14 @@ impl Library {
             .checked_add(1)
             .ok_or_else(|| incomplete("session limit"))?;
         let number = self.sequence;
-        let path = format!("./capture-{:016x}-{number:02}.isds", id.instance);
+        let path = self
+            .directory
+            .as_deref()
+            .unwrap_or(std::path::Path::new("."))
+            .join(format!("capture-{:016x}-{number:02}.isds", id.instance))
+            .into_os_string()
+            .into_string()
+            .map_err(|_| incomplete("invalid destination"))?;
         let start = Instant::now();
         self.worker = Some(Worker::start(id, number, path.clone(), start, interrupt)?);
         self.active = Some((
@@ -334,7 +342,7 @@ impl Library {
         }
     }
 
-    pub(super) fn close(&mut self, healthy: bool) -> Result<Option<Pending>, Failure> {
+    pub fn close(&mut self, healthy: bool) -> Result<Option<Pending>, Failure> {
         let Some(worker) = &self.worker else {
             return self.failure.take().map_or(Ok(None), Err);
         };
@@ -363,7 +371,7 @@ impl Library {
 }
 
 /// Only normal quit defers publication until after the owner's shutdown report.
-pub(super) struct Pending(Interval);
+pub struct Pending(Interval);
 impl Pending {
     pub fn finish(self, healthy: bool) -> Result<(), Failure> {
         if !healthy {

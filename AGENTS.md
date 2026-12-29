@@ -2,7 +2,8 @@
 
 ## Project scope
 
-ISDS Next is a Rust oscilloscope project for terminal tools and Android, initially targeting only the InstruStar ISDS205C while keeping model profiles and communication protocols separate so other manufacturers' devices can be added later.
+ISDS Next is a Rust oscilloscope project for terminal tools and the Tauri desktop, initially targeting only the InstruStar ISDS205C while keeping model profiles and communication protocols separate so other manufacturers' devices can be added later.
+Keep the reusable `instrument` operations independent of both presentation frameworks and preserve a future Android path.
 
 ## Documentation policy
 

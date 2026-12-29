@@ -6,7 +6,7 @@ mod palette;
 mod playback;
 mod plot;
 mod preferences;
-mod recording;
+use isds_instrument::recording;
 mod session;
 mod spectrum;
 mod status;

@@ -1,5 +1,5 @@
 [workspace]
-members = ["acquisition", "analysis", "device", "cli", "recording", "session"]
+members = ["acquisition", "analysis", "device", "cli", "recording", "session", "instrument", "gui/src-tauri"]
 resolver = "3"
 
 [workspace.package]
