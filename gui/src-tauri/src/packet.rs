@@ -193,7 +193,7 @@ impl Desktop {
             } else {
                 "Running"
             };
-            json!({"v":1,"basis":live.basis(),"owner":live.host.is_some(),"ai":state.controller.to_string(),"rates":state.capabilities.rates_hz,
+            json!({"v":1,"basis":live.basis(),"received":live.received.to_string(),"owner":live.host.is_some(),"ai":state.controller.to_string(),"rates":state.capabilities.rates_hz,
             "rate":state.rate_hz,"length":state.samples_per_channel,"pending":state.pending,"status":status,"held":live.hold.is_some()})
         } else if replay {
             json!({"v":1,"basis":"","owner":false,"ai":"0","rates":[],"rate":0,"length":0,"pending":false})

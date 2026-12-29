@@ -170,8 +170,18 @@ export function Footer() {
         )}
       </span>
       {f && (
-        <span id="info">
+        <span
+          id="info"
+          title={
+            status.player
+              ? undefined
+              : `Session ${status.basis.split(":")[0]} · Capture ${f.number} · Received ${status.received} · ${f.length} samples/channel · ${f.hit ? "Triggered" : "No trigger"}`
+          }
+        >
           {rate(f.rate)} &nbsp; {f.length / 1000} kSa
+          {source === "Device" &&
+            !status.player &&
+            ` · #${f.number} · Received ${status.received} · ${f.hit ? "Triggered" : "No trigger"}`}
           {f.estimated
             ? " · Estimated V ×1"
             : f.raw.every(Boolean)

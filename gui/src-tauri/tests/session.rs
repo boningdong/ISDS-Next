@@ -40,6 +40,11 @@ fn shared_control_trigger_record_reopen() {
     let mut attached = desktop();
     let initial = poll_until(&mut owner, 0, 0.5, |h| !h["frame"].is_null());
     assert_eq!(initial["owner"], true);
+    let second = poll_until(&mut owner, 0, 0.5, |h| {
+        h["frame"]["number"] != initial["frame"]["number"]
+    });
+    let received = |h: &Value| h["received"].as_str().unwrap().parse::<u64>().unwrap();
+    assert!(received(&second) > received(&initial));
     assert_eq!(initial["frame"]["values"][0][0], 3.3);
     assert_eq!(initial["frame"]["values"][0][1], 2500.);
     let before = initial["basis"].as_str().unwrap().to_owned();
@@ -95,6 +100,7 @@ fn shared_control_trigger_record_reopen() {
     std::thread::sleep(Duration::from_millis(250));
     let spectrum = header(&owner.poll(view(2, 0.5, true)).unwrap());
     assert_eq!(spectrum["frame"]["number"], held["frame"]["number"]);
+    assert_eq!(received(&spectrum), received(&held));
     assert_eq!(spectrum["frame"]["frequency"], 20_000.);
     owner.action(Action::Record).unwrap();
     poll_until(&mut owner, 2, 0.5, |h| h["recording"] == false);

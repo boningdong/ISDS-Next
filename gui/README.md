@@ -39,6 +39,10 @@ Settings are stored per instrument style in local webview storage.
 Changing the sample rate uses shared control; scale, position, grids, visibility, triggers and hold are local.
 Reset also requests 1 MSa/s when supported and under operator control, except during playback or a pending rate change.
 The timebase readout uses the displayed frame, including during hold.
+Hover over the live footer rate for the session, capture number, received count, samples per channel and trigger result.
+Device mode also shows the capture number and received count inline.
+Received counts distinct frames accepted for display by this client since connection, including across window reloads.
+It excludes skipped acquisitions and repeated paints of the same frame.
 An asterisk means the available samples or sample spacing limited the request; hover for the requested interval.
 ADC and voltage channels retain their own scales in replay, and unavailable channel spectra are labeled.
 Reloading the webview reconnects its controls to the retained native state.

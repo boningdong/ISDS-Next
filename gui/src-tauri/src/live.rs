@@ -20,6 +20,8 @@ pub struct Live {
     pub waiting: bool,
     pub requested_trigger: Config,
     pub last: u64,
+    /// Distinct frames accepted for display by this live session, across reloads.
+    pub received: u64,
     pub progress: Instant,
     detector: Trigger,
 }
@@ -110,6 +112,7 @@ impl Live {
             frame: None,
             hold: None,
             last: 0,
+            received: 0,
             progress: Instant::now(),
             waiting: false,
             requested_trigger,
@@ -212,6 +215,7 @@ impl Live {
         };
         self.waiting = next.is_none();
         if let Some(frame) = next {
+            self.received += 1;
             if config.mode == Mode::Single && frame.event.is_some() {
                 self.hold = Some("Single")
             }

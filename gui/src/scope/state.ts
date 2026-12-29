@@ -248,7 +248,11 @@ export function subscribe(canvas: HTMLCanvasElement, paint: () => void) {
           const old = useSession.getState().status;
           const comparable = (status: Status | null) =>
             JSON.stringify(status, (k, v) =>
-              k === "number" || k === "values" || k === "start" || k === "peak"
+              k === "number" ||
+              k === "received" ||
+              k === "values" ||
+              k === "start" ||
+              k === "peak"
                 ? undefined
                 : v,
             );

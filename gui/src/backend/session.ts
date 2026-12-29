@@ -57,6 +57,7 @@ const frame = z.object({
 const header = z.object({
   v: z.literal(1),
   basis: z.string(),
+  received: z.string().regex(/^\d+$/).optional(),
   owner: z.boolean(),
   ai: z.string(),
   rates: z.array(z.int().positive()),
