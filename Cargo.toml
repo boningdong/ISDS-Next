@@ -2,6 +2,11 @@
 members = ["acquisition", "analysis", "device", "cli", "recording", "session", "instrument", "gui/src-tauri"]
 resolver = "3"
 
+# Every simulator frame is checksummed on publish, receive and file append.
+# Keep the checksum loop optimized even when debugging the instrument.
+[profile.dev.package.crc32fast]
+opt-level = 3
+
 [workspace.package]
 edition = "2024"
 rust-version = "1.89"

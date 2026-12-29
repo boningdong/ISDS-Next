@@ -129,14 +129,22 @@ impl<'a> Payload<'a> {
             0 => Samples::AdcCodes(self.bytes(count)?.to_vec()),
             1 => {
                 let bytes = self.bytes(count.checked_mul(8).ok_or(Error::Limit)?)?;
-                Samples::Volts(
-                    bytes
-                        .as_chunks::<8>()
-                        .0
-                        .iter()
-                        .map(|v| f64::from_le_bytes(*v))
-                        .collect(),
-                )
+                // Payloads can start unaligned. Copy into aligned storage and
+                // retain Frame::new's finite-value checks on both paths.
+                #[cfg(target_endian = "little")]
+                let values = {
+                    let mut values = vec![0.0_f64; count];
+                    bytemuck::cast_slice_mut(&mut values).copy_from_slice(bytes);
+                    values
+                };
+                #[cfg(target_endian = "big")]
+                let values = bytes
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .map(|v| f64::from_le_bytes(*v))
+                    .collect();
+                Samples::Volts(values)
             }
             _ => return Err(Error::Invalid),
         };
