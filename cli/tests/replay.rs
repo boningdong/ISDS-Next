@@ -27,7 +27,10 @@ impl Sandbox {
     fn command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_isds"));
         cmd.current_dir(&self.0)
-            .env("HOME", &self.1.0)
+            .env(
+                if cfg!(windows) { "USERPROFILE" } else { "HOME" },
+                &self.1.0,
+            )
             .env("ISDS_USB_TRACE", "1")
             .args(args);
         if args[0] != "replay" {

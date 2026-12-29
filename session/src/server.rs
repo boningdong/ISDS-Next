@@ -1,26 +1,27 @@
+use crate::local::{Listener, Stream};
 use crate::shared::{
     protocol::Payload,
     state::{Body, Connection, Hub, lock},
 };
 use crate::wire::{Dispatch, Input, Kind, encode, send};
 use crate::{Error, Identity, Result, TIMEOUT, local};
+#[cfg(unix)]
 use rustix::event::{PollFd, PollFlags};
 use std::io::ErrorKind;
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 const LIMIT: usize = 8;
 
 pub struct Server {
-    wake: Option<UnixStream>,
+    wake: Option<Stream>,
     worker: Option<JoinHandle<Result<()>>>,
 }
 
 impl Server {
-    pub fn start(listener: UnixListener, id: Identity, hub: Option<Hub>) -> Result<Self> {
+    pub fn start(listener: Listener, id: Identity, hub: Option<Hub>) -> Result<Self> {
         listener.set_nonblocking(true)?;
-        let (wake, stop) = UnixStream::pair()?;
+        let (wake, stop) = Stream::pair()?;
         let worker = thread::Builder::new()
             .name("isds-session".into())
             .spawn(move || {
@@ -66,7 +67,7 @@ impl Drop for Server {
 }
 
 struct Peer {
-    stream: UnixStream,
+    stream: Stream,
     attached: bool,
     input: Input,
     output: Vec<u8>,
@@ -78,12 +79,12 @@ struct Peer {
 }
 
 impl Peer {
-    fn new(stream: UnixStream, hub: Option<&Hub>) -> Result<Self> {
+    fn new(stream: Stream, hub: Option<&Hub>) -> Result<Self> {
         stream.set_nonblocking(true)?;
         local::verify(&stream)?;
         #[cfg(isds_qualification)]
         crate::qualification::verify(&stream, true)?;
-        #[cfg(test)]
+        #[cfg(all(test, unix))]
         crate::tests::load::constrain(&stream);
         Ok(Self {
             stream,
@@ -98,6 +99,7 @@ impl Peer {
         })
     }
 
+    #[cfg(unix)]
     fn poll(&self) -> PollFd<'_> {
         let events = if self.output.is_empty() && self.body.is_none() {
             PollFlags::IN
@@ -144,7 +146,7 @@ impl Peer {
     // Spend at most one read or write per peer per turn.
     fn advance(&mut self, id: Identity, ready: bool, stopping: bool) -> Result<()> {
         if self.deadline.is_some_and(|end| Instant::now() >= end) {
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             crate::tests::load::expired(!self.output.is_empty() || self.body.is_some());
             return Err(Error::Timeout);
         }
@@ -195,21 +197,33 @@ impl Peer {
     }
 }
 
-fn serve(listener: UnixListener, stop: UnixStream, id: Identity, hub: Option<&Hub>) -> Result<()> {
+fn serve(listener: Listener, stop: Stream, id: Identity, hub: Option<&Hub>) -> Result<()> {
     let mut peers = Vec::<Peer>::with_capacity(LIMIT);
     let mut drain = None;
     loop {
-        let mut fds: Vec<_> = peers.iter().map(Peer::poll).collect();
-        if drain.is_none() {
-            fds.push(PollFd::new(&stop, PollFlags::IN));
-            fds.push(PollFd::new(&listener, PollFlags::IN));
-        }
-        let until = peers.iter().filter_map(|p| p.deadline).chain(drain).min();
-        local::wait(&mut fds, until)?;
-        let mut active = [false; LIMIT + 2];
-        for (slot, fd) in active.iter_mut().zip(fds) {
-            *slot = !fd.revents().is_empty();
-        }
+        #[cfg(unix)]
+        let active = {
+            let mut fds: Vec<_> = peers.iter().map(Peer::poll).collect();
+            if drain.is_none() {
+                fds.push(PollFd::new(&stop, PollFlags::IN));
+                fds.push(PollFd::new(&listener, PollFlags::IN));
+            }
+            let until = peers.iter().filter_map(|p| p.deadline).chain(drain).min();
+            local::wait(&mut fds, until)?;
+            let mut active = [false; LIMIT + 2];
+            for (slot, fd) in active.iter_mut().zip(fds) {
+                *slot = !fd.revents().is_empty();
+            }
+            active
+        };
+        #[cfg(windows)]
+        let active = {
+            // Named pipes use PIPE_NOWAIT. A turn never blocks on an individual peer.
+            thread::sleep(std::time::Duration::from_millis(1));
+            let mut active = [true; LIMIT + 2];
+            active[peers.len()] = drain.is_none() && stop.closed();
+            active
+        };
         let count = peers.len();
         if active[count] {
             if let Some(hub) = hub {
@@ -230,7 +244,7 @@ fn serve(listener: UnixListener, stop: UnixStream, id: Identity, hub: Option<&Hu
         });
         if let Some(end) = drain {
             if peers.is_empty() || Instant::now() >= end {
-                #[cfg(test)]
+                #[cfg(all(test, unix))]
                 if std::env::var("MODE").as_deref() == Ok("live-transport-conflict") {
                     return Err(Error::Io);
                 }
@@ -241,7 +255,7 @@ fn serve(listener: UnixListener, stop: UnixStream, id: Identity, hub: Option<&Hu
                 Ok((stream, _)) if peers.len() < LIMIT => {
                     if let Ok(peer) = Peer::new(stream, hub) {
                         peers.push(peer);
-                        #[cfg(test)]
+                        #[cfg(all(test, unix))]
                         crate::tests::load::admitted(peers.len());
                     } else {
                         #[cfg(isds_qualification)]

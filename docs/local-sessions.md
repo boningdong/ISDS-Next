@@ -106,6 +106,19 @@ An explicit new start may recover a vacant session.
 
 ## Paths and trust
 
+### Windows
+
+The Windows backend shares the election, worker, wire protocol and controller rules with Unix.
+It uses a trusted private user profile on local NTFS, a stable file reservation without delete sharing, and `.isds/device.pipe` or `.isds/simulator.pipe` containing the eight little-endian bytes of the random instance.
+The owner publishes by hard-linking a completed record and retires only a matching instance.
+Stale recovery requires a vacant reservation and an absent named pipe.
+The local byte pipe name includes the user SID, source and instance.
+The first instance rejects a name collision, the pipe DACL grants the user SID access, remote connections are denied and both ends check peer process token SIDs.
+Nonblocking pipe operations share the existing turn limits and deadlines.
+Use a dedicated private test profile for Windows tests and verify access, reservation, process exit and interrupted writes on that host before deployment.
+
+### Unix
+
 Use one stable absolute home per effective user and a local filesystem supporting advisory locks and hard links.
 Home and parent directories must be trusted and free of symlinks.
 The runtime directory `~/.isds` must be owned by the user with mode `0700`; sockets and discovery files require `0600`.

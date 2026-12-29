@@ -1,4 +1,6 @@
-use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf};
+#[cfg(unix)]
+use std::os::unix::fs::DirBuilderExt;
+use std::{fs, path::PathBuf};
 
 /// A short canonical path leaves space for the Unix socket suffix on macOS.
 pub struct Home(pub PathBuf);
@@ -9,7 +11,10 @@ impl Home {
             .canonicalize()
             .unwrap()
             .join(format!("ic{:08x}", getrandom::u32().unwrap()));
-        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        builder.mode(0o700);
+        builder.create(&path).unwrap();
         Self(path)
     }
 }

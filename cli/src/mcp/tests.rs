@@ -1,9 +1,10 @@
 use super::*;
 use crate::arguments::Context;
 use isds_acquisition::{Capabilities, Frame, Settings, Simulator, Source, SourceError};
+#[cfg(unix)]
+use std::os::unix::fs::DirBuilderExt;
 use std::{
     fs,
-    os::unix::fs::DirBuilderExt,
     process::Command,
     time::{Duration, Instant},
 };
@@ -53,7 +54,10 @@ fn host_reports_acquisition_and_cleanup_errors() {
             .canonicalize()
             .unwrap()
             .join(format!("m{:x}", getrandom::u32().unwrap()));
-        fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        builder.mode(0o700);
+        builder.create(&home).unwrap();
         let status = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -61,7 +65,7 @@ fn host_reports_acquisition_and_cleanup_errors() {
                 "--nocapture",
             ])
             .env("ISDS_MCP_FAILURE_CHILD", "1")
-            .env("HOME", &home)
+            .env(if cfg!(windows) { "USERPROFILE" } else { "HOME" }, &home)
             .current_dir(&home)
             .status()
             .unwrap();

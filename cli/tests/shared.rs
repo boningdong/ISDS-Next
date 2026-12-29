@@ -25,7 +25,7 @@ fn isolated(test: &str) -> bool {
     let status = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture"])
         .env("ISDS_TEST_CASE", test)
-        .env("HOME", &home.0)
+        .env(if cfg!(windows) { "USERPROFILE" } else { "HOME" }, &home.0)
         .current_dir(output)
         .status()
         .unwrap();
@@ -258,9 +258,15 @@ fn exact_identity_and_guarded_changes() {
         "capture_foreign"
     );
     next.unwrap().shutdown().unwrap();
-    let discovery = std::env::home_dir().unwrap().join(".isds/simulator");
+    let discovery = std::env::home_dir().unwrap().join(if cfg!(windows) {
+        ".isds/simulator.pipe"
+    } else {
+        ".isds/simulator"
+    });
     fs::write(&discovery, b"foreign").unwrap();
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
+    #[cfg(unix)]
     fs::set_permissions(&discovery, fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(invoke("capture", 1)["code"], "session_conflict");
     let help = Command::new(env!("CARGO_BIN_EXE_isds"))

@@ -308,7 +308,9 @@ fn one_pixel_keeps_both_spikes_in_order() {
     let mut data = vec![];
     trace(&mut data, &[0., 8., -3., 0., 1.], 1);
     let ys: Vec<_> = data[4..]
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|p| f32::from_le_bytes(p[4..].try_into().unwrap()))
         .collect();
     assert_eq!(ys, [0., 8., -3., 1.]);

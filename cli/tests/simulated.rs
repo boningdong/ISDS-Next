@@ -5,7 +5,7 @@ mod support;
 fn invoke(args: &[&str], status: i32) -> Value {
     let home = support::Home::new();
     let output = Command::new(env!("CARGO_BIN_EXE_isds"))
-        .env("HOME", &home.0)
+        .env(if cfg!(windows) { "USERPROFILE" } else { "HOME" }, &home.0)
         .args(args)
         .args(["--simulate", "--json"])
         .env("ISDS_USB_TRACE", "1")

@@ -17,5 +17,5 @@ button:disabled,select:disabled{opacity:.58;cursor:default}
  main.settings{grid-template-columns:1fr;grid-template-rows:minmax(90px,30%) 1fr}
  footer{padding-right:8px}
 }
-@media(max-width:430px){#panel{font-size:0}#panel:after{content:'◫';font-size:18px}header{gap:2px}}
+@media(max-width:430px){#panel{font-size:0}#panel:after{content:'◫';font-size:18px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

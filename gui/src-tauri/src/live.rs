@@ -41,7 +41,7 @@ fn initial(source: Source) -> Settings {
 
 // Offline builds reject the device before election, including retries.
 #[cfg(any(feature = "offline-test", test))]
-fn authorize(source: Source) -> Result<(), Failure> {
+pub fn authorize(source: Source) -> Result<(), Failure> {
     if source == Source::Device {
         return Err(Failure::new(
             "device_missing",
@@ -51,7 +51,8 @@ fn authorize(source: Source) -> Result<(), Failure> {
     let home = std::env::home_dir().ok_or(isds_session::Error::UnsafePath)?;
     if !home.is_absolute()
         || !home.join("isds-offline.fixture").is_file()
-        || home.canonicalize().ok().as_ref() != Some(&home)
+        || !home.symlink_metadata().is_ok_and(|m| m.is_dir())
+        || (cfg!(unix) && home.canonicalize().ok().as_ref() != Some(&home))
         || !home
             .file_name()
             .is_some_and(|s| s.to_string_lossy().starts_with("isds-test-"))

@@ -710,6 +710,8 @@ Run `cargo fetch --locked` once to download missing dependencies including RustF
 Use a normal user account with Xcode Command Line Tools, Rust 1.89 or later, `pkg-config` and libusb 1.0 (tested with 1.0.30).
 Homebrew provides the USB dependencies via `brew install pkg-config libusb`.
 No custom system driver is required.
+For workspace builds first build the [Tauri frontend](gui/README.md) so Rust can embed its local assets.
+CLI-only builds can use `cargo build --locked -p isds`.
 From the workspace root, build with the locked dependencies (Cargo downloads missing crates):
 
 ```sh

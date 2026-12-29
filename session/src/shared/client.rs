@@ -1,9 +1,9 @@
 use super::{protocol::*, state::MAX_BYTES};
+use crate::local::PollFlags;
+use crate::local::Stream;
 use crate::{Client, Error, Identity, Result, local};
 use isds_acquisition::{CaptureId, Frame, Settings};
-use rustix::event::PollFlags;
 use std::io::{ErrorKind, Read};
-use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -163,7 +163,7 @@ impl SharedClient {
     }
 }
 
-fn receive(stream: &mut UnixStream, end: Instant, size: usize) -> Result<Frame> {
+fn receive(stream: &mut Stream, end: Instant, size: usize) -> Result<Frame> {
     if !(1..=MAX_BYTES).contains(&size) {
         return Err(Error::Malformed);
     }

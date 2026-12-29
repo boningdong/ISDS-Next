@@ -1,8 +1,10 @@
 use crate::{Error, Result};
-use rustix::event::{PollFd, PollFlags, poll};
+use Stream as UnixStream;
+pub use rustix::event::PollFlags;
+use rustix::event::{PollFd, poll};
 use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketType};
 use std::io;
-use std::os::unix::net::UnixStream;
+pub use std::os::unix::net::{UnixListener as Listener, UnixStream as Stream};
 use std::path::Path;
 use std::time::Instant;
 
@@ -82,6 +84,12 @@ pub fn ready(stream: &UnixStream, events: PollFlags, end: Instant) -> Result<()>
     } else {
         Ok(())
     }
+}
+
+pub fn readable(stream: &Stream, end: Option<Instant>) -> Result<bool> {
+    let mut fds = [PollFd::new(stream, PollFlags::IN)];
+    wait(&mut fds, end)?;
+    Ok(!fds[0].revents().is_empty())
 }
 
 pub fn address(path: &Path) -> Result<SocketAddrUnix> {

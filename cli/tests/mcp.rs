@@ -11,7 +11,7 @@ fn stdio_negotiates_before_calls_and_retires_on_eof() {
     let home = support::Home::new();
     let mut child = Command::new(env!("CARGO_BIN_EXE_isds"))
         .args(["mcp", "--simulate"])
-        .env("HOME", &home.0)
+        .env(if cfg!(windows) { "USERPROFILE" } else { "HOME" }, &home.0)
         .current_dir(&home.0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

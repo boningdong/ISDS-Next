@@ -1,5 +1,6 @@
 //! One stdio connection corresponds to exactly one shared AI peer.
 mod protocol;
+#[cfg_attr(windows, path = "mcp/windows_stdio.rs")]
 mod stdio;
 #[cfg(test)]
 mod tests;

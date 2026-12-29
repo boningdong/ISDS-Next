@@ -1,8 +1,10 @@
 //! In-process desktop ownership. See `docs/local-sessions.md` for the v1 contract.
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 
+#[cfg_attr(windows, path = "windows/endpoint.rs")]
 mod endpoint;
 mod json;
+#[cfg_attr(windows, path = "windows/local.rs")]
 mod local;
 #[cfg(isds_qualification)]
 pub mod qualification;
@@ -160,11 +162,11 @@ enum SessionWinner<T> {
 fn elect<T>(
     source: Source,
     // Keep the reservation alive through endpoint cleanup on failed initialization.
-    start: impl FnOnce(Reservation, Endpoint, std::os::unix::net::UnixListener) -> Result<T>,
+    start: impl FnOnce(Reservation, Endpoint, local::Listener) -> Result<T>,
 ) -> Result<SessionWinner<T>> {
     reserve_or_attach(source, |directory, reservation| {
         let (endpoint, listener) = directory.bind()?;
-        #[cfg(test)]
+        #[cfg(all(test, unix))]
         tests::pause("bound", None);
         start(reservation, endpoint, listener)
     })
@@ -200,7 +202,7 @@ fn reserve_or_attach<T>(
         Ok(guard) => guard,
         #[cfg(not(isds_qualification))]
         Err(Error::Busy) => {
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             tests::pause("busy", Some(until));
             loop {
                 let remaining = until
@@ -233,7 +235,7 @@ fn reserve_or_attach<T>(
             return Err(Error::Conflict);
         }
     }
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     tests::pause("reserved", None);
     start(directory, reservation).map(SessionWinner::Host)
 }
@@ -243,5 +245,5 @@ pub fn attach(source: Source) -> Result<Client> {
     Directory::open(source, false)?.connect(Instant::now() + TIMEOUT)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;

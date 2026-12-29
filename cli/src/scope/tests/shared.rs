@@ -23,7 +23,7 @@ pub(super) fn isolated_case(name: &str, case: &str) -> bool {
         .args(["--exact", &test, "--nocapture"])
         .env("ISDS_SCOPE_CHILD", &test)
         .env("ISDS_PTY_CASE", case)
-        .env("HOME", &home)
+        .env(if cfg!(windows) { "USERPROFILE" } else { "HOME" }, &home)
         .current_dir(&home)
         .status()
         .unwrap();

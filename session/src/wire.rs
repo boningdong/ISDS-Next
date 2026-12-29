@@ -1,9 +1,9 @@
+use crate::local::PollFlags;
+use crate::local::Stream;
 use crate::shared::protocol::{Envelope, Payload, Reply, Request};
 use crate::{Error, Identity, Result, Source, TIMEOUT, local};
-use rustix::event::PollFlags;
 use serde::{Deserialize, Serialize};
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 const MAX: usize = 65536;
@@ -92,7 +92,7 @@ pub(crate) struct Input {
 
 impl Input {
     /// One nonblocking read per call. Allocate only after the full header.
-    pub fn step(&mut self, stream: &mut UnixStream) -> Result<Option<()>> {
+    pub fn step(&mut self, stream: &mut Stream) -> Result<Option<()>> {
         let header = self.body.is_empty();
         let remaining = if header {
             &mut self.header[self.offset..]
@@ -159,7 +159,7 @@ pub(crate) enum Dispatch {
     Shared(Request),
 }
 
-pub(crate) fn send(stream: &mut UnixStream, frame: &[u8], sent: &mut usize) -> Result<bool> {
+pub(crate) fn send(stream: &mut Stream, frame: &[u8], sent: &mut usize) -> Result<bool> {
     match stream.write(&frame[*sent..]) {
         Ok(0) => return Err(Error::Lost),
         Ok(count) => *sent += count,
@@ -170,12 +170,12 @@ pub(crate) fn send(stream: &mut UnixStream, frame: &[u8], sent: &mut usize) -> R
 }
 
 pub struct Client {
-    stream: Option<UnixStream>,
+    stream: Option<Stream>,
     identity: Identity,
 }
 
 impl Client {
-    pub(crate) fn hello(stream: UnixStream, identity: Identity, end: Instant) -> Result<Self> {
+    pub(crate) fn hello(stream: Stream, identity: Identity, end: Instant) -> Result<Self> {
         let mut client = Self {
             stream: Some(stream),
             identity,
@@ -199,13 +199,10 @@ impl Client {
 
     /// Returns false on idle expiry. Once a message begins it has two seconds to finish.
     pub fn wait_for_end(&mut self, idle: Duration) -> Result<bool> {
-        use rustix::event::PollFd;
-        let mut fds = [PollFd::new(
+        if !local::readable(
             self.stream.as_ref().ok_or(Error::Lost)?,
-            PollFlags::IN,
-        )];
-        local::wait(&mut fds, Instant::now().checked_add(idle))?;
-        if fds[0].revents().is_empty() {
+            Instant::now().checked_add(idle),
+        )? {
             return Ok(false);
         }
         let result = self.receive(Kind::Ending, Instant::now() + TIMEOUT);
@@ -221,7 +218,7 @@ impl Client {
     pub(crate) fn call<T>(
         &mut self,
         request: Request,
-        read: impl FnOnce(Reply, &mut UnixStream, Instant) -> Result<T>,
+        read: impl FnOnce(Reply, &mut Stream, Instant) -> Result<T>,
     ) -> Result<T> {
         let end = Instant::now() + TIMEOUT;
         if self.wait_for_end(Duration::ZERO)? {

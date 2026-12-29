@@ -178,7 +178,21 @@ impl CaptureOwner {
                 return Err(Error::Ownership);
             }
         }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // FILE_SHARE_READ | FILE_SHARE_WRITE (no delete) and OPEN_REPARSE_POINT.
+            options.share_mode(3).custom_flags(0x00200000);
+        }
         let owner = options.open(path).map_err(|_| Error::Ownership)?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            let metadata = owner.metadata().map_err(|_| Error::Ownership)?;
+            if !metadata.is_file() || metadata.file_attributes() & 0x400 != 0 {
+                return Err(Error::Ownership);
+            }
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
