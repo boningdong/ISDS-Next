@@ -198,8 +198,11 @@ export function plot(
       if (cyber && align === "right") ctx.fillText(str, x, y, x - 4);
       else ctx.fillText(str, x, y);
     }
+    function tagWidth(str: string) {
+      return str.length * 7 + 9;
+    }
     function tag(str: string, x: number, y: number, c: string) {
-      const size = str.length * 7 + 9;
+      const size = tagWidth(str);
       ctx.fillStyle = c;
       ctx.beginPath();
       if (ctx.roundRect)
@@ -420,12 +423,16 @@ export function plot(
     if (!meta?.raw[s.source] && !s.spectrum && ty >= top && ty <= bot) {
       const next = editedTrigger(packet?.status, s);
       const label = (next ? "Next " : "") + (s.level / 10).toFixed(2) + " V";
-      tag(
-        label,
-        Math.min(right - 13, w - label.length * 3.5 - (h < 76 ? 65 : 6)),
-        ty,
-        guide,
-      );
+      let x = Math.min(right - 13, w - label.length * 3.5 - (h < 76 ? 65 : 6));
+      const values = document.getElementById("measurements");
+      if (values) {
+        const button = values.getBoundingClientRect();
+        const plot = canvas.getBoundingClientRect();
+        // Keep the tag centered on the exact trigger voltage.
+        if (plot.top + ty - 9 <= button.bottom)
+          x = Math.min(x, button.left - plot.left - 4 - tagWidth(label) / 2);
+      }
+      tag(label, x, ty, guide);
     }
     if (s.cursor)
       s.points.forEach((p, i) => {

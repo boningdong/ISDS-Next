@@ -99,6 +99,81 @@ async function visiblePlot(page, output, name) {
   );
 }
 
+async function upperGuide(page, output) {
+  const canvas = page.locator("canvas");
+  const box = await canvas.boundingBox();
+  const held = await page.evaluate(() => [
+    window.latest.frame.number,
+    window.latest.frame.pan,
+  ]);
+  // Observe the actual painted marker, including its background and padding.
+  await canvas.evaluate((c) => {
+    const ctx = c.getContext("2d");
+    const { roundRect, fillText } = ctx;
+    let rect;
+    ctx.roundRect = function (...args) {
+      rect = args.slice(0, 4);
+      return roundRect.apply(this, args);
+    };
+    ctx.fillText = function (label, ...args) {
+      if (label.startsWith("Next ")) c.guide = { label, rect };
+      return fillText.call(this, label, ...args);
+    };
+  });
+  for (const [y, level] of [
+    [26, "3.20"],
+    [25, "3.60"],
+    [27, "2.80"],
+    [30, "1.50"],
+  ]) {
+    await page.mouse.move(box.x + 70, box.y + y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 110, box.y + y, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForFunction(
+      (level) =>
+        document.querySelector("canvas").guide?.label === `Next ${level} V`,
+      level,
+    );
+    const bounds = await canvas.evaluate((c) => {
+      const [x, y, w, h] = c.guide.rect;
+      const plot = c.getBoundingClientRect();
+      const button = document
+        .querySelector("#measurements")
+        .getBoundingClientRect();
+      return {
+        left: plot.left + x,
+        right: plot.left + x + w,
+        top: plot.top + y,
+        bottom: plot.top + y + h,
+        valuesLeft: button.left,
+        valuesBottom: button.bottom,
+      };
+    });
+    console.log("guide", level, bounds);
+    await page.screenshot({ path: resolve(output, `guide-${level}.png`) });
+    assert(
+      bounds.right < bounds.valuesLeft || bounds.top > bounds.valuesBottom,
+    );
+    assert(Math.abs((bounds.top + bounds.bottom) / 2 - box.y - y) < 0.5);
+    assert.deepEqual(
+      await page.evaluate(() => [
+        window.latest.frame.number,
+        window.latest.frame.pan,
+      ]),
+      held,
+    );
+    const footer = await page.locator("#summary").innerText();
+    assert(footer.includes("0.50 V") && footer.includes(level + " V"));
+  }
+  await canvas.evaluate((c) => {
+    const ctx = c.getContext("2d");
+    delete ctx.roundRect;
+    delete ctx.fillText;
+    delete c.guide;
+  });
+}
+
 async function gestures(page, output, mode) {
   const canvas = page.locator("canvas");
   const state = () =>
@@ -281,6 +356,7 @@ export async function checkCompact(page, home, output) {
         if (open) {
           await page.setViewportSize({ width: 360, height: 340 });
           await page.waitForTimeout(200);
+          if (mode === "Scope") await upperGuide(page, output);
           await gestures(page, output, mode);
         }
         await page.locator("footer button").click();
