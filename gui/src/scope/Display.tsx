@@ -166,7 +166,10 @@ export function Readings({
     const observer = new ResizeObserver(() => {
       // A docked table can claim 45vh plus its case gap. Base this decision
       // on the article, so hiding the table cannot resize its own threshold.
-      const limit = floating ? (article.clientWidth < 465 ? 380 : 210)
+      const limit = floating
+        ? article.clientWidth < 465
+          ? 380
+          : 210
         : Math.min(380, 150 + window.innerHeight * 0.45);
       const small =
         article.clientHeight < limit && !article.closest(".settings");
