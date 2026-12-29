@@ -14,8 +14,28 @@ assert.equal(
   "eb5628dc2cb14c62d6e5f9c96aa3ee7f81e045ced2d16c1d6bf0e3cd15fdb943",
 );
 const browser = await chromium.launch({ channel: "chrome" });
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-const ref = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const options = {
+  viewport: { width: 1440, height: 900 },
+  deviceScaleFactor: Number(process.env.DPR || 1),
+};
+const page = await browser.newPage(options);
+const ref = await browser.newPage(options);
+for (const p of [ref, page])
+  await p.addInitScript(() => {
+    const stroke = CanvasRenderingContext2D.prototype.stroke;
+    CanvasRenderingContext2D.prototype.stroke = function (...args) {
+      const result = stroke.apply(this, args);
+      const c = this.canvas;
+      if (c.isConnected)
+        window.lastPaint = [
+          c.width,
+          c.height,
+          document.body.dataset.look,
+          document.body.dataset.theme,
+        ];
+      return result;
+    };
+  });
 const errors = [];
 page.on("pageerror", (e) => {
   errors.push(e.message);
@@ -48,6 +68,14 @@ await page.addInitScript(() => {
     invoke: async (cmd, args) => {
       const result = await window.rust(cmd, args);
       if (result.Err) throw result.Err;
+      if (cmd === "poll") {
+        const data = Uint8Array.from(result.Ok);
+        window.latest = JSON.parse(
+          new TextDecoder().decode(
+            data.slice(4, 4 + new DataView(data.buffer).getUint32(0, true)),
+          ),
+        );
+      }
       return cmd === "poll" ? Uint8Array.from(result.Ok).buffer : result.Ok;
     },
   };
@@ -65,6 +93,22 @@ await page.route("http://localhost/**", (route) => {
 const log = [];
 const click = (selector) => page.locator(selector).click({ timeout: 4000 });
 const shot = async (p, name) => {
+  await p.waitForFunction(
+    () => {
+      const c = document.querySelector("canvas"),
+        [w, h, look, theme] = window.lastPaint ?? [];
+      return (
+        w === Math.round(c.clientWidth * devicePixelRatio) &&
+        h === Math.round(c.clientHeight * devicePixelRatio) &&
+        c.width === w &&
+        c.height === h &&
+        document.body.dataset.look === look &&
+        document.body.dataset.theme === theme
+      );
+    },
+    null,
+    { timeout: 6000 },
+  );
   await p.evaluate(async () => {
     await document.fonts.ready;
     await new Promise((done) =>
@@ -218,6 +262,32 @@ try {
       name: "CH1 volts per division",
       exact: true,
     });
+    const b = await dial.boundingBox();
+    await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await p.mouse.down({ button: "right" });
+    await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2 - 20);
+    await p.mouse.up({ button: "right" });
+    assert.equal(await dial.getAttribute("aria-valuenow"), "2");
+    for (const [key, angle, sweep] of [
+      ["Home", -135, 0],
+      ["End", 135, 100],
+      ["ArrowLeft", 67.5, 75],
+      ["ArrowLeft", 0, 50],
+    ]) {
+      await dial.press(key);
+      if (p === page) await click("#gear");
+      assert.deepEqual(
+        await p
+          .locator(".knob-sample[data-look=cyber]")
+          .evaluate((el) =>
+            ["--turn", "--sweep"].map((k) =>
+              parseFloat(getComputedStyle(el).getPropertyValue(k)),
+            ),
+          ),
+        [angle, sweep],
+      );
+      if (p === page) await p.keyboard.press("Escape");
+    }
     await dial.press("End");
     assert.equal(await dial.getAttribute("aria-valuenow"), "4");
     await dial.press("ArrowLeft");
@@ -228,6 +298,15 @@ try {
     await p.mouse.down();
     await p.mouse.move(box.x + box.width / 2 + 35, box.y + 18);
     await p.mouse.up();
+    if (p === page) {
+      await p.waitForFunction(() => window.latest.frame.pan > 400);
+      const pan = await p.evaluate(() => window.latest.frame.pan);
+      await click("#minus");
+      await p.waitForFunction(() => window.latest.frame.span === 1000);
+      assert.equal(await p.evaluate(() => window.latest.frame.pan), pan);
+      await click("#plus");
+      await p.waitForFunction(() => window.latest.frame.span === 2000);
+    }
     await p.locator("#grid").click();
     assert.equal(
       await p.locator("#grid").getAttribute("aria-pressed"),
@@ -261,7 +340,20 @@ try {
   await page.mouse.down();
   await page.mouse.move(bounds.x + bounds.width * 0.45, bounds.y + 160);
   await page.mouse.up();
-  assert.match(await page.locator("#delta").textContent(), /Δ/);
+  assert.match(await page.locator("#delta").textContent(), /Δ 4\d\d.*µs/);
+  await page.reload();
+  await page.getByText(/Simulated · Paused/).waitFor({ timeout: 6000 });
+  await page.selectOption("#rate", "48000000");
+  await page.waitForFunction(() => window.latest.rate === 48000000);
+  assert.equal(await page.locator("#time").innerText(), "200 µs/div");
+  await click("#pause");
+  await page.waitForFunction(() =>
+    document.querySelector("#time").innerText.includes("33.33"),
+  );
+  await click("#cursor");
+  assert.equal(await page.locator("#delta").innerText(), "Δ 100 µs");
+  await page.selectOption("#rate", "1000000");
+  await page.waitForFunction(() => window.latest.frame.rate === 1000000);
   await click("#expand");
   await click("#expand");
   await click("#single");
@@ -276,6 +368,10 @@ try {
     .filter({ hasText: "Recording" })
     .waitFor({ timeout: 4000 });
   await page.keyboard.press("Escape");
+  await page.reload();
+  await page
+    .getByText(/Simulated · Single · Recording/)
+    .waitFor({ timeout: 6000 });
   await click("#record");
   await click("#library");
   await page
@@ -292,6 +388,12 @@ try {
     .first()
     .waitFor({ timeout: 8000 });
   await shot(page, "replay");
+  await page.reload();
+  await page
+    .locator("#status")
+    .filter({ hasText: "Recorded" })
+    .waitFor({ timeout: 6000 });
+  await click("#cursor");
   await page.getByRole("button", { name: "Spectrum", exact: true }).click();
   await page
     .locator("#delta")

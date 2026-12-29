@@ -1,4 +1,4 @@
-import { Face, variables } from "../shared/Controls";
+import { Face, variables, position } from "../shared/Controls";
 import { themes } from "./colors";
 import {
   appearance,
@@ -21,10 +21,12 @@ export function Settings({
   measure,
   onTab,
   scale,
+  fraction,
 }: {
   measure: boolean;
   onTab: (value: boolean) => void;
   scale: number;
+  fraction: number;
 }) {
   const { look, profiles, unsaved } = useDesign();
   const p = profiles[look],
@@ -154,6 +156,7 @@ export function Settings({
                       aria-hidden="true"
                       data-look={id}
                       data-value={scale}
+                      style={id === "cyber" ? position(fraction) : undefined}
                       className="knob-sample"
                     >
                       <Face />

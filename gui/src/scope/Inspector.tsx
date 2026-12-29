@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { Face, Icon, variables } from "../shared/Controls";
+import { Face, Icon, variables, position } from "../shared/Controls";
 import { icons } from "../shared/icons";
 import { useDesign } from "../settings/preferences";
 import {
@@ -34,10 +34,7 @@ function Dial({ label, value, min, max, text, unit, change, big }: DialProps) {
       <div
         className={"dial" + (big ? " big" : "")}
         data-look={look}
-        style={variables({
-          "--turn": fraction * 270 - 135 + "deg",
-          "--sweep": fraction * 100,
-        })}
+        style={position(fraction)}
         role="slider"
         aria-label={label}
         aria-valuemin={min}
@@ -46,9 +43,13 @@ function Dial({ label, value, min, max, text, unit, change, big }: DialProps) {
         aria-valuetext={reading}
         tabIndex={0}
         onPointerDown={(e) => {
+          if (e.button !== 0 || !e.isPrimary) return;
           start.current = [e.clientY, value];
           e.currentTarget.setPointerCapture(e.pointerId);
         }}
+        onPointerCancel={(e) =>
+          e.currentTarget.releasePointerCapture(e.pointerId)
+        }
         onPointerMove={(e) => {
           if (e.currentTarget.hasPointerCapture(e.pointerId))
             update(

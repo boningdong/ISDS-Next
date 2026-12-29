@@ -1,6 +1,11 @@
 import type { CSSProperties } from "react";
 export const variables = (values: Record<string, string | number>) =>
   values as CSSProperties;
+export const position = (fraction: number) =>
+  variables({
+    "--turn": fraction * 270 - 135 + "deg",
+    "--sweep": fraction * 100,
+  });
 export function Face({ stepped = false }) {
   const count = stepped ? 16 : 24;
   const arc = "M21.716 78.284A40 40 0 1 1 78.284 78.284";

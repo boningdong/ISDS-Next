@@ -246,7 +246,12 @@ function App() {
           )}
         </article>
         {settings ? (
-          <Settings measure={measure} onTab={tab} scale={volts[s.scale[0]]} />
+          <Settings
+            measure={measure}
+            onTab={tab}
+            scale={volts[s.scale[0]]}
+            fraction={s.scale[0] / (volts.length - 1)}
+          />
         ) : (
           <Inspector />
         )}

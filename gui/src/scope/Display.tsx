@@ -42,6 +42,7 @@ export function Canvas() {
       ref={ref}
       aria-label="Two-channel oscilloscope"
       onPointerDown={(e) => {
+        if (e.button !== 0 || !e.isPrimary) return;
         const g = geometry.current;
         if (!g) return;
         const { offsetX: x, offsetY: y } = e.nativeEvent,
@@ -92,6 +93,7 @@ export function Canvas() {
           drag.current?.(offsetX, offsetY);
       }}
       onLostPointerCapture={() => (drag.current = null)}
+      onPointerCancel={() => (drag.current = null)}
     />
   );
 }

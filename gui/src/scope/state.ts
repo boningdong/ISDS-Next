@@ -145,9 +145,10 @@ export function subscribe(canvas: HTMLCanvasElement, paint: () => void) {
     dirty = true,
     lastReading = 0;
   const resize = new ResizeObserver(() => {
-    dirty = true;
+    if (!stopped) paint();
   });
   resize.observe(canvas);
+  window.addEventListener("resize", paint);
   const unsubscribe = useView.subscribe(() => {
     dirty = true;
   });
@@ -206,6 +207,7 @@ export function subscribe(canvas: HTMLCanvasElement, paint: () => void) {
   return () => {
     stopped = true;
     resize.disconnect();
+    window.removeEventListener("resize", paint);
     unsubscribe();
   };
 }
