@@ -1,5 +1,6 @@
 //! Desktop command boundary for shared Rust instrument operations.
 pub mod live;
+pub mod packet;
 
 use isds_instrument::failure::Failure;
 use isds_session::Source;
@@ -31,6 +32,27 @@ pub type State = Mutex<Desktop>;
 
 pub mod commands {
     use super::*;
+    #[tauri::command]
+    pub async fn poll(
+        state: tauri::State<'_, State>,
+        view: packet::Viewport,
+    ) -> Result<tauri::ipc::Response, Failure> {
+        state
+            .lock()
+            .map_err(|_| Failure::new("worker", "Instrument stopped"))?
+            .poll(view)
+            .map(tauri::ipc::Response::new)
+    }
+    #[tauri::command]
+    pub async fn action(
+        state: tauri::State<'_, State>,
+        action: packet::Action,
+    ) -> Result<(), Failure> {
+        state
+            .lock()
+            .map_err(|_| Failure::new("worker", "Instrument stopped"))?
+            .action(action)
+    }
     #[tauri::command]
     pub async fn connect(state: tauri::State<'_, State>, simulator: bool) -> Result<(), Failure> {
         state

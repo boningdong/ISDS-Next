@@ -1,4 +1,5 @@
 #root{display:contents}
+.notice{position:absolute;z-index:3;top:0;background:var(--surface);color:var(--ink);white-space:normal}
 body:has(main.settings){grid-template-rows:auto 1fr auto}
 main.settings{grid-template-columns:minmax(0,1fr) 336px}
 main.settings #lab{position:static;max-height:none;min-height:0;box-shadow:none;border-radius:0;overflow:auto}

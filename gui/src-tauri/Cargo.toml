@@ -24,3 +24,7 @@ rfd = "0.15"
 
 [build-dependencies]
 tauri-build = "2"
+
+[[example]]
+name = "offline"
+required-features = ["offline-test"]

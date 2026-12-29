@@ -2,7 +2,10 @@ import { createRoot } from "react-dom/client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Settings } from "./settings/Settings";
 import { apply, useDesign } from "./settings/preferences";
-import { connect, message } from "./backend/session";
+import {edit,send,start,useSession,useView,volts} from './scope/state'
+import {Canvas,Readings} from './scope/Display'
+import {Inspector} from './scope/Inspector'
+import {Toolbar,Footer,pause} from './scope/Toolbar'
 import "./styles/base.css";
 import "./styles/instrument.css";
 import "./styles/cyberpunk.css";
@@ -13,35 +16,36 @@ function App() {
   const { look, profiles } = useDesign();
   const [settings, show] = useState(false),
     [measure, tab] = useState(false);
-  const [error, report] = useState(""),
-    [source, setSource] = useState("");
+  const {error,source,status,connected,busy}=useSession()
+  const s=useView()
+  const [panel,setPanel]=useState(!matchMedia('(max-width:920px)').matches)
+  const [saved,expand]=useState<boolean|null>(null)
   const gear = useRef<HTMLButtonElement>(null),
     back = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => apply(look, profiles[look]), [look, profiles]);
-  async function start(sim = false) {
-    report("");
-    try {
-      await connect(sim);
-      setSource(sim ? "Simulated" : "Device");
-    } catch (e) {
-      report(message(e));
-    }
-  }
+  useLayoutEffect(()=>{document.body.classList.toggle('wide',!settings&&!panel)},[panel,settings])
   useEffect(() => {
     void start();
+    const narrow=matchMedia('(max-width:920px)')
+    const resize=()=>setPanel(!narrow.matches)
+    narrow.addEventListener('change',resize)
+    return ()=>narrow.removeEventListener('change',resize)
   }, []);
   useEffect(() => {
     if (settings) back.current?.focus();
     const key = (e: KeyboardEvent) => {
+      if(document.querySelector('dialog[open]'))return
       if (e.key === "Escape" && settings) {
         show(false);
         gear.current?.focus();
       }
-      if (
-        e.key === "d" &&
-        !(e.target as Element).matches("input,select,button,[role=slider]")
-      )
-        show(!settings);
+      if ((e.target as Element).matches("input,select,button,[role=slider]")||e.metaKey||e.ctrlKey||e.altKey)return
+      if(e.key==='d')show(!settings)
+      if(settings)return
+      const view=useView.getState()
+      if(e.key==='c')edit({cursor:!view.cursor})
+      if(e.key==='m')edit({overlay:!view.overlay})
+      if(e.key===' '){e.preventDefault();pause()}
     };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
@@ -77,11 +81,11 @@ function App() {
           </>
         ) : (
           <nav>
-            <button aria-pressed>Scope</button>
+            <button aria-pressed={!s.spectrum} onClick={()=>edit({spectrum:false})}>Scope</button>
           </nav>
         )}
-        <span className="push device">{source}</span>
-        <button id="panel" hidden={settings}>
+        <button className="push device" title="Disconnect" onClick={()=>{if(confirm('Disconnect from the session? An owned session will end for everyone.'))void send({op:'disconnect'})}}>{source}{status&&(status.owner?' / Host':' / Attached')}</button>
+        <button id="panel" hidden={settings} aria-label="Panel" aria-pressed={panel} onClick={()=>setPanel(!panel)}>
           ◫ &nbsp;Panel
         </button>
         <button
@@ -105,24 +109,27 @@ function App() {
           </svg>
         </button>
       </header>
-      <div className="tools" hidden={settings} />
+      {!settings&&<Toolbar expanded={saved!==null} toggle={()=>{if(saved===null){expand(panel);setPanel(false)}else{setPanel(saved);expand(null)}}}/>}
       <main className={settings ? "settings" : ""}>
         <article>
           <div id="display">
-            {!settings && error && (
+            <Canvas/>
+            {!settings && !connected && (
               <div className="empty" role="alert">
-                {error}
+                {error|| (busy?'Connecting…':'Disconnected')}
                 <div>
-                  <button onClick={() => start()}>Reconnect</button>
-                  <button onClick={() => start(true)}>Simulator</button>
+                  <button disabled={busy} onClick={async() => {if(source)await send({op:'disconnect'});await start()}}>Reconnect</button>
+                  <button disabled={busy} onClick={async() => {if(source)await send({op:'disconnect'});await start(true)}}>Simulator</button>
                 </div>
               </div>
             )}
           </div>
+          {connected&&error&&<button className="notice" onClick={()=>useSession.setState({error:''})}>{error} ×</button>}
+          {connected&&<Readings expanded={saved!==null} preview={settings&&measure}/>}
         </article>
-        {settings && <Settings measure={measure} onTab={tab} scale={1} />}
+        {settings ? <Settings measure={measure} onTab={tab} scale={volts[s.scale[0]]} />:<Inspector/>}
       </main>
-      <footer>{source || "Disconnected"}</footer>
+      <Footer/>
     </>
   );
 }

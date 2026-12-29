@@ -1,0 +1,33 @@
+//! Test-only JSON lines adapter for the browser harness. No listener or device factory.
+use isds_desktop::Desktop;
+use isds_instrument::failure::Failure;
+use serde_json::{Value, json};
+use std::io::{self, BufRead};
+
+fn exchange(app: &mut Desktop, input: Value) -> Result<Value, Failure> {
+    let invalid = || Failure::new("invalid", "Invalid test request");
+    match input["cmd"].as_str() {
+        Some("connect") => app.connect(input["simulator"].as_bool().ok_or_else(invalid)?)?,
+        Some("poll") => {
+            return app
+                .poll(serde_json::from_value(input["view"].clone()).map_err(|_| invalid())?)
+                .map(|v| json!(v));
+        }
+        Some("action") => {
+            app.action(serde_json::from_value(input["action"].clone()).map_err(|_| invalid())?)?
+        }
+        _ => return Err(invalid()),
+    }
+    Ok(Value::Null)
+}
+fn main() {
+    let mut app = Desktop::default();
+    for line in io::stdin().lock().lines().map_while(Result::ok) {
+        let result = exchange(&mut app, serde_json::from_str(&line).unwrap_or_default());
+        println!("{}", json!(result));
+    }
+    if let Err(e) = app.close() {
+        eprintln!("{}", e.message);
+        std::process::exit(1)
+    }
+}

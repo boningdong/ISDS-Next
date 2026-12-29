@@ -9,3 +9,41 @@ export async function connect(simulator = false) {
   if (!isTauri()) throw new Error("Open the desktop application to connect.");
   z.null().parse(await invoke("connect", { simulator }));
 }
+
+const finite=z.number().finite()
+const values=z.array(finite.nullable()).length(5).nullable()
+const frame=z.object({
+ number:z.string().regex(/^\d+$/),raw:z.boolean(),estimated:z.boolean(),unknown:z.boolean(),
+ rate:finite.positive(),length:z.int().positive(),span:finite.positive(),total:finite.positive(),start:finite.min(0).max(1),pan:finite,hit:z.boolean(),
+ values:z.array(values).length(2),continuity:z.string(),spectrum:z.boolean(),frequency:finite,peak:finite
+})
+const header=z.object({v:z.literal(1),basis:z.string(),owner:z.boolean(),ai:z.string(),rates:z.array(z.int().positive()),rate:z.int().positive(),length:z.int().positive(),pending:z.boolean(),status:z.string(),held:z.boolean(),frame:frame.nullable()})
+export type Status=z.infer<typeof header>
+export type Frame=z.infer<typeof frame>
+export type Packet={status:Status,plots:Float32Array[]}
+export function decode(data:ArrayBuffer):Packet{
+ if(!(data instanceof ArrayBuffer)||data.byteLength>600000||data.byteLength<4)throw Error('Invalid frame size')
+ const view=new DataView(data)
+ const size=view.getUint32(0,true)
+ if(size>65536)throw Error('Invalid metadata')
+ const status=header.parse(JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(new Uint8Array(data,4,size))))
+ let pos=4+size
+ const plots:Float32Array[]=[]
+ if(status.frame)for(let i=0;i<4;i++){
+ const count=view.getUint32(pos,true);pos+=4
+ if(count>16384||pos+count*8>data.byteLength)throw Error('Invalid trace')
+ const points=new Float32Array(count*2)
+ for(let j=0;j<points.length;j++,pos+=4){
+ const value=view.getFloat32(pos,true)
+ if(!Number.isFinite(value)||(j%2===0&&(value<0||value>1||(j>0&&value<points[j-2]))))throw Error('Invalid point')
+ points[j]=value
+ }
+ plots.push(points)
+ }
+ if(pos!==data.byteLength)throw Error('Unexpected frame tail')
+ return {status,plots}
+}
+export type Action={op:'rate',basis:string,rate:number}|{op:'reclaim',basis:string}|{op:'pause'|'resume'|'disconnect'}
+export async function action(action:Action){z.null().parse(await invoke('action',{action}))}
+export type Viewport={width:number,time_us:number,pan:number,level:number,source:number,falling:boolean,mode:number,spectrum:boolean}
+export async function poll(view:Viewport){return decode(await invoke<ArrayBuffer>('poll',{view}))}
