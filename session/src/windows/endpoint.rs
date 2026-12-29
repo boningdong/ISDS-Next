@@ -127,7 +127,23 @@ impl Directory {
         ))
     }
     fn join(&self, instance: u64, until: Instant) -> Result<Client> {
-        let stream = local::connect(&self.pipe(instance))?;
+        // Another client can connect just before the listener replaces its
+        // pending instance. Retry that pipe only, within the original deadline.
+        let pipe = self.pipe(instance);
+        let stream = loop {
+            match local::connect(&pipe) {
+                Err(e)
+                    if e.raw_os_error()
+                        == Some(windows_sys::Win32::Foundation::ERROR_PIPE_BUSY as i32) =>
+                {
+                    if Instant::now() >= until {
+                        return Err(Error::Timeout);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                result => break result?,
+            }
+        };
         local::verify(&stream)?;
         Client::hello(
             stream,

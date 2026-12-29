@@ -257,4 +257,28 @@ pub fn ready(stream: &Stream, flags: PollFlags, end: Instant) -> Result<()> {
     } else {
         Ok(())
     }
+
+    #[test]
+    fn private_pipe_verifies_both_ends_and_observes_disconnect() {
+        let (mut client, mut server) = Stream::pair().unwrap();
+        verify(&client).unwrap();
+        verify(&server).unwrap();
+        assert!(!readable(&server, Some(Instant::now())).unwrap());
+        assert_eq!(
+            ready(&server, PollFlags::IN, Instant::now()),
+            Err(Error::Timeout)
+        );
+        client.write_all(b"session").unwrap();
+        ready(
+            &server,
+            PollFlags::IN,
+            Instant::now() + Duration::from_secs(1),
+        )
+        .unwrap();
+        let mut data = [0; 7];
+        server.read_exact(&mut data).unwrap();
+        assert_eq!(&data, b"session");
+        drop(client);
+        assert!(server.closed());
+    }
 }
