@@ -54,6 +54,8 @@ export function channel(
 export const useSession = create(() => ({
   offline: false,
   source: "",
+  owner: false,
+  recording: false,
   error: "",
   status: null as Status | null,
   connected: false,
@@ -66,16 +68,27 @@ export function current() {
   return packet;
 }
 let token = 0;
-function restore(info: Session) {
+function restore(info: Session, interrupted = "") {
   token = info.generation;
   generation++;
   packet = undefined;
+  if (info.trigger) {
+    const { mode, source, falling, level } = info.trigger;
+    edit({
+      mode,
+      source: source - 1,
+      edge: Number(falling),
+      level: Math.round(level * 10),
+    });
+  }
   update({
     source: info.source,
+    owner: info.owner,
+    recording: info.recording,
     offline: info.offline,
-    connected: !!info.source || info.player,
+    connected: !interrupted && (!!info.source || info.player),
     status: null,
-    error: "",
+    error: interrupted,
   });
 }
 export async function initialize() {
@@ -115,8 +128,19 @@ export async function open() {
 export async function send(command: Action) {
   const before = token;
   if (!before || useSession.getState().busy) return false;
-  generation++;
   const closing = command.op === "disconnect";
+  const { source, owner } = useSession.getState();
+  if (
+    closing &&
+    source &&
+    !confirm(
+      owner
+        ? "Disconnect? Hosting will end for all clients and any active recording will stop."
+        : "Disconnect? Any local recording will stop. The host will keep running.",
+    )
+  )
+    return false;
+  generation++;
   if (closing) update({ busy: true });
   try {
     const info = await action(before, command);
@@ -125,13 +149,28 @@ export async function send(command: Action) {
     return true;
   } catch (e) {
     if (before === token) {
-      if (closing) restore(await bootstrap());
+      if (closing) await reconcile();
       update({ error: message(e) });
     }
     return false;
   } finally {
     if (closing) update({ busy: false });
   }
+}
+async function reconcile(error = "") {
+  const id = generation;
+  update({ busy: true });
+  try {
+    const info = await bootstrap();
+    if (id === generation) restore(info, error);
+  } catch (e) {
+    update({ error: message(e), connected: false });
+  } finally {
+    update({ busy: false });
+  }
+}
+export async function recover() {
+  if (!useSession.getState().busy) await reconcile();
 }
 export async function retry(simulator = false) {
   const { busy, source } = useSession.getState();
@@ -201,15 +240,19 @@ export function subscribe(canvas: HTMLCanvasElement, paint: () => void) {
             (now - lastReading >= 120 &&
               old?.frame?.number !== result.status.frame?.number)
           ) {
-            update({ status: result.status });
+            update({
+              status: result.status,
+              owner: result.status.owner,
+              recording: result.status.recording,
+            });
             lastReading = now;
           }
           dirty = true;
         }
       } catch (e) {
-        if (id === generation) {
+        if (id === generation && !stopped) {
           packet = undefined;
-          update({ error: message(e), connected: false, status: null });
+          await reconcile(message(e));
           dirty = true;
         }
       }

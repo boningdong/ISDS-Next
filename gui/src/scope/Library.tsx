@@ -42,13 +42,8 @@ export function Library() {
           ))}
           {source && (
             <button
-              onClick={() => {
-                if (
-                  confirm("Disconnect? An owned session will end for everyone.")
-                ) {
-                  dialog.current?.close();
-                  void send({ op: "disconnect" });
-                }
+              onClick={async () => {
+                if (await send({ op: "disconnect" })) dialog.current?.close();
               }}
             >
               Disconnect

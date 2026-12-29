@@ -24,7 +24,12 @@ impl Desktop {
                 Source::Simulator => "Simulated",
                 Source::Device => "Device",
             });
-        serde_json::json!({"generation":self.generation,"source":source,"player":self.player.is_some(),"offline":self.offline})
+        serde_json::json!({
+            "generation":self.generation,"source":source,"player":self.player.is_some(),"offline":self.offline,
+            "owner": self.live.as_ref().is_some_and(|l| l.host.is_some()),
+            "recording": self.library.recording(),
+            "trigger": self.live.as_ref().map(|l| packet::trigger(l.requested_trigger))
+        })
     }
     pub fn bootstrap(&mut self) -> serde_json::Value {
         let first = self.generation == 0;

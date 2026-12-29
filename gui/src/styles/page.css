@@ -1,6 +1,14 @@
 #root {
   display: contents;
 }
+.compact-role {
+  display: none;
+}
+@media (max-width: 1050px) {
+  .compact-role {
+    display: inline;
+  }
+}
 .transport {
   display: flex;
   align-items: center;

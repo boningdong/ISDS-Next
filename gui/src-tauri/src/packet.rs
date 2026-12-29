@@ -7,6 +7,15 @@ use isds_instrument::{failure::Failure, snapshot::Snapshot};
 use serde::Deserialize;
 use serde_json::json;
 
+pub(crate) fn trigger(c: Config) -> serde_json::Value {
+    let mode = match c.mode {
+        Mode::Auto => 0,
+        Mode::Normal => 1,
+        Mode::Single => 2,
+    };
+    json!({"mode":mode,"source":c.source,"falling":c.edge==Edge::Falling,"level":c.level_v})
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Viewport {
@@ -160,7 +169,7 @@ fn signals(s: &Snapshot, v: &Viewport, bytes: &mut Vec<u8>) -> serde_json::Value
         }));
     }
     let meta = s.frame.metadata();
-    json!({"number":meta.id.number.to_string(),"raw":raw,"spectra":spectra,"estimated":s.estimated(),"unknown":meta.applied.is_none(),
+    json!({"number":meta.id.number.to_string(),"trigger":trigger(s.config),"raw":raw,"spectra":spectra,"estimated":s.estimated(),"unknown":meta.applied.is_none(),
         "rate":rate,"length":n,"span":len as f64*1e6/rate,"total":total,"start":start as f64/n as f64,
         "pan":(start as f64+len as f64/2.-center as f64)*1e6/rate,"hit":s.event.is_some(),"values":values,
         "continuity":continuity,"spectrum":v.spectrum,"frequency":frequency,"peak":peak*1.1})

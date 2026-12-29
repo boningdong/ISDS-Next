@@ -6,6 +6,7 @@ import {
   edit,
   open,
   retry,
+  recover,
   send,
   initialize,
   useSession,
@@ -26,7 +27,8 @@ function App() {
   const { look, profiles } = useDesign();
   const [settings, show] = useState(false),
     [measure, tab] = useState(false);
-  const { error, source, status, connected, busy, offline } = useSession();
+  const { error, source, status, connected, busy, offline, owner, recording } =
+    useSession();
   const s = useView();
   const [panel, setPanel] = useState(!matchMedia("(max-width:920px)").matches);
   const [saved, expand] = useState<boolean | null>(null);
@@ -121,17 +123,11 @@ function App() {
         <button
           className="push device"
           title="Disconnect"
-          onClick={() => {
-            if (
-              confirm(
-                "Disconnect from the session? An owned session will end for everyone.",
-              )
-            )
-              void send({ op: "disconnect" });
-          }}
+          disabled={!source || busy}
+          onClick={() => void send({ op: "disconnect" })}
         >
           {source}
-          {status && (status.owner ? " / Host" : " / Attached")}
+          {source && (owner ? " / Host" : " / Attached")}
         </button>
         <button
           id="panel"
@@ -191,6 +187,12 @@ function App() {
                       ? "Offline file mode"
                       : "Disconnected")}
                 <div>
+                  {source && (
+                    <button disabled={busy} onClick={recover}>
+                      Restore {owner ? "host" : "attachment"}
+                      {recording ? " · Recording" : ""}
+                    </button>
+                  )}
                   {!offline && (
                     <>
                       {" "}

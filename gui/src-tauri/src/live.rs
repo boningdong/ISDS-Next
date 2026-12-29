@@ -18,6 +18,7 @@ pub struct Live {
     pub frame: Option<Snapshot>,
     pub hold: Option<&'static str>,
     pub waiting: bool,
+    pub requested_trigger: Config,
     pub last: u64,
     pub progress: Instant,
     detector: Trigger,
@@ -107,6 +108,7 @@ impl Live {
             last: 0,
             progress: Instant::now(),
             waiting: false,
+            requested_trigger: TRIGGER,
         })
     }
 
@@ -156,6 +158,9 @@ impl Live {
     }
 
     pub fn refresh(&mut self, config: Config, replay: bool) -> Result<(), Failure> {
+        if !replay {
+            self.requested_trigger = config;
+        }
         let state = self.client.inspect()?;
         healthy(state.fault)?;
         if state.revision != self.state.revision {

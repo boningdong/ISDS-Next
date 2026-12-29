@@ -40,6 +40,9 @@ The timebase readout uses the displayed frame, including during hold.
 An asterisk means the available samples or sample spacing limited the request; hover for the requested interval.
 ADC and voltage channels retain their own scales in replay, and unavailable channel spectra are labeled.
 Reloading the webview reconnects its controls to the retained native state.
+After a lost display reply, Restore retries the retained session without ending it.
+Replacing a live session requires confirmation.
+The footer distinguishes a held capture's trigger from edits for the next acquisition.
 The desktop rejects commands originating from an older renderer or source generation.
 Coupling is unavailable through the current session settings API.
 

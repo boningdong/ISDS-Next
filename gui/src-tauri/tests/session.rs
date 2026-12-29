@@ -78,8 +78,17 @@ fn shared_control_trigger_record_reopen() {
     assert!(ai.configure(&grant, grant.settings()).is_err());
     attached.close().unwrap();
     poll_until(&mut owner, 1, 8., |h| h["status"] == "Waiting for trigger");
+    poll_until(&mut owner, 2, 10., |h| h["status"] == "Waiting for trigger");
+    assert_eq!(
+        owner.bootstrap()["trigger"],
+        json!({"mode":2,"source":1,"level":10.,"falling":false})
+    );
     let held = poll_until(&mut owner, 2, 0.5, |h| h["status"] == "Single");
     owner.action(Action::Record).unwrap();
+    let edited = header(&owner.poll(view(0, 3., false)).unwrap());
+    assert_eq!(edited["frame"]["trigger"]["mode"], 2);
+    assert_eq!(owner.session()["trigger"]["mode"], 0);
+    assert_eq!(owner.session()["recording"], true);
     assert_eq!(owner.bootstrap()["source"], "Simulated");
     assert!(owner.library.recording());
     std::thread::sleep(Duration::from_millis(250));

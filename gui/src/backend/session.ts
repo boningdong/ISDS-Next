@@ -5,7 +5,16 @@ export function message(error: unknown) {
   const result = z.object({ message: z.string() }).safeParse(error);
   return result.success ? result.data.message : String(error);
 }
+const trigger = z.object({
+  mode: z.int().min(0).max(2),
+  source: z.int().min(1).max(2),
+  falling: z.boolean(),
+  level: z.number().min(-10).max(10),
+});
 const session = z.object({
+  trigger: trigger.nullable(),
+  owner: z.boolean(),
+  recording: z.boolean(),
   generation: z.int().positive(),
   source: z.enum(["", "Simulated", "Device"]),
   player: z.boolean(),
@@ -26,6 +35,7 @@ export async function connect(generation: number, simulator = false) {
 const finite = z.number().finite();
 const values = z.array(finite.nullable()).length(5).nullable();
 const frame = z.object({
+  trigger,
   number: z.string().regex(/^\d+$/),
   raw: z.tuple([z.boolean(), z.boolean()]),
   spectra: z.tuple([z.boolean(), z.boolean()]),

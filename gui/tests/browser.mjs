@@ -356,6 +356,23 @@ try {
   await page.waitForFunction(() => window.latest.frame.rate === 1000000);
   await click("#expand");
   await click("#expand");
+  const level = page.getByRole("slider", {
+    name: "Trigger level",
+    exact: true,
+  });
+  await level.press("End");
+  await click("#single");
+  await page.waitForFunction(
+    () => window.latest.status === "Waiting for trigger",
+  );
+  const armed = await page.evaluate(() => window.latest.frame.number);
+  await page.reload();
+  await page.waitForFunction(
+    () => window.latest?.status === "Waiting for trigger",
+  );
+  assert.match(await page.locator("#summary").innerText(), /Single.*10.00 V/);
+  assert.equal(await page.evaluate(() => window.latest.frame.number), armed);
+  await click("#reset");
   await click("#single");
   await page
     .locator("#status")
@@ -372,6 +389,40 @@ try {
   await page
     .getByText(/Simulated · Single · Recording/)
     .waitFor({ timeout: 6000 });
+  assert.match(await page.locator("#summary").innerText(), /Single.*0.50 V/);
+  await level.press("End");
+  assert.match(
+    await page.locator("#summary").innerText(),
+    /Held: Single.*0.50 V.*Next:.*10.00 V/,
+  );
+  const basis = await page.evaluate(() => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    let fail = true;
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (fail && cmd === "poll") {
+        fail = false;
+        throw Error("lost reply");
+      }
+      return invoke(cmd, args);
+    };
+    return window.latest.basis;
+  });
+  await page.getByText(/Restore host · Recording/).waitFor({ timeout: 5000 });
+  for (const choice of ["Simulator", "Open .isds file"]) {
+    const prompt = page
+      .waitForEvent("dialog", { timeout: 3000 })
+      .then(async (dialog) => {
+        assert.match(dialog.message(), /recording/);
+        await dialog.dismiss();
+      });
+    await page.locator(".empty").getByText(choice, { exact: true }).click();
+    await prompt;
+  }
+  await page.getByText(/Restore host · Recording/).click();
+  await page
+    .getByText(/Simulated · Single · Recording/)
+    .waitFor({ timeout: 5000 });
+  assert.equal(await page.evaluate(() => window.latest.basis), basis);
   await click("#record");
   await click("#library");
   await page
@@ -405,9 +456,9 @@ try {
     .locator("#status")
     .filter({ hasText: "Simulated" })
     .waitFor({ timeout: 4000 });
-  await page.evaluate(() =>
-    window.rust("action", { action: { op: "disconnect" } }),
-  );
+  page.once("dialog", (dialog) => dialog.accept());
+  await click(".device");
+  await page.locator(".empty").waitFor({ timeout: 5000 });
   await page.reload();
   await page.locator("#gear").click();
   assert.equal(

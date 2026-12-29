@@ -138,16 +138,27 @@ export function Toolbar({
   );
 }
 export function Footer() {
-  const { source, status } = useSession(),
+  const { source, status, owner, recording } = useSession(),
     s = useView(),
     f = status?.frame;
+  const held = status?.held && !status.player ? f?.trigger : null;
+  const changed =
+    held &&
+    (held.mode !== s.mode ||
+      held.source !== s.source + 1 ||
+      held.falling !== !!s.edge ||
+      held.level !== s.level / 10);
   return (
     <footer>
       <span id="status" data-playing={!!status && !status.held}>
         <i className="led" />
         {status?.player ? "Recorded" : source || "Disconnected"}
+        {!status && recording && " · Recording"}
         {status &&
           ` · ${status.status}${status.pending ? " · Pending" : ""}${status.recording ? " · Recording" : ""}`}
+        {source && (
+          <span className="compact-role"> / {owner ? "Host" : "Attached"}</span>
+        )}
       </span>
       {f && (
         <span id="info">
@@ -169,6 +180,8 @@ export function Footer() {
         </button>
       )}
       <span className="push" id="summary">
+        {changed &&
+          `Held: ${modes[held.mode]} CH${held.source} ${held.falling ? "Falling" : "Rising"} ${held.level.toFixed(2)} V · Next: `}
         {modes[s.mode]} trigger &nbsp; CH{s.source + 1} &nbsp;{" "}
         {s.edge ? "Falling" : "Rising"} &nbsp; {(s.level / 10).toFixed(2)} V
       </span>
