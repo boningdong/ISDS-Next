@@ -1,7 +1,9 @@
 # ISDS Next desktop
 
 **Launching the ordinary executable can open USB and start acquisition immediately.**
-The application starts or joins a [local session](../docs/local-sessions.md) as an operator.
+For standalone file playback, launch `isds-desktop --offline` (macOS: `open -n "ISDS Next.app" --args --offline`).
+This opens the recording picker and disables both live factories for the process lifetime, including after cancellation or reload.
+Without this option the application starts or joins a [local session](../docs/local-sessions.md) as an operator.
 Use an exclusive authorized bench slot for a normal launch.
 When unavailable, choose Reconnect, Simulator or Open .isds file.
 An AI controller is shown in the footer with Reclaim.

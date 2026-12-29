@@ -12,8 +12,10 @@ fn main() {
         private.config_mut().app.windows[0].incognito = true;
         private
     };
+    let mut desktop = isds_desktop::Desktop::default();
+    desktop.offline = std::env::args_os().skip(1).any(|arg| arg == "--offline");
     let builder = tauri::Builder::default()
-        .manage(State::default())
+        .manage(State::new(desktop))
         .setup(|app| {
             #[cfg(feature = "offline-test")]
             let path = std::env::home_dir()
@@ -40,6 +42,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            commands::bootstrap,
             commands::connect,
             commands::open_file,
             commands::poll,
@@ -48,6 +51,7 @@ fn main() {
         ]);
     #[cfg(not(feature = "offline-test"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        commands::bootstrap,
         commands::connect,
         commands::open_file,
         commands::poll,

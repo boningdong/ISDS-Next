@@ -8,14 +8,45 @@ use std::sync::Mutex;
 
 #[derive(Default)]
 pub struct Desktop {
+    generation: u32,
+    pub offline: bool,
     pub live: Option<live::Live>,
     pub player: Option<isds_instrument::playback::Player>,
     pub library: isds_instrument::recording::Library,
 }
 
 impl Desktop {
+    pub fn session(&self) -> serde_json::Value {
+        let source = self
+            .live
+            .as_ref()
+            .map_or("", |l| match l.client.identity().source {
+                Source::Simulator => "Simulated",
+                Source::Device => "Device",
+            });
+        serde_json::json!({"generation":self.generation,"source":source,"player":self.player.is_some(),"offline":self.offline})
+    }
+    pub fn bootstrap(&mut self) -> serde_json::Value {
+        let first = self.generation == 0;
+        self.generation += 1;
+        let mut info = self.session();
+        info["first"] = first.into();
+        info
+    }
+    pub fn check(&self, generation: u32) -> Result<(), Failure> {
+        if self.generation != generation || generation == 0 {
+            return Err(Failure::new(
+                "stale_session",
+                "Source changed; refresh the window",
+            ));
+        }
+        Ok(())
+    }
     pub fn connect(&mut self, simulator: bool) -> Result<(), Failure> {
-        if self.live.is_some() {
+        if self.offline {
+            return Err(Failure::new("offline", "Offline file mode"));
+        }
+        if self.live.is_some() || self.player.is_some() {
             return Err(Failure::new("connected", "Disconnect first"));
         }
         self.live = Some(live::Live::start(if simulator {
@@ -23,10 +54,11 @@ impl Desktop {
         } else {
             Source::Device
         })?);
-        self.player = None;
+        self.generation += 1;
         Ok(())
     }
     pub fn close(&mut self) -> Result<(), Failure> {
+        self.generation += 1;
         self.player = None;
         let pending = self.library.close(true);
         let mut result = self.live.take().map_or(Ok(()), live::Live::stop);
@@ -55,6 +87,7 @@ impl Desktop {
             return Err(error);
         }
         self.player = Some(player);
+        self.generation += 1;
         Ok(())
     }
 }
@@ -63,8 +96,23 @@ pub type State = Mutex<Desktop>;
 
 pub mod commands {
     use super::*;
+    use serde_json::Value;
     #[tauri::command]
-    pub async fn open_file(state: tauri::State<'_, State>) -> Result<bool, Failure> {
+    pub async fn bootstrap(state: tauri::State<'_, State>) -> Result<Value, Failure> {
+        Ok(state
+            .lock()
+            .map_err(|_| Failure::new("worker", "Instrument stopped"))?
+            .bootstrap())
+    }
+    #[tauri::command]
+    pub async fn open_file(
+        state: tauri::State<'_, State>,
+        generation: u32,
+    ) -> Result<Option<Value>, Failure> {
+        state
+            .lock()
+            .map_err(|_| Failure::new("worker", "Instrument stopped"))?
+            .check(generation)?;
         #[cfg(feature = "offline-test")]
         let path = std::env::home_dir().map(|p| p.join("fixture.isds"));
         #[cfg(not(feature = "offline-test"))]
@@ -74,41 +122,52 @@ pub mod commands {
             .await
             .map(|file| file.path().to_owned());
         if let Some(path) = path {
-            state
+            let mut desktop = state
                 .lock()
-                .map_err(|_| Failure::new("worker", "Instrument stopped"))?
-                .open(&path)?;
-            Ok(true)
+                .map_err(|_| Failure::new("worker", "Instrument stopped"))?;
+            desktop.check(generation)?;
+            desktop.open(&path)?;
+            Ok(Some(desktop.session()))
         } else {
-            Ok(false)
+            Ok(None)
         }
     }
     #[tauri::command]
     pub async fn poll(
         state: tauri::State<'_, State>,
         view: packet::Viewport,
+        generation: u32,
     ) -> Result<tauri::ipc::Response, Failure> {
-        state
+        let mut desktop = state
             .lock()
-            .map_err(|_| Failure::new("worker", "Instrument stopped"))?
-            .poll(view)
-            .map(tauri::ipc::Response::new)
+            .map_err(|_| Failure::new("worker", "Instrument stopped"))?;
+        desktop.check(generation)?;
+        desktop.poll(view).map(tauri::ipc::Response::new)
     }
     #[tauri::command]
     pub async fn action(
         state: tauri::State<'_, State>,
         action: packet::Action,
-    ) -> Result<(), Failure> {
-        state
+        generation: u32,
+    ) -> Result<Value, Failure> {
+        let mut desktop = state
             .lock()
-            .map_err(|_| Failure::new("worker", "Instrument stopped"))?
-            .action(action)
+            .map_err(|_| Failure::new("worker", "Instrument stopped"))?;
+        desktop.check(generation)?;
+        desktop.action(action)?;
+        Ok(desktop.session())
     }
     #[tauri::command]
-    pub async fn connect(state: tauri::State<'_, State>, simulator: bool) -> Result<(), Failure> {
-        state
+    pub async fn connect(
+        state: tauri::State<'_, State>,
+        simulator: bool,
+        generation: u32,
+    ) -> Result<Value, Failure> {
+        let mut desktop = state
             .lock()
-            .map_err(|_| Failure::new("worker", "Instrument stopped"))?
-            .connect(simulator)
+            .map_err(|_| Failure::new("worker", "Instrument stopped"))?;
+        desktop.check(generation)?;
+        desktop.connect(simulator)?;
+        Ok(desktop.session())
     }
 }

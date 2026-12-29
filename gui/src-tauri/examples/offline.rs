@@ -6,6 +6,12 @@ use std::io::{self, BufRead};
 
 fn exchange(app: &mut Desktop, input: Value) -> Result<Value, Failure> {
     let invalid = || Failure::new("invalid", "Invalid test request");
+    if input["cmd"] == "bootstrap" {
+        return Ok(app.bootstrap());
+    }
+    if let Some(token) = input.get("generation") {
+        app.check(serde_json::from_value(token.clone()).map_err(|_| invalid())?)?;
+    }
     match input["cmd"].as_str() {
         Some("connect") => app.connect(input["simulator"].as_bool().ok_or_else(invalid)?)?,
         Some("poll") => {
@@ -18,7 +24,7 @@ fn exchange(app: &mut Desktop, input: Value) -> Result<Value, Failure> {
         }
         _ => return Err(invalid()),
     }
-    Ok(Value::Null)
+    Ok(app.session())
 }
 fn main() {
     let mut app = Desktop::default();

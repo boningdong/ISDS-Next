@@ -7,7 +7,7 @@ import {
   open,
   retry,
   send,
-  start,
+  initialize,
   useSession,
   useView,
   volts,
@@ -26,7 +26,7 @@ function App() {
   const { look, profiles } = useDesign();
   const [settings, show] = useState(false),
     [measure, tab] = useState(false);
-  const { error, source, status, connected, busy } = useSession();
+  const { error, source, status, connected, busy, offline } = useSession();
   const s = useView();
   const [panel, setPanel] = useState(!matchMedia("(max-width:920px)").matches);
   const [saved, expand] = useState<boolean | null>(null);
@@ -37,7 +37,7 @@ function App() {
     document.body.classList.toggle("wide", !settings && !panel);
   }, [panel, settings]);
   useEffect(() => {
-    void start();
+    void initialize();
     const narrow = matchMedia("(max-width:920px)");
     const resize = () => setPanel(!narrow.matches);
     narrow.addEventListener("change", resize);
@@ -184,14 +184,24 @@ function App() {
             <Canvas />
             {!settings && !connected && (
               <div className="empty" role="alert">
-                {error || (busy ? "Connecting…" : "Disconnected")}
+                {error ||
+                  (busy
+                    ? "Connecting…"
+                    : offline
+                      ? "Offline file mode"
+                      : "Disconnected")}
                 <div>
-                  <button disabled={busy} onClick={() => retry()}>
-                    Reconnect
-                  </button>
-                  <button disabled={busy} onClick={() => retry(true)}>
-                    Simulator
-                  </button>
+                  {!offline && (
+                    <>
+                      {" "}
+                      <button disabled={busy} onClick={() => retry()}>
+                        Reconnect
+                      </button>
+                      <button disabled={busy} onClick={() => retry(true)}>
+                        Simulator
+                      </button>
+                    </>
+                  )}
                   <button
                     disabled={busy}
                     onClick={async () => {

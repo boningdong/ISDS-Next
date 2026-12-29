@@ -57,6 +57,9 @@ fn shared_control_trigger_record_reopen() {
     let mut ai = attach_shared(Source::Simulator, Role::Ai).unwrap();
     let basis = ai.inspect().unwrap();
     let grant = ai.claim(&basis).unwrap();
+    let previous = owner.session()["generation"].as_u64().unwrap() as u32;
+    assert_eq!(owner.bootstrap()["source"], "Simulated");
+    assert_eq!(owner.check(previous).unwrap_err().code, "stale_session");
     assert!(
         owner
             .action(Action::Rate {
@@ -77,6 +80,8 @@ fn shared_control_trigger_record_reopen() {
     poll_until(&mut owner, 1, 8., |h| h["status"] == "Waiting for trigger");
     let held = poll_until(&mut owner, 2, 0.5, |h| h["status"] == "Single");
     owner.action(Action::Record).unwrap();
+    assert_eq!(owner.bootstrap()["source"], "Simulated");
+    assert!(owner.library.recording());
     std::thread::sleep(Duration::from_millis(250));
     let spectrum = header(&owner.poll(view(2, 0.5, true)).unwrap());
     assert_eq!(spectrum["frame"]["number"], held["frame"]["number"]);
@@ -90,7 +95,11 @@ fn shared_control_trigger_record_reopen() {
     owner.close().unwrap();
     drop(ai);
     let mut offline = Desktop::default();
+    offline.offline = true;
+    assert_eq!(offline.connect(true).unwrap_err().code, "offline");
+    assert_eq!(offline.connect(false).unwrap_err().code, "offline");
     offline.open(std::path::Path::new(&file)).unwrap();
+    assert_eq!(offline.bootstrap()["player"], true);
     let first = poll_until(&mut offline, 0, 0.5, |h| h["player"]["index"] == 1);
     assert_eq!(first["frame"]["values"], initial["frame"]["values"]);
     offline.action(Action::Seek { number: frames }).unwrap();

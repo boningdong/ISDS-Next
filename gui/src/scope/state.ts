@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import {
   action,
+  bootstrap,
+  type Session,
   connect,
   message,
   poll,
@@ -50,6 +52,7 @@ export function channel(
   edit({ [field]: array });
 }
 export const useSession = create(() => ({
+  offline: false,
   source: "",
   error: "",
   status: null as Status | null,
@@ -62,18 +65,38 @@ let packet: Packet | undefined;
 export function current() {
   return packet;
 }
-export async function start(simulator = false) {
-  if (useSession.getState().busy) return;
+let token = 0;
+function restore(info: Session) {
+  token = info.generation;
+  generation++;
+  packet = undefined;
+  update({
+    source: info.source,
+    offline: info.offline,
+    connected: !!info.source || info.player,
+    status: null,
+    error: "",
+  });
+}
+export async function initialize() {
+  update({ busy: true });
+  try {
+    const info = await bootstrap();
+    restore(info);
+    if (info.first && !info.source && !info.player) {
+      if (info.offline) await open();
+      else await start();
+    }
+  } catch (e) {
+    update({ error: message(e) });
+  } finally {
+    update({ busy: false });
+  }
+}
+async function start(simulator = false) {
   update({ busy: true, error: "" });
   try {
-    await connect(simulator);
-    generation++;
-    packet = undefined;
-    update({
-      source: simulator ? "Simulated" : "Device",
-      connected: true,
-      status: null,
-    });
+    restore(await connect(token, simulator));
   } catch (e) {
     update({ error: message(e) });
   } finally {
@@ -81,41 +104,33 @@ export async function start(simulator = false) {
   }
 }
 export async function open() {
+  const before = token;
   try {
-    if (await openFile()) {
-      generation++;
-      packet = undefined;
-      update({ connected: true, error: "", status: null });
-    }
+    const info = await openFile(before);
+    if (info && token === before) restore(info);
   } catch (e) {
-    update({ error: message(e) });
+    if (token === before) update({ error: message(e) });
   }
 }
 export async function send(command: Action) {
+  const before = token;
+  if (!before || useSession.getState().busy) return false;
   generation++;
+  const closing = command.op === "disconnect";
+  if (closing) update({ busy: true });
   try {
-    if (command.op === "disconnect") {
-      packet = undefined;
-      update({
-        connected: false,
-        status: null,
-        source: "",
-        busy: true,
-        error: "",
-      });
-    }
-    await action(command);
-    if (command.op === "live" || command.op === "saved") {
-      generation++;
-      packet = undefined;
-      update({ status: null });
-    }
+    const info = await action(before, command);
+    if (before !== token) return false;
+    if (info.generation !== token) restore(info);
     return true;
   } catch (e) {
-    update({ error: message(e) });
+    if (before === token) {
+      if (closing) restore(await bootstrap());
+      update({ error: message(e) });
+    }
     return false;
   } finally {
-    if (command.op === "disconnect") update({ busy: false });
+    if (closing) update({ busy: false });
   }
 }
 export async function retry(simulator = false) {
@@ -143,7 +158,7 @@ export function subscribe(canvas: HTMLCanvasElement, paint: () => void) {
     if (useSession.getState().connected && now - previous >= 30) {
       previous = now;
       try {
-        const result = await poll({
+        const result = await poll(token, {
           width: clamp(canvas.clientWidth, 1, 4096),
           time_us: times[s.time],
           pan: s.pan,

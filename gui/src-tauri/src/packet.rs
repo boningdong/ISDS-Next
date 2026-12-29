@@ -314,6 +314,7 @@ impl Desktop {
             }
             Action::Live => {
                 self.player = None;
+                self.generation += 1;
                 live.resume();
                 Ok(())
             }

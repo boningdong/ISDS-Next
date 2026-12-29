@@ -5,9 +5,22 @@ export function message(error: unknown) {
   const result = z.object({ message: z.string() }).safeParse(error);
   return result.success ? result.data.message : String(error);
 }
-export async function connect(simulator = false) {
+const session = z.object({
+  generation: z.int().positive(),
+  source: z.enum(["", "Simulated", "Device"]),
+  player: z.boolean(),
+  offline: z.boolean(),
+});
+export type Session = z.infer<typeof session>;
+export async function bootstrap() {
+  if (!isTauri()) throw Error("Open the desktop application to connect.");
+  return session
+    .extend({ first: z.boolean() })
+    .parse(await invoke("bootstrap"));
+}
+export async function connect(generation: number, simulator = false) {
   if (!isTauri()) throw new Error("Open the desktop application to connect.");
-  z.null().parse(await invoke("connect", { simulator }));
+  return session.parse(await invoke("connect", { generation, simulator }));
 }
 
 const finite = z.number().finite();
@@ -101,11 +114,11 @@ export type Action =
   | { op: "pause" | "resume" | "disconnect" | "record" | "play" | "live" }
   | { op: "seek"; number: number }
   | { op: "saved"; id: number };
-export async function openFile() {
-  return z.boolean().parse(await invoke("open_file"));
+export async function openFile(generation: number) {
+  return session.nullable().parse(await invoke("open_file", { generation }));
 }
-export async function action(action: Action) {
-  z.null().parse(await invoke("action", { action }));
+export async function action(generation: number, action: Action) {
+  return session.parse(await invoke("action", { generation, action }));
 }
 export type Viewport = {
   width: number;
@@ -117,6 +130,6 @@ export type Viewport = {
   mode: number;
   spectrum: boolean;
 };
-export async function poll(view: Viewport) {
-  return decode(await invoke<ArrayBuffer>("poll", { view }));
+export async function poll(generation: number, view: Viewport) {
+  return decode(await invoke<ArrayBuffer>("poll", { generation, view }));
 }
