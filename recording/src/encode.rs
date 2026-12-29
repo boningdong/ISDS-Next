@@ -99,6 +99,10 @@ pub fn frame(buffer: &mut Vec<u8>, frame: &Frame) -> Result<()> {
             }
             Samples::Volts(volts) => {
                 p.bytes(&[1])?;
+                // The v1 representation is contiguous little-endian IEEE 754.
+                #[cfg(target_endian = "little")]
+                p.bytes(bytemuck::cast_slice(volts))?;
+                #[cfg(target_endian = "big")]
                 for v in volts {
                     p.bytes(&v.to_le_bytes())?;
                 }

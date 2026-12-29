@@ -2009,6 +2009,8 @@ dependencies = [
 name = "isds-recording"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
+ "crc32fast",
  "getrandom 0.3.4",
  "isds-acquisition",
  "isds-device",

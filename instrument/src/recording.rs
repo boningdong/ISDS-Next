@@ -107,6 +107,8 @@ impl Interval {
         let mut number = state.latest;
         let mut progress = Instant::now();
         let mut boundary = None;
+        #[cfg(feature = "record-metrics")]
+        let mut costs = (Duration::ZERO, Duration::ZERO);
         #[cfg(any(test, feature = "test-support"))]
         {
             eprintln!("record after {number}");
@@ -137,6 +139,8 @@ impl Interval {
                 eprintln!("record through {number}, {} frames", self.frames);
                 return Ok(end);
             }
+            #[cfg(feature = "record-metrics")]
+            let read = Instant::now();
             let Some((next, capture)) = next_exact(number, progress, PROGRESS_LIMIT, |n| {
                 client.display(Some(id.capture_id(n)))
             })?
@@ -145,8 +149,26 @@ impl Interval {
             };
             #[cfg(any(test, feature = "test-support"))]
             tests::before_append(self.frames)?;
+            #[cfg(feature = "record-metrics")]
+            let write = Instant::now();
             self.file.append(&capture.frame)?;
             self.frames += 1;
+            #[cfg(feature = "record-metrics")]
+            {
+                costs.0 += write - read;
+                costs.1 += write.elapsed();
+                if self.frames.is_multiple_of(100) {
+                    let latest = client.inspect()?.latest;
+                    eprintln!(
+                        "recorder saved={} producer={latest} writer={next} lag={} mean_fetch_us={} mean_append_us={}",
+                        self.frames,
+                        latest - next,
+                        costs.0.as_micros() / 100,
+                        costs.1.as_micros() / 100
+                    );
+                    costs = Default::default();
+                }
+            }
             let rate = capture.frame.metadata().requested.rate_hz;
             self.mixed |= *self.rate.get_or_insert(rate) != rate;
             number = next;

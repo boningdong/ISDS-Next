@@ -121,6 +121,60 @@ fn shared_control_trigger_record_reopen() {
 }
 
 #[test]
+#[ignore = "requires marked fixture home; writes two ten-second recordings"]
+fn sustained_hold() {
+    for slow in [false, true] {
+        let mut app = desktop();
+        poll_until(&mut app, 0, 0.5, |h| h["frame"]["rate"] == 1_000_000.);
+        app.action(Action::Pause).unwrap();
+        app.action(Action::Record).unwrap();
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(250));
+            if slow {
+                assert_eq!(
+                    header(&app.poll(view(0, 0.5, false)).unwrap())["recording"],
+                    true
+                );
+            }
+        }
+        assert_eq!(
+            header(&app.poll(view(0, 0.5, false)).unwrap())["recording"],
+            true
+        );
+        app.action(Action::Record).unwrap();
+        poll_until(&mut app, 0, 0.5, |h| h["recording"] == false);
+        app.close().unwrap();
+        let saved = &app.library.saved[0];
+        let mut reader =
+            isds_recording::Reader::open(std::fs::File::open(&saved.capture.path).unwrap())
+                .unwrap();
+        let mut count = 0;
+        let mut last = None;
+        while let Some(frame) = reader.next_frame().unwrap() {
+            let id = frame.metadata().id;
+            if let Some((session, n)) = last {
+                assert_eq!((id.session, id.number), (session, n + 1));
+            }
+            last = Some((id.session, id.number));
+            let isds_acquisition::Samples::Volts(samples) = &frame.channels()[0].samples else {
+                panic!("expected simulator volts")
+            };
+            assert_eq!(samples.len(), 16000);
+            assert!(
+                samples
+                    .iter()
+                    .enumerate()
+                    .all(|(i, v)| *v == if i % 400 < 160 { 3.3 } else { 0. })
+            );
+            count += 1;
+        }
+        assert_eq!(count, saved.frames);
+        assert!(count > 1);
+        println!("slow={slow} decoded {count} consecutive frames; every PWM sample verified");
+    }
+}
+
+#[test]
 #[ignore = "release workload in a private fixture home"]
 fn matched_display() {
     for pass in 1..=2 {

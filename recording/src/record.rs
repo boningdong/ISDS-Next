@@ -2,28 +2,11 @@ use super::{END, Error, FRAME, MAX_PAYLOAD, Result};
 use std::io::{ErrorKind, Read, Write};
 
 // Reflected CRC-32/ISO-HDLC, including record kind and payload length.
-const TABLE: [u32; 256] = {
-    let mut table = [0; 256];
-    let mut i = 0;
-    while i < 256 {
-        let mut crc = i as u32;
-        let mut bit = 0;
-        while bit < 8 {
-            crc = (crc >> 1) ^ if crc & 1 == 0 { 0 } else { 0xedb88320 };
-            bit += 1;
-        }
-        table[i] = crc;
-        i += 1;
-    }
-    table
-};
-
 fn checksum(header: &[u8], body: &[u8]) -> [u8; 4] {
-    let mut crc = !0u32;
-    for &byte in header.iter().chain(body) {
-        crc = TABLE[(crc as u8 ^ byte) as usize] ^ (crc >> 8);
-    }
-    (!crc).to_le_bytes()
+    let mut crc = crc32fast::Hasher::new();
+    crc.update(header);
+    crc.update(body);
+    crc.finalize().to_le_bytes()
 }
 
 pub fn write(out: &mut impl Write, kind: u8, body: &[u8]) -> Result<()> {
