@@ -50,6 +50,10 @@ Reloading the webview reconnects its controls to the retained native state.
 After a lost display reply, Restore retries the retained session without ending it.
 Replacing a live session requires confirmation.
 After a trigger edit during hold, the footer shows Held and Next and the adjustable plot guide reads Next.
+In short windows, select Values to read measurements and Back to plot to return to the trace.
+The compact plot drops the overview when there is insufficient room for both the navigator and the main signal.
+Pan with the overview after closing Session or increasing the height.
+Resizing or toggling Session cancels a drag.
 Returning from replay preserves a live hold.
 Playback controls stay disabled until a validated frame is available; close a failed file or choose another recording to recover.
 The desktop rejects commands originating from an older renderer or source generation.
@@ -87,6 +91,9 @@ The offline factory denies device requests before election, permits simulator el
    Repeat with `DPR=2` and a fresh evidence directory for high-DPI comparisons.
    Use `CHECK_FOOTER=1` separately to check visible text bounds, hit testing and screenshot pixels for held edits, long counters, recording and Reclaim.
    This mode uses simulator acquisition and substitutes device qualifications and long identifiers only in the browser response.
+   Run again with `CHECK_COMPACT=1` alone, then with `CHECK_COMPACT=1 DPR=2`, using a new marked home and output directory each time.
+   Build the debug `isds` CLI first; the check starts `isds mcp --simulate` inside that home.
+   It checks composited trace colors, capture cancellation, keyboard return, recording, AI control and reclaim in short Scope and Spectrum layouts.
 3. Build the offline window using `npm run tauri -- build --ci --no-sign --no-binary-patching --debug -f offline-test -b app -- --locked --offline`.
    On macOS verify the build provenance and use `python3 tests/macos.py FIXTURE_HOME "$CARGO_TARGET_DIR/debug/bundle/macos/ISDS Next.app/Contents/MacOS/isds-desktop"` from `gui/`.
    The harness checks fixture markers, creates separate private homes, logs binary identity and enables `ISDS_TEST_WINDOW=1` only for those processes.

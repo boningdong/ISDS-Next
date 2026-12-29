@@ -144,7 +144,11 @@ const shot = async (p, name) => {
 };
 try {
   await page.goto("http://localhost/");
-  if (process.env.CHECK_FOOTER) {
+  if (process.env.CHECK_COMPACT) {
+    const { checkCompact } = await import("./compact.mjs");
+    await checkCompact(page, home, output);
+    assert.deepEqual(errors, []);
+  } else if (process.env.CHECK_FOOTER) {
     const { checkFooter } = await import("./footer.mjs");
     await checkFooter(page, output);
     assert.deepEqual(errors, []);
