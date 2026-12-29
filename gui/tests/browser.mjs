@@ -176,6 +176,85 @@ try {
       }
     }
   }
+  for (const width of [
+    1151, 1150, 1049, 1051, 921, 919, 768, 767, 621, 620, 361, 360, 359, 1440,
+  ]) {
+    for (const p of [ref, page]) {
+      await p.setViewportSize({ width, height: width === 1440 ? 900 : 720 });
+      await p.evaluate(
+        () =>
+          new Promise((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(done)),
+          ),
+      );
+    }
+    const bounds = async (p) =>
+      p.evaluate(() =>
+        [".tools", "canvas", "aside"].map((s) => {
+          const { width, height, x, y } = document
+            .querySelector(s)
+            .getBoundingClientRect();
+          return [width, height, x, y];
+        }),
+      );
+    assert.deepEqual(
+      await bounds(page),
+      await bounds(ref),
+      `breakpoint ${width}`,
+    );
+  }
+  for (const p of [ref, page]) {
+    await p.evaluate(() => document.activeElement.blur());
+    for (const key of ["c", "m", "m", "c"]) await p.keyboard.press(key);
+    assert.equal(
+      await p.locator("#overlay").getAttribute("aria-pressed"),
+      "false",
+    );
+    assert.equal(
+      await p.locator("#cursor").getAttribute("aria-pressed"),
+      "false",
+    );
+    const dial = p.getByRole("slider", {
+      name: "CH1 volts per division",
+      exact: true,
+    });
+    await dial.press("End");
+    assert.equal(await dial.getAttribute("aria-valuenow"), "4");
+    await dial.press("ArrowLeft");
+    assert.equal(await dial.getAttribute("aria-valuenow"), "3");
+    await dial.press("ArrowLeft");
+    const box = await p.locator("canvas").boundingBox();
+    await p.mouse.move(box.x + box.width / 2, box.y + 18);
+    await p.mouse.down();
+    await p.mouse.move(box.x + box.width / 2 + 35, box.y + 18);
+    await p.mouse.up();
+    await p.locator("#grid").click();
+    assert.equal(
+      await p.locator("#grid").getAttribute("aria-pressed"),
+      "false",
+    );
+    await p.locator("#grid").click();
+    await p.locator("#float").click();
+    await p.locator("#hide").click();
+    assert.equal(await p.locator("#readings").isVisible(), false);
+    await p.locator("#hide").click();
+    await p.locator("#float").click();
+  }
+  await click("#gear");
+  await page.getByLabel("Trace width").press("ArrowRight");
+  assert.equal(await page.locator("#weight").inputValue(), "2.1");
+  await click("#looks button[data-look=cyber]");
+  assert.equal(await page.locator("#weight").inputValue(), "2");
+  await click("#looks button[data-look=lab]");
+  assert.equal(await page.locator("#weight").inputValue(), "2.1");
+  await page.getByText("Reset design", { exact: true }).click();
+  assert.equal(await page.locator("#weight").inputValue(), "2");
+  await page.getByText("Measurements", { exact: true }).first().click();
+  await page.locator("#opacity").press("ArrowLeft");
+  assert.equal(await page.locator("#opacity").inputValue(), "84");
+  await page.getByRole("button", { name: "Reset measurements" }).click();
+  assert.equal(await page.locator("#opacity").inputValue(), "85");
+  await page.keyboard.press("Escape");
   await click("#cursor");
   const bounds = await page.locator("canvas").boundingBox();
   await page.mouse.move(bounds.x + bounds.width * 0.35, bounds.y + 160);
@@ -220,6 +299,26 @@ try {
     .waitFor({ timeout: 8000 });
   await shot(page, "spectrum");
   await page.getByRole("button", { name: "Live", exact: true }).click();
+  await page
+    .locator("#status")
+    .filter({ hasText: "Simulated" })
+    .waitFor({ timeout: 4000 });
+  await page.evaluate(() =>
+    window.rust("action", { action: { op: "disconnect" } }),
+  );
+  await page.reload();
+  await page.locator("#gear").click();
+  assert.equal(
+    await page.locator("#looks button[aria-pressed=true]").textContent(),
+    "Lab",
+  );
+  await page.evaluate(() => localStorage.setItem("isds-desktop-v1", "invalid"));
+  await page.reload();
+  await page.locator("#gear").click();
+  assert.equal(
+    await page.locator("#looks button[aria-pressed=true]").textContent(),
+    "Space Age",
+  );
   assert.deepEqual(errors, []);
   console.log("Completed", log.length, "views");
 } finally {

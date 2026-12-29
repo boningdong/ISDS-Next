@@ -27,6 +27,19 @@ article:has(.transport) {
   color: var(--ink);
   white-space: normal;
 }
+aside section[inert] {
+  opacity: 0.6;
+}
+footer:has(button) {
+  height: auto;
+  min-height: 31px;
+  flex-wrap: wrap;
+  white-space: normal;
+}
+footer button {
+  color: var(--active);
+  padding-block: 4px;
+}
 body:has(main.settings) {
   grid-template-rows: auto 1fr auto;
 }

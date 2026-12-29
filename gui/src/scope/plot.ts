@@ -17,6 +17,9 @@ const css = (name: string) =>
   getComputedStyle(body)
     .getPropertyValue("--" + name)
     .trim();
+const glowLayer = document.createElement("canvas"),
+  lamp = glowLayer.getContext("2d")!;
+const geometry = new WeakMap<HTMLCanvasElement, Geometry>();
 export function plot(
   canvas: HTMLCanvasElement,
   s: View,
@@ -26,11 +29,9 @@ export function plot(
   const ctx = canvas.getContext("2d")!;
   const meta = packet?.status.frame,
     plots = packet?.plots ?? [];
-  let geom: Geometry | undefined;
+  let geom = geometry.get(canvas);
   // Diffuse light can be rendered at half CSS resolution. The graticule and
   // unfiltered trace cores are drawn over it at the display's full resolution.
-  const glowLayer = document.createElement("canvas"),
-    lamp = glowLayer.getContext("2d")!;
   function halo(path: Path2D, width: number, strength: number) {
     const w = Math.ceil(canvas.clientWidth / 2),
       h = Math.ceil(canvas.clientHeight / 2);
@@ -154,6 +155,7 @@ export function plot(
     const tx = left + W * (0.5 - (meta?.pan ?? s.pan) / span),
       ty = zero(s.source) - ((s.level / 10) * div) / volts[s.scale[s.source]];
     geom = { left, W, top, strip, bot, span, ty, zero: zero(s.source), div };
+    geometry.set(canvas, geom);
     function line(
       x: number,
       y: number,
@@ -214,16 +216,18 @@ export function plot(
       const path = new Path2D();
       if (!s.enabled[i] || !points) return path;
       for (let k = 0; k < points.length; k += 2) {
-        const x = points[k] * W;
+        const x = Math.abs(points[k]) * W;
         let y = points[k + 1];
-        if (meta?.raw) y = (y - 128) / 32;
+        if (meta?.raw)
+          y = (y - 128) / (mini ? 32 : [8, 16, 32, 64, 128][s.scale[i]]);
         if (mini)
           y = cyber
             ? inset + boxHeight * (0.28 + i * 0.48 - y * 0.067)
             : (top - 16) * (0.35 + i * 0.36) - y * (top - 16) * 0.06;
         else if (s.spectrum) y = bot - (H * y) / (meta?.peak || 1);
         else y = zero(i) - (y * div) / (meta?.raw ? 1 : volts[s.scale[i]]);
-        path.lineTo(left + x, y);
+        if (points[k] < 0) path.moveTo(left + x, y);
+        else path.lineTo(left + x, y);
       }
       return path;
     }
@@ -356,7 +360,13 @@ export function plot(
               if (Math.abs(y - zero(i)) > 14 && (div > 16 || j % 2 === 0))
                 text(
                   meta?.raw
-                    ? String(Math.round(128 + (j - s.pos[i] / 10) * 32))
+                    ? String(
+                        Math.round(
+                          128 +
+                            (j - s.pos[i] / 10) *
+                              [8, 16, 32, 64, 128][s.scale[i]],
+                        ),
+                      )
                     : +((j - s.pos[i] / 10) * volts[s.scale[i]]).toFixed(2) +
                         " V",
                   left - 6,

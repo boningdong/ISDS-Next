@@ -5,6 +5,7 @@ import { apply, useDesign } from "./settings/preferences";
 import {
   edit,
   open,
+  retry,
   send,
   start,
   useSession,
@@ -51,7 +52,8 @@ function App() {
         gear.current?.focus();
       }
       if (
-        (e.target as Element).matches("input,select,button,[role=slider]") ||
+        (e.target instanceof Element &&
+          e.target.matches("input,select,button,[role=slider]")) ||
         e.metaKey ||
         e.ctrlKey ||
         e.altKey
@@ -184,25 +186,19 @@ function App() {
               <div className="empty" role="alert">
                 {error || (busy ? "Connecting…" : "Disconnected")}
                 <div>
-                  <button
-                    disabled={busy}
-                    onClick={async () => {
-                      if (source) await send({ op: "disconnect" });
-                      await start();
-                    }}
-                  >
+                  <button disabled={busy} onClick={() => retry()}>
                     Reconnect
                   </button>
+                  <button disabled={busy} onClick={() => retry(true)}>
+                    Simulator
+                  </button>
                   <button
                     disabled={busy}
                     onClick={async () => {
-                      if (source) await send({ op: "disconnect" });
-                      await start(true);
+                      if (!source || (await send({ op: "disconnect" })))
+                        await open();
                     }}
                   >
-                    Simulator
-                  </button>
-                  <button disabled={busy} onClick={() => open()}>
                     Open .isds file
                   </button>
                 </div>

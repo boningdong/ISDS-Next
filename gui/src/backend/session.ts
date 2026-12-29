@@ -83,7 +83,8 @@ export function decode(data: ArrayBuffer): Packet {
         if (
           !Number.isFinite(value) ||
           (j % 2 === 0 &&
-            (value < 0 || value > 1 || (j > 0 && value < points[j - 2])))
+            (Math.abs(value) > 1 ||
+              (j > 0 && Math.abs(value) < Math.abs(points[j - 2]))))
         )
           throw Error("Invalid point");
         points[j] = value;

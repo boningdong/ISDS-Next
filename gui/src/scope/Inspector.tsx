@@ -130,6 +130,7 @@ export function Inspector() {
             id="rate"
             disabled={
               !state ||
+              !!state.player ||
               state.pending ||
               state.ai !== "0" ||
               state.rates.length <= 1
@@ -140,7 +141,7 @@ export function Inspector() {
               send({ op: "rate", basis: state.basis, rate: +e.target.value })
             }
           >
-            {state?.rates.map((r) => (
+            {(state?.player ? [state.rate] : state?.rates)?.map((r) => (
               <option key={r} value={r}>
                 {rate(r)}
               </option>
@@ -157,7 +158,14 @@ export function Inspector() {
           </span>
         </div>
       </section>
-      <section>
+      <section
+        inert={!!state?.player || frame?.raw}
+        title={
+          state?.player || frame?.raw
+            ? "Trigger requires live voltage data"
+            : undefined
+        }
+      >
         <h3>
           <Icon path={icons.trigger} />
           Trigger
@@ -248,12 +256,16 @@ export function Inspector() {
                 {look === "cyber" ? "Scale" : "V/div"}
               </span>
               <Dial
-                label={`CH${i + 1} volts per division`}
+                label={`CH${i + 1} ${frame?.raw ? "codes" : "volts"} per division`}
                 value={s.scale[i]}
                 min={0}
                 max={4}
                 unit={frame?.raw ? "codes/div" : "V/div"}
-                text={frame?.raw ? "32" : String(volts[s.scale[i]])}
+                text={String(
+                  frame?.raw
+                    ? [8, 16, 32, 64, 128][s.scale[i]]
+                    : volts[s.scale[i]],
+                )}
                 change={(v) => channel("scale", i, v)}
               />
             </div>

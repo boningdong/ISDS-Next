@@ -1,6 +1,6 @@
 use crate::Desktop;
 use isds_acquisition::{
-    Samples,
+    Continuity, Samples,
     trigger::{Config, Edge, Mode},
 };
 use isds_instrument::{failure::Failure, snapshot::Snapshot};
@@ -50,7 +50,8 @@ impl Viewport {
 }
 
 // Emit first, ordered extrema and last, without duplicating sample indices.
-fn trace(bytes: &mut Vec<u8>, samples: &[f64], width: usize) {
+fn trace(bytes: &mut Vec<u8>, samples: &[f64], width: usize, offset: usize, breaks: &[usize]) {
+    let mut next_break = breaks.partition_point(|&n| n <= offset);
     let start = bytes.len();
     bytes.extend_from_slice(&0u32.to_le_bytes());
     let step = samples.len().div_ceil(width).max(1);
@@ -70,7 +71,14 @@ fn trace(bytes: &mut Vec<u8>, samples: &[f64], width: usize) {
                 continue;
             }
             last = Some(i);
-            let x = (bucket * step + i) as f32 / (samples.len() - 1).max(1) as f32;
+            let index = bucket * step + i;
+            let mut x = index as f32 / (samples.len() - 1).max(1) as f32;
+            // The sign marks the start of a new subpath even when reduction
+            // skipped the samples immediately to either side of the gap.
+            while breaks.get(next_break).is_some_and(|&n| n <= offset + index) {
+                x = -x.abs();
+                next_break += 1;
+            }
             bytes.extend_from_slice(&x.to_le_bytes());
             bytes.extend_from_slice(&(block[i] as f32).to_le_bytes());
         }
@@ -90,6 +98,11 @@ fn signals(s: &Snapshot, v: &Viewport, bytes: &mut Vec<u8>) -> serde_json::Value
     let mut values = Vec::new();
     let mut frequency = 0.;
     let mut peak = 0.0f64;
+    let (continuity, breaks): (&str, &[usize]) = match &s.frame.metadata().within {
+        Continuity::Continuous => ("Continuous", &[]),
+        Continuity::Unknown => ("Unknown", &[]),
+        Continuity::Breaks(indices) => ("Breaks", indices),
+    };
     for i in 0..2 {
         let codes;
         let samples = match s.samples(i) {
@@ -99,7 +112,7 @@ fn signals(s: &Snapshot, v: &Viewport, bytes: &mut Vec<u8>) -> serde_json::Value
             }
             Samples::Volts(volts) => volts,
         };
-        trace(bytes, samples, v.width);
+        trace(bytes, samples, v.width, 0, breaks);
         if v.spectrum {
             let transform = if s.estimated() {
                 isds_analysis::nominal_spectrum
@@ -125,9 +138,9 @@ fn signals(s: &Snapshot, v: &Viewport, bytes: &mut Vec<u8>) -> serde_json::Value
                     bins.push(bin.peak_volts)
                 }
             }
-            trace(bytes, &bins, v.width);
+            trace(bytes, &bins, v.width, 0, &[]);
         } else {
-            trace(bytes, &samples[start..start + len], v.width)
+            trace(bytes, &samples[start..start + len], v.width, start, breaks)
         }
         values.push(s.readings[i].as_ref().map(|m| {
             let pulse = m.pulse.ok();
@@ -144,7 +157,7 @@ fn signals(s: &Snapshot, v: &Viewport, bytes: &mut Vec<u8>) -> serde_json::Value
     json!({"number":meta.id.number.to_string(),"raw":s.indexed(),"estimated":s.estimated(),"unknown":meta.applied.is_none(),
         "rate":rate,"length":n,"span":len as f64*1e6/rate,"total":total,"start":start as f64/n as f64,
         "pan":(start as f64+len as f64/2.-center as f64)*1e6/rate,"hit":s.event.is_some(),"values":values,
-        "continuity":format!("{:?}",meta.within),"spectrum":v.spectrum,"frequency":frequency,"peak":peak*1.1})
+        "continuity":continuity,"spectrum":v.spectrum,"frequency":frequency,"peak":peak*1.1})
 }
 
 impl Desktop {
@@ -304,9 +317,61 @@ impl Desktop {
 }
 
 #[test]
+fn estimated_square_preserves_raw_codes_and_labels_uncertainty() {
+    use isds_acquisition::{VoltageScale, trigger::Trigger};
+    use isds_device::{RawCapture, UnverifiedInputs};
+    let capture = RawCapture {
+        settings: Default::default(),
+        unverified_inputs: UnverifiedInputs {
+            requested_gain: "wide",
+            requested_coupling: "DC",
+        },
+        elapsed: std::time::Duration::from_millis(30),
+        adc_codes: (0..16384)
+            .flat_map(|i| [if i % 1000 < 400 { 140 } else { 100 }, 100])
+            .collect(),
+        scales: Some(
+            [VoltageScale {
+                step_v: 0.05,
+                at_zero_v: -5.,
+            }; 2],
+        ),
+    };
+    let frame = capture.into_frame(1, u64::MAX).unwrap();
+    let v = Viewport {
+        width: 500,
+        time_us: 200,
+        pan: 0.,
+        level: 1.,
+        source: 1,
+        falling: false,
+        mode: 0,
+        spectrum: false,
+    };
+    let config = v.config().unwrap();
+    let s = Snapshot::device(frame, config, [1, 1], &Trigger::new(config).unwrap())
+        .unwrap()
+        .unwrap();
+    let result = signals(&s, &v, &mut vec![]);
+    assert_eq!(result["number"], u64::MAX.to_string());
+    assert_eq!(result["estimated"], true);
+    assert_eq!(result["unknown"], true);
+    assert_eq!(result["values"][0][0], 2.);
+    assert_eq!(result["values"][0][1], 1000.);
+    assert_eq!(s.event.unwrap().index, 9000);
+    let raw = Snapshot::recorded(s.frame.with_scales(None));
+    let result = signals(&raw, &v, &mut vec![]);
+    assert_eq!(result["raw"], true);
+    assert_eq!(result["estimated"], false);
+    assert_eq!(result["values"][0][0], 40.);
+    assert_eq!(result["values"][0][1], serde_json::Value::Null);
+}
+
+#[test]
 fn one_pixel_keeps_both_spikes_in_order() {
     let mut data = vec![];
-    trace(&mut data, &[0., 8., -3., 0., 1.], 1);
+    trace(&mut data, &[0., 8., -3., 0., 1.], 1, 5, &[2, 8]);
+    assert_eq!(f32::from_le_bytes(data[28..32].try_into().unwrap()), -1.);
     let ys: Vec<_> = data[4..]
         .as_chunks::<8>()
         .0

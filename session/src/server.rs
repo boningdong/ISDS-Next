@@ -221,6 +221,13 @@ fn serve(listener: Listener, stop: Stream, id: Identity, hub: Option<&Hub>) -> R
             // Named pipes use PIPE_NOWAIT. A turn never blocks on an individual peer.
             thread::sleep(std::time::Duration::from_millis(1));
             let mut active = [true; LIMIT + 2];
+            for (slot, peer) in active.iter_mut().zip(&peers) {
+                // Starting a partial-input deadline for an idle peer would
+                // disconnect observers after two seconds without a request.
+                *slot = !peer.output.is_empty()
+                    || peer.body.is_some()
+                    || local::readable(&peer.stream, Some(Instant::now())).unwrap_or(true);
+            }
             active[peers.len()] = drain.is_none() && stop.closed();
             active
         };

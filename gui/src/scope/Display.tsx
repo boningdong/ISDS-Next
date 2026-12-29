@@ -64,7 +64,12 @@ export function Canvas() {
             Math.abs(p - s.points[0]) < Math.abs(p - s.points[1]) ? 0 : 1;
           drag.current = (next) =>
             channel("points", i, clamp((next - g.left) / g.W, 0, 1));
-        } else if (!s.spectrum && !meta?.raw && Math.abs(y - g.ty) < 16)
+        } else if (
+          !s.spectrum &&
+          !meta?.raw &&
+          !current()?.status.player &&
+          Math.abs(y - g.ty) < 16
+        )
           drag.current = (_, next) =>
             edit({
               level: clamp(

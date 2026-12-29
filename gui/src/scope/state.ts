@@ -92,9 +92,9 @@ export async function open() {
   }
 }
 export async function send(command: Action) {
+  generation++;
   try {
     if (command.op === "disconnect") {
-      generation++;
       packet = undefined;
       update({
         connected: false,
@@ -110,16 +110,25 @@ export async function send(command: Action) {
       packet = undefined;
       update({ status: null });
     }
+    return true;
   } catch (e) {
     update({ error: message(e) });
+    return false;
   } finally {
     if (command.op === "disconnect") update({ busy: false });
   }
 }
+export async function retry(simulator = false) {
+  const { busy, source } = useSession.getState();
+  if (busy) return;
+  if (source && !(await send({ op: "disconnect" }))) return;
+  await start(simulator);
+}
 export function subscribe(canvas: HTMLCanvasElement, paint: () => void) {
   let stopped = false,
     previous = 0,
-    dirty = true;
+    dirty = true,
+    lastReading = 0;
   const resize = new ResizeObserver(() => {
     dirty = true;
   });
@@ -148,9 +157,19 @@ export function subscribe(canvas: HTMLCanvasElement, paint: () => void) {
           packet = result;
           const old = useSession.getState().status;
           const comparable = (status: Status | null) =>
-            JSON.stringify(status, (k, v) => (k === "number" ? undefined : v));
-          if (comparable(old) !== comparable(result.status))
+            JSON.stringify(status, (k, v) =>
+              k === "number" || k === "values" || k === "start" || k === "peak"
+                ? undefined
+                : v,
+            );
+          if (
+            comparable(old) !== comparable(result.status) ||
+            (now - lastReading >= 120 &&
+              old?.frame?.number !== result.status.frame?.number)
+          ) {
             update({ status: result.status });
+            lastReading = now;
+          }
           dirty = true;
         }
       } catch (e) {
