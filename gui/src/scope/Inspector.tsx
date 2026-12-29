@@ -47,9 +47,10 @@ function Dial({ label, value, min, max, text, unit, change, big }: DialProps) {
           start.current = [e.clientY, value];
           e.currentTarget.setPointerCapture(e.pointerId);
         }}
-        onPointerCancel={(e) =>
-          e.currentTarget.releasePointerCapture(e.pointerId)
-        }
+        onPointerCancel={(e) => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId))
+            e.currentTarget.releasePointerCapture(e.pointerId);
+        }}
         onPointerMove={(e) => {
           if (e.currentTarget.hasPointerCapture(e.pointerId))
             update(

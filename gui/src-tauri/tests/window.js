@@ -85,6 +85,42 @@
     await wait("Rust simulator", () =>
       get("#groups")?.innerText.includes("3.30 V"),
     );
+    if (await stage("virtual input")) {
+      const knob = get('[role="slider"][aria-label="CH1 volts per division"]');
+      const box = knob.getBoundingClientRect();
+      let pointer;
+      knob.addEventListener(
+        "pointerdown",
+        (e) => {
+          pointer = e.pointerId;
+        },
+        { once: true },
+      );
+      await stage(
+        `drag ${Math.round(screenX + box.x + box.width / 2)} ${Math.round(screenY + box.y + box.height / 2)}`,
+      );
+      await wait(
+        "primary drag",
+        () => knob.getAttribute("aria-valuenow") === "3",
+      );
+      knob.dispatchEvent(
+        new PointerEvent("pointercancel", {
+          pointerId: pointer,
+          bubbles: true,
+        }),
+      );
+      if (knob.hasPointerCapture(pointer)) throw Error("capture retained");
+      await stage("release mouse");
+      await delay(300);
+      if (knob.getAttribute("aria-valuenow") !== "3")
+        throw Error("drag survived cancellation");
+      get("#reset").click();
+    }
+    const measure = await stage("measure");
+    if (measure) {
+      await stage("full size");
+      await wait("1440x900", () => innerWidth === 1440 && innerHeight === 900);
+    }
     const canvas = get("canvas"),
       ctx = canvas.getContext("2d"),
       stroke = ctx.stroke;
@@ -135,7 +171,7 @@
       return stroke.apply(this, args);
     };
     const start = performance.now();
-    await delay(3000);
+    await delay(measure ? 30000 : 3000);
     intervals.sort((a, b) => a - b);
     await stage(
       JSON.stringify({
