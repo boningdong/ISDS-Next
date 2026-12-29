@@ -26,6 +26,12 @@ async function visiblePlot(page, output, name) {
     const ctx = screen.getContext("2d");
     ctx.drawImage(image, 0, 0);
     const canvas = document.querySelector("canvas");
+    if (
+      !document.querySelector("footer button") ||
+      !window.latest.recording ||
+      !window.latest.held
+    )
+      throw Error("Lost AI, recording or hold during layout check");
     const b = canvas.getBoundingClientRect();
     const style = getComputedStyle(canvas);
     const top = parseFloat(style.getPropertyValue("--plot-top"));
@@ -211,7 +217,7 @@ export async function checkCompact(page, home, output) {
       capabilities: {},
     });
     await rpc("notifications/initialized", {});
-    const s = await tool("status");
+    const owner = await tool("status");
     await page.getByText("Simulator", { exact: true }).click();
     await page.waitForFunction(() => window.latest?.frame?.hit);
     assert.equal(await page.evaluate(() => window.latest.owner), false);
@@ -224,8 +230,6 @@ export async function checkCompact(page, home, output) {
     for (let i = 0; i < 10; i++) await level.press("ArrowUp");
     await page.locator("#record").click();
     await page.waitForFunction(() => window.latest.recording);
-    await tool("claim", { session: s.session, epoch: s.epoch });
-    await page.locator("footer button").waitFor();
     const sizes = [
       [360, 340],
       [361, 341],
@@ -261,6 +265,12 @@ export async function checkCompact(page, home, output) {
         mode === "Spectrum",
       );
       for (const open of [false, true]) {
+        // Each matrix gets its own grant. A full run on a busy host can
+        // exceed the 30-second lease; status reads never extend it.
+        const current = await tool("status");
+        assert.equal(current.session, owner.session);
+        await tool("claim", { session: current.session, epoch: current.epoch });
+        await page.locator("footer button").waitFor();
         const summary = page.locator("#info summary");
         if ((await page.locator("#info").evaluate((e) => e.open)) !== open)
           await summary.press("Enter");
@@ -268,18 +278,20 @@ export async function checkCompact(page, home, output) {
           await page.setViewportSize({ width, height });
           await visiblePlot(page, output, `${mode}-${open}-${width}-${height}`);
         }
+        if (open) {
+          await page.setViewportSize({ width: 360, height: 340 });
+          await page.waitForTimeout(200);
+          await gestures(page, output, mode);
+        }
+        await page.locator("footer button").click();
+        await page.waitForFunction(() => window.latest.ai === "0");
       }
-      await page.setViewportSize({ width: 360, height: 340 });
-      await page.waitForTimeout(200);
-      await gestures(page, output, mode);
     }
     await page.getByRole("button", { name: "Scope", exact: true }).click();
     await page.waitForFunction(() => !window.latest.frame.spectrum);
     assert(
       await page.evaluate(() => window.latest.recording && window.latest.held),
     );
-    await page.locator("footer button").click();
-    await page.waitForFunction(() => window.latest.ai === "0");
     await page.locator("#record").click();
     await page.waitForFunction(() => !window.latest.recording);
     assert(
