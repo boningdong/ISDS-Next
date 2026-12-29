@@ -2,7 +2,8 @@ import { createRoot } from "react-dom/client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Settings } from "./settings/Settings";
 import { apply, useDesign } from "./settings/preferences";
-import {edit,send,start,useSession,useView,volts} from './scope/state'
+import {edit,open,send,start,useSession,useView,volts} from './scope/state'
+import {Library,Record,Transport} from './scope/Library'
 import {Canvas,Readings} from './scope/Display'
 import {Inspector} from './scope/Inspector'
 import {Toolbar,Footer,pause} from './scope/Toolbar'
@@ -82,6 +83,8 @@ function App() {
         ) : (
           <nav>
             <button aria-pressed={!s.spectrum} onClick={()=>edit({spectrum:false})}>Scope</button>
+            <button aria-pressed={s.spectrum} onClick={()=>edit({spectrum:true})}>Spectrum</button>
+            <Library/>
           </nav>
         )}
         <button className="push device" title="Disconnect" onClick={()=>{if(confirm('Disconnect from the session? An owned session will end for everyone.'))void send({op:'disconnect'})}}>{source}{status&&(status.owner?' / Host':' / Attached')}</button>
@@ -109,7 +112,7 @@ function App() {
           </svg>
         </button>
       </header>
-      {!settings&&<Toolbar expanded={saved!==null} toggle={()=>{if(saved===null){expand(panel);setPanel(false)}else{setPanel(saved);expand(null)}}}/>}
+      {!settings&&<Toolbar record={<Record/>} expanded={saved!==null} toggle={()=>{if(saved===null){expand(panel);setPanel(false)}else{setPanel(saved);expand(null)}}}/>}
       <main className={settings ? "settings" : ""}>
         <article>
           <div id="display">
@@ -120,10 +123,14 @@ function App() {
                 <div>
                   <button disabled={busy} onClick={async() => {if(source)await send({op:'disconnect'});await start()}}>Reconnect</button>
                   <button disabled={busy} onClick={async() => {if(source)await send({op:'disconnect'});await start(true)}}>Simulator</button>
+                  <button disabled={busy} onClick={()=>open()}>Open .isds file</button>
                 </div>
               </div>
             )}
           </div>
+          <Transport/>
+          {status?.failure&&<span className="notice" role="alert">{status.failure}</span>}
+          {s.spectrum&&status?.frame&&!status.frame.frequency&&<span className="notice">Spectrum unavailable for this frame</span>}
           {connected&&error&&<button className="notice" onClick={()=>useSession.setState({error:''})}>{error} ×</button>}
           {connected&&<Readings expanded={saved!==null} preview={settings&&measure}/>}
         </article>

@@ -22,6 +22,7 @@ fn exchange(app: &mut Desktop, input: Value) -> Result<Value, Failure> {
 }
 fn main() {
     let mut app = Desktop::default();
+    app.library.directory = std::env::home_dir().map(|p| p.join("captures"));
     for line in io::stdin().lock().lines().map_while(Result::ok) {
         let result = exchange(&mut app, serde_json::from_str(&line).unwrap_or_default());
         println!("{}", json!(result));

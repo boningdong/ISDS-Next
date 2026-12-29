@@ -1,4 +1,8 @@
 #root{display:contents}
+.transport{display:flex;align-items:center;gap:4px;background:var(--surface)}
+.transport span{max-width:24%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.transport input{flex:1}
+article:has(.transport){grid-template-rows:1fr auto auto}
 .notice{position:absolute;z-index:3;top:0;background:var(--surface);color:var(--ink);white-space:normal}
 body:has(main.settings){grid-template-rows:auto 1fr auto}
 main.settings{grid-template-columns:minmax(0,1fr) 336px}

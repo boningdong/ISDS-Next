@@ -17,7 +17,8 @@ const frame=z.object({
  rate:finite.positive(),length:z.int().positive(),span:finite.positive(),total:finite.positive(),start:finite.min(0).max(1),pan:finite,hit:z.boolean(),
  values:z.array(values).length(2),continuity:z.string(),spectrum:z.boolean(),frequency:finite,peak:finite
 })
-const header=z.object({v:z.literal(1),basis:z.string(),owner:z.boolean(),ai:z.string(),rates:z.array(z.int().positive()),rate:z.int().positive(),length:z.int().positive(),pending:z.boolean(),status:z.string(),held:z.boolean(),frame:frame.nullable()})
+const header=z.object({v:z.literal(1),basis:z.string(),owner:z.boolean(),ai:z.string(),rates:z.array(z.int().positive()),rate:z.int().nonnegative(),length:z.int().nonnegative(),pending:z.boolean(),status:z.string(),held:z.boolean(),frame:frame.nullable(),
+ recording:z.boolean(),failure:z.string().nullable(),saved:z.array(z.object({id:z.int(),frames:z.int(),seconds:finite})),player:z.object({name:z.string(),index:z.int(),total:z.int()}).nullable()})
 export type Status=z.infer<typeof header>
 export type Frame=z.infer<typeof frame>
 export type Packet={status:Status,plots:Float32Array[]}
@@ -43,7 +44,8 @@ export function decode(data:ArrayBuffer):Packet{
  if(pos!==data.byteLength)throw Error('Unexpected frame tail')
  return {status,plots}
 }
-export type Action={op:'rate',basis:string,rate:number}|{op:'reclaim',basis:string}|{op:'pause'|'resume'|'disconnect'}
+export type Action={op:'rate',basis:string,rate:number}|{op:'reclaim',basis:string}|{op:'pause'|'resume'|'disconnect'|'record'|'play'|'live'}|{op:'seek',number:number}|{op:'saved',id:number}
+export async function openFile(){return z.boolean().parse(await invoke('open_file'))}
 export async function action(action:Action){z.null().parse(await invoke('action',{action}))}
 export type Viewport={width:number,time_us:number,pan:number,level:number,source:number,falling:boolean,mode:number,spectrum:boolean}
 export async function poll(view:Viewport){return decode(await invoke<ArrayBuffer>('poll',{view}))}

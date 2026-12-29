@@ -88,6 +88,8 @@ fn signals(s: &Snapshot, v: &Viewport, bytes: &mut Vec<u8>) -> serde_json::Value
     let start =
         ((center as f64 + v.pan * rate / 1e6 - len as f64 / 2.).round() as usize).min(n - len);
     let mut values = Vec::new();
+    let mut frequency = 0.;
+    let mut peak = 0.0f64;
     for i in 0..2 {
         let codes;
         let samples = match s.samples(i) {
@@ -98,7 +100,35 @@ fn signals(s: &Snapshot, v: &Viewport, bytes: &mut Vec<u8>) -> serde_json::Value
             Samples::Volts(volts) => volts,
         };
         trace(bytes, samples, v.width);
-        trace(bytes, &samples[start..start + len], v.width);
+        if v.spectrum {
+            let transform = if s.estimated() {
+                isds_analysis::nominal_spectrum
+            } else {
+                isds_analysis::spectrum
+            };
+            let mut bins = vec![];
+            if let Ok(fft) = transform(
+                s.signal(),
+                isds_analysis::Input {
+                    channel: i as u8 + 1,
+                    clipping: isds_analysis::Clipping::Unknown,
+                },
+                0..n,
+            ) {
+                for bin in fft
+                    .bins
+                    .into_iter()
+                    .take_while(|b| b.frequency_hz <= 20_000.)
+                {
+                    frequency = bin.frequency_hz;
+                    peak = peak.max(bin.peak_volts);
+                    bins.push(bin.peak_volts)
+                }
+            }
+            trace(bytes, &bins, v.width);
+        } else {
+            trace(bytes, &samples[start..start + len], v.width)
+        }
         values.push(s.readings[i].as_ref().map(|m| {
             let pulse = m.pulse.ok();
             [
@@ -114,28 +144,66 @@ fn signals(s: &Snapshot, v: &Viewport, bytes: &mut Vec<u8>) -> serde_json::Value
     json!({"number":meta.id.number.to_string(),"raw":s.indexed(),"estimated":s.estimated(),"unknown":meta.applied.is_none(),
         "rate":rate,"length":n,"span":len as f64*1e6/rate,"total":total,"start":start as f64/n as f64,
         "pan":(start as f64+len as f64/2.-center as f64)*1e6/rate,"hit":s.event.is_some(),"values":values,
-        "continuity":format!("{:?}",meta.within),"spectrum":v.spectrum,"frequency":0.0,"peak":0.0})
+        "continuity":format!("{:?}",meta.within),"spectrum":v.spectrum,"frequency":frequency,"peak":peak*1.1})
 }
 
 impl Desktop {
     pub fn poll(&mut self, view: Viewport) -> Result<Vec<u8>, Failure> {
         let config = view.config()?;
         let mut data = Vec::new();
-        let live = self.live.as_mut().ok_or_else(disconnected)?;
-        live.refresh(config, false)?;
-        let state = &live.state;
-        let status = if live.progress.elapsed().as_secs() >= 2 {
-            "Stalled"
-        } else if let Some(reason) = live.hold {
-            reason
-        } else if live.waiting {
-            "Waiting for trigger"
+        self.library.check();
+        let replay = self.player.is_some();
+        let mut header = if let Some(live) = self.live.as_mut() {
+            live.refresh(config, replay)?;
+            let state = &live.state;
+            let status = if live.progress.elapsed().as_secs() >= 2 {
+                "Stalled"
+            } else if let Some(reason) = live.hold {
+                reason
+            } else if live.waiting {
+                "Waiting for trigger"
+            } else {
+                "Running"
+            };
+            json!({"v":1,"basis":live.basis(),"owner":live.host.is_some(),"ai":state.controller.to_string(),"rates":state.capabilities.rates_hz,
+            "rate":state.rate_hz,"length":state.samples_per_channel,"pending":state.pending,"status":status,"held":live.hold.is_some()})
+        } else if replay {
+            json!({"v":1,"basis":"","owner":false,"ai":"0","rates":[],"rate":0,"length":0,"pending":false})
         } else {
-            "Running"
+            return Err(disconnected());
         };
-        let frame = live.frame.as_ref().map(|s| signals(s, &view, &mut data));
-        let header = json!({"v":1,"basis":live.basis(),"owner":live.host.is_some(),"ai":state.controller.to_string(),"rates":state.capabilities.rates_hz,
-            "rate":state.rate_hz,"length":state.samples_per_channel,"pending":state.pending,"status":status,"held":live.hold.is_some(),"frame":frame});
+        header["recording"] = json!(self.library.recording());
+        header["failure"] = json!(self.library.failure.as_ref().map(|e| &e.message));
+        header["saved"]=json!(self.library.saved.iter().rev().take(100).map(|s|json!({"id":s.capture.number,"frames":s.frames,"seconds":s.elapsed.as_secs_f64()})).collect::<Vec<_>>());
+        header["player"] = json!(null);
+        let frame = if let Some(p) = self.player.as_mut() {
+            if let Err(e) = p.advance() {
+                p.error = Some(e);
+                p.file = None;
+                p.snapshot = None;
+            }
+            if let Some(e) = &p.error {
+                header["failure"] = json!(e.message)
+            }
+            let t = &p.transport;
+            header["player"] = json!({"name":p.name,"index":t.shown,"total":t.total});
+            header["held"] = json!(!t.playing());
+            header["status"] = json!(if t.playing() {
+                "Playing"
+            } else if t.total == 0 {
+                "Opening"
+            } else {
+                "Paused"
+            });
+            if let Some(s) = &p.snapshot {
+                header["rate"] = json!(s.settings.rate_hz);
+                header["length"] = json!(s.settings.samples_per_channel);
+            }
+            p.snapshot.as_ref()
+        } else {
+            self.live.as_ref().and_then(|l| l.frame.as_ref())
+        };
+        header["frame"] = json!(frame.map(|s| signals(s, &view, &mut data)));
         let encoded = header.to_string();
         let mut packet = Vec::with_capacity(4 + encoded.len() + data.len());
         packet.extend_from_slice(&(encoded.len() as u32).to_le_bytes());
@@ -157,9 +225,43 @@ pub enum Action {
     Pause,
     Resume,
     Disconnect,
+    Record,
+    Saved { id: u64 },
+    Seek { number: u64 },
+    Play,
+    Live,
 }
 impl Desktop {
     pub fn action(&mut self, action: Action) -> Result<(), Failure> {
+        if matches!(action, Action::Disconnect) {
+            return self.close();
+        }
+        if let Action::Saved { id } = action {
+            let file = self
+                .library
+                .saved
+                .iter()
+                .find(|s| s.capture.number == id)
+                .ok_or_else(Failure::unsupported)?
+                .capture
+                .path
+                .clone();
+            return self.open(std::path::Path::new(&file));
+        }
+        if let Some(p) = self.player.as_mut() {
+            match action {
+                Action::Seek { number } => {
+                    p.transport.seek(number, std::time::Instant::now());
+                    return Ok(());
+                }
+                Action::Play => {
+                    p.transport.toggle(std::time::Instant::now());
+                    return Ok(());
+                }
+                Action::Live | Action::Reclaim { .. } => {}
+                _ => return Err(Failure::unsupported()),
+            }
+        }
         let live = self.live.as_mut().ok_or_else(disconnected)?;
         match action {
             Action::Rate { basis, rate } => live.change(&basis, Some(rate)),
@@ -172,7 +274,31 @@ impl Desktop {
                 live.resume();
                 Ok(())
             }
-            Action::Disconnect => self.close(),
+            Action::Record => {
+                static STOP: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                if !self.library.recording() {
+                    let dir = self
+                        .library
+                        .directory
+                        .as_ref()
+                        .ok_or_else(Failure::unsupported)?;
+                    std::fs::create_dir_all(dir).map_err(isds_recording::Error::Io)?;
+                }
+                self.library.toggle(
+                    live.client.identity(),
+                    live.state.rate_hz,
+                    live.state.pending,
+                    &STOP,
+                );
+                Ok(())
+            }
+            Action::Live => {
+                self.player = None;
+                live.resume();
+                Ok(())
+            }
+            _ => Err(Failure::unsupported()),
         }
     }
 }

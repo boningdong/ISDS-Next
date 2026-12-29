@@ -1,5 +1,5 @@
 import {create} from 'zustand'
-import {action,connect,message,poll,type Packet,type Status,type Action} from '../backend/session'
+import {action,connect,message,poll,openFile,type Packet,type Status,type Action} from '../backend/session'
 export const times=[20,50,100,200,500,1000,1500],volts=[.2,.5,1,2,5]
 export const unit=(n:number)=>Math.abs(n)>=1000?+(n/1000).toFixed(3)+' ms':n?+n.toFixed(1)+' µs':'0 s'
 export const rate=(n:number)=>n>=1e6?n/1e6+' MSa/s':n/1000+' kSa/s'
@@ -22,10 +22,15 @@ export async function start(simulator=false){
  try{await connect(simulator);generation++;packet=undefined;update({source:simulator?'Simulated':'Device',connected:true,status:null})}catch(e){update({error:message(e)})}
  finally{update({busy:false})}
 }
+export async function open(){
+ try{if(await openFile()){generation++;packet=undefined;update({connected:true,error:'',status:null})}}
+ catch(e){update({error:message(e)})}
+}
 export async function send(command:Action){
  try{
  if(command.op==='disconnect'){generation++;packet=undefined;update({connected:false,status:null,source:'',busy:true,error:''})}
  await action(command)
+ if(command.op==='live'||command.op==='saved'){generation++;packet=undefined;update({status:null})}
  }catch(e){update({error:message(e)})}
  finally{if(command.op==='disconnect')update({busy:false})}
 }
