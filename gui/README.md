@@ -92,6 +92,10 @@ The offline factory denies device requests before election, permits simulator el
    Test builds allow background timers, and the application polls at reduced frequency when hidden and scheduled by the OS.
    The WebKit probe reports Canvas drawing activity and packet bytes; the process RSS measurement excludes separate WebKit services.
    A third isolated launch injects a retained finalization error, requires the recovered window to surface it, then restarts the simulator and quits with a recorder and AI peer.
-   On Linux use the same script only in an isolated disposable environment with `dbus-run-session -- xvfb-run -a env ISDS_PRIVATE_XVFB=1 python3 tests/macos.py FIXTURE_HOME VERIFIED_OFFLINE_EXECUTABLE`.
+   On Linux use the same script only in an isolated disposable environment with `dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" env ISDS_PRIVATE_XVFB=1 python3 tests/macos.py FIXTURE_HOME VERIFIED_OFFLINE_EXECUTABLE`.
+   This uses `xdotool` to drive a primary drag on the private virtual screen and tests cancellation before mouse release.
+   Never set `ISDS_PRIVATE_XVFB` on a shared or physical display.
+   Add `ISDS_TEST_MEASURE=1` to the fixture environment for a 30-second packet and Canvas probe at 1440×900.
+   The visible window uses a 35 ms fallback timer if WebKit stops delivering animation callbacks.
    Leave the WebKit sandbox enabled and report a blocked native check if the host cannot provide it.
    Keep test and production artifacts separate.

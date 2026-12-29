@@ -219,7 +219,9 @@ export function subscribe(canvas: HTMLCanvasElement, paint: () => void) {
     if (stopped || pending) return;
     timer = window.setTimeout(
       () => next(performance.now()),
-      useSession.getState().status?.status === "Opening" ? 35 : 250,
+      !document.hidden || useSession.getState().status?.status === "Opening"
+        ? 35
+        : 250,
     );
     if (!document.hidden) animation = requestAnimationFrame(next);
   }

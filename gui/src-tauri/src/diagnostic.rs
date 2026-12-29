@@ -17,9 +17,14 @@ pub fn start() {
     eprintln!("stage: private offline home verified");
     if enabled() {
         std::thread::spawn(|| {
-            std::thread::sleep(std::time::Duration::from_secs(45));
+            let seconds = if std::env::var_os("ISDS_TEST_MEASURE").is_some() {
+                65
+            } else {
+                45
+            };
+            std::thread::sleep(std::time::Duration::from_secs(seconds));
             eprintln!(
-                "watchdog: no exit after 45s; factory={} discovery={}",
+                "watchdog: no exit after {seconds}s; factory={} discovery={}",
                 FACTORY.load(SeqCst),
                 DISCOVERY.load(SeqCst)
             );
