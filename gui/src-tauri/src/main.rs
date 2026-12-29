@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use isds_desktop::{State, commands};
 use tauri::Manager;
+#[cfg(feature = "offline-test")]
+mod diagnostic;
 
 fn main() {
     let context = tauri::generate_context!();
@@ -9,7 +11,13 @@ fn main() {
         isds_desktop::live::authorize(isds_session::Source::Simulator)
             .expect("private offline home required");
         let mut private = context;
+        private.config_mut().identifier.push_str(".fixture");
         private.config_mut().app.windows[0].incognito = true;
+        if diagnostic::enabled() {
+            private.config_mut().app.windows[0].background_throttling =
+                Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
+        }
+        diagnostic::start();
         private
     };
     let mut desktop = isds_desktop::Desktop::default();
@@ -17,6 +25,8 @@ fn main() {
     let builder = tauri::Builder::default()
         .manage(State::new(desktop))
         .setup(|app| {
+            #[cfg(feature = "offline-test")]
+            eprintln!("stage: setup");
             #[cfg(feature = "offline-test")]
             let path = std::env::home_dir()
                 .ok_or("missing fixture home")?
@@ -33,6 +43,7 @@ fn main() {
     #[cfg(feature = "offline-test")]
     let builder = builder
         .on_page_load(|webview, event| {
+            eprintln!("stage: navigation {:?}", event.event());
             if event.event() == tauri::webview::PageLoadEvent::Finished
                 && std::env::var_os("ISDS_TEST_WINDOW").is_some()
             {
@@ -47,7 +58,7 @@ fn main() {
             commands::open_file,
             commands::poll,
             commands::action,
-            finish_test
+            diagnostic::stage
         ]);
     #[cfg(not(feature = "offline-test"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
@@ -65,6 +76,8 @@ fn main() {
                 event: tauri::WindowEvent::CloseRequested { api, .. },
                 ..
             } => {
+                #[cfg(feature = "offline-test")]
+                eprintln!("stage: window CloseRequested");
                 if !close(app) {
                     api.prevent_close()
                 }
@@ -74,41 +87,42 @@ fn main() {
         });
 }
 
-#[cfg(feature = "offline-test")]
-#[tauri::command]
-fn finish_test(app: tauri::AppHandle, report: String, passed: bool) {
-    println!("Offline webview: {report}");
-    let result = app.state::<State>().lock().expect("offline test").close();
-    if let Err(e) = &result {
-        eprintln!("{}", e.message)
-    }
-    app.exit(if passed && result.is_ok() { 0 } else { 1 });
-}
-
-fn close(app: &tauri::AppHandle) -> bool {
+fn confirmed() -> bool {
     use rfd::{MessageButtons, MessageDialog, MessageDialogResult};
+    #[cfg(feature = "offline-test")]
+    if diagnostic::enabled() {
+        return diagnostic::confirm();
+    }
+    MessageDialog::new()
+        .set_title("End this session?")
+        .set_description("Closing ends a hosted session for all clients and stops your recording.")
+        .set_buttons(MessageButtons::OkCancel)
+        .show()
+        == MessageDialogResult::Ok
+}
+fn close(app: &tauri::AppHandle) -> bool {
+    use rfd::MessageDialog;
     let state = app.state::<State>();
     let Ok(mut desktop) = state.lock() else {
         return false;
     };
     if (desktop.live.as_ref().is_some_and(|l| l.host.is_some()) || desktop.library.recording())
-        && MessageDialog::new()
-            .set_title("End this session?")
-            .set_description(
-                "Closing ends a hosted session for all clients and stops your recording.",
-            )
-            .set_buttons(MessageButtons::OkCancel)
-            .show()
-            != MessageDialogResult::Ok
+        && !confirmed()
     {
         return false;
     }
     if let Err(e) = desktop.close() {
+        #[cfg(feature = "offline-test")]
+        if diagnostic::enabled() {
+            panic!("fixture close: {}", e.message)
+        }
         MessageDialog::new()
             .set_title("Shutdown failed")
             .set_description(&e.message)
             .show();
         return false;
     }
+    #[cfg(feature = "offline-test")]
+    eprintln!("stage: shutdown complete");
     true
 }

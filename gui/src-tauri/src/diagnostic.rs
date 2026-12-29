@@ -1,0 +1,56 @@
+//! Compiled only in marked, device-disabled fixture builds.
+use isds_desktop::{
+    State,
+    live::{DISCOVERY, FACTORY},
+};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use tauri::Manager;
+static CANCEL: AtomicBool = AtomicBool::new(false);
+pub fn enabled() -> bool {
+    std::env::var_os("ISDS_TEST_WINDOW").is_some()
+}
+pub fn start() {
+    eprintln!("stage: private offline home verified");
+    if enabled() {
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(45));
+            eprintln!(
+                "watchdog: no exit after 45s; factory={} discovery={}",
+                FACTORY.load(SeqCst),
+                DISCOVERY.load(SeqCst)
+            );
+        });
+    }
+}
+pub fn confirm() -> bool {
+    let accepted = !CANCEL.swap(false, SeqCst);
+    eprintln!("stage: confirm={accepted}");
+    accepted
+}
+#[tauri::command]
+pub async fn stage(app: tauri::AppHandle, name: String) -> Result<bool, String> {
+    if !enabled() {
+        return Err("disabled".into());
+    }
+    let window = app.get_webview_window("main").ok_or("window gone")?;
+    eprintln!(
+        "stage: {name} factory={} discovery={}",
+        FACTORY.load(SeqCst),
+        DISCOVERY.load(SeqCst)
+    );
+    match name.as_str() {
+        "begin" => return Ok(app.state::<State>().lock().map_err(|_| "state")?.offline),
+        "resize" => window
+            .set_size(tauri::LogicalSize::new(760., 480.))
+            .map_err(|e| e.to_string())?,
+        "cancel" | "close" => {
+            CANCEL.store(name == "cancel", SeqCst);
+            window.close().map_err(|e| e.to_string())?
+        }
+        "cancelled" => return Ok(!CANCEL.load(SeqCst)),
+        "quit" => app.exit(0),
+        "failed" => app.exit(1),
+        _ => {}
+    }
+    Ok(true)
+}

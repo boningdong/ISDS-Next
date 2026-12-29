@@ -1,0 +1,64 @@
+"""Check a freshly built offline-test .app inside a private, short fixture root."""
+import hashlib
+import os
+from pathlib import Path
+import resource
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+def require(condition, reason):
+    if not condition:
+        raise RuntimeError(reason)
+
+
+root = Path(sys.argv[1])
+require(sys.platform == "darwin" and root == root.resolve() and
+        root.name.startswith("isds-test-") and root.stat().st_uid == os.getuid() and
+        root.stat().st_mode & 0o077 == 0 and (root / "isds-offline.fixture").is_file(),
+        "private marked fixture root required")
+exe = Path(sys.argv[2]).resolve(strict=True)
+image = exe.read_bytes()
+for marker in [b"private offline home required", b"Device disabled in offline test build",
+               b"stage: private offline home verified", b"ISDS_TEST_WINDOW"]:
+    require(marker in image, "wrong executable; refusing launch")
+print(exe, hashlib.sha256(image).hexdigest(), flush=True)
+
+
+def launch(capture=None):
+    home = Path(tempfile.mkdtemp(prefix="isds-test-", dir=root))
+    (home / "isds-offline.fixture").touch()
+    args = [exe]
+    if capture:
+        shutil.copyfile(capture, home / "fixture.isds")
+        args.append("--offline")
+    env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
+               TMPDIR=str(home), ISDS_TEST_WINDOW="1")
+    print(home.name, args[1:], flush=True)
+    with subprocess.Popen(args, cwd=home, env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True) as process:
+        try:
+            log, _ = process.communicate(timeout=55)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            print(process.communicate()[0], flush=True)
+            raise
+    print(log, flush=True)
+    require(process.returncode == 0 and "stage: failed" not in log and
+            "stage: shutdown complete" in log, "native check failed")
+    if capture:
+        require("stage: quit factory=0 discovery=0" in log and
+                not (home / ".isds").exists(), "unexpected live startup")
+    else:
+        for marker in ["stage: confirm=false", "stage: confirm=true", "stage: spectrum",
+                       "stage: window CloseRequested", "stage: record before exit"]:
+            require(marker in log, marker)
+        files = sorted((home / "captures").glob("*.isds"))
+        require(len(files) == 2, "missing completed recordings")
+        return files[-1]
+
+
+launch(launch())
+print("max child RSS bytes", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)

@@ -152,8 +152,26 @@ export function subscribe(canvas: HTMLCanvasElement, paint: () => void) {
   const unsubscribe = useView.subscribe(() => {
     dirty = true;
   });
+  // WebKit may suppress every animation callback while occluded. Keep one
+  // low-rate status pull alive whenever the OS allows background timers.
+  let timer = 0,
+    animation = 0,
+    pending = false;
+  function schedule() {
+    clearTimeout(timer);
+    cancelAnimationFrame(animation);
+    if (stopped || pending) return;
+    if (document.hidden)
+      timer = window.setTimeout(
+        () => next(performance.now()),
+        useSession.getState().status?.status === "Opening" ? 35 : 250,
+      );
+    else animation = requestAnimationFrame(next);
+  }
+  document.addEventListener("visibilitychange", schedule);
   async function next(now: number) {
     if (stopped) return;
+    pending = true;
     const id = generation;
     const s = useView.getState();
     if (useSession.getState().connected && now - previous >= 30) {
@@ -201,11 +219,14 @@ export function subscribe(canvas: HTMLCanvasElement, paint: () => void) {
       paint();
       dirty = false;
     }
-    requestAnimationFrame(next);
+    pending = false;
+    schedule();
   }
-  requestAnimationFrame(next);
+  schedule();
   return () => {
     stopped = true;
+    document.removeEventListener("visibilitychange", schedule);
+    schedule();
     resize.disconnect();
     window.removeEventListener("resize", paint);
     unsubscribe();

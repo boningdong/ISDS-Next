@@ -36,6 +36,11 @@ Drag the overview to pan, drag the nearest cursor with cursors enabled, or drag 
 Adjust dials vertically or use arrow, Home and End keys.
 Settings are stored per instrument style in local webview storage.
 Changing the sample rate uses shared control; scale, position, grids, visibility, triggers and hold are local.
+The timebase readout uses the displayed frame, including during hold.
+An asterisk means the available samples or sample spacing limited the request; hover for the requested interval.
+ADC and voltage channels retain their own scales in replay, and unavailable channel spectra are labeled.
+Reloading the webview reconnects its controls to the retained native state.
+The desktop rejects commands originating from an older renderer or source generation.
 Coupling is unavailable through the current session settings API.
 
 Record starts a separate observer in `Documents/ISDS Next`.
@@ -61,10 +66,18 @@ The offline factory denies device requests before election, permits simulator el
 1. Build `cargo test --offline --locked --release -p isds-desktop --features offline-test --test session --no-run`.
    Run the reported test executable with `--ignored --exact shared_control_trigger_record_reopen --nocapture` in the fixture.
    The separate `matched_display` test takes about three minutes and saves large private recordings.
+   Run `sustained_hold` the same way in both debug and release to decode two ten-second recordings and verify every CH1 sample and frame sequence.
+   The offline recorder reports producer and writer IDs, lag and mean successful fetch and append costs per 100 frames.
 2. Build `cargo build --offline --locked -p isds-desktop --features offline-test --example offline`.
    From `gui/` with `CARGO_TARGET_DIR` set, run `node tests/browser.mjs FIXTURE_HOME PRIVATE_OUTPUT PINNED_HTML` with installed Chrome, an empty private output directory and the approved HTML.
    The harness connects Playwright to the Rust example via standard streams and intercepts all local application asset requests.
+   Repeat with `DPR=2` and a fresh evidence directory for high-DPI comparisons.
 3. Build the offline window using `npm run tauri -- build --ci --no-sign --no-binary-patching --debug -f offline-test -b app -- --locked --offline`.
-   Verify the exact build identity and isolate the test profile before running that offline executable with `ISDS_TEST_WINDOW=1`.
-   The test drives the native webview through simulator acquisition, Settings, recording, replay and Spectrum, then reports the result and exits.
+   On macOS verify the build provenance and use `python3 tests/macos.py FIXTURE_HOME "$CARGO_TARGET_DIR/debug/bundle/macos/ISDS Next.app/Contents/MacOS/isds-desktop"` from `gui/`.
+   The harness checks fixture markers, creates separate private homes, logs binary identity and enables `ISDS_TEST_WINDOW=1` only for those processes.
+   It runs the packaged WebKit window, resizes it, cancels then accepts native close requests and starts a second isolated process with `--offline` to reopen the new recording.
+   The native event handlers use injected confirmation answers and a fixed fixture picker in this build.
+   The stage log distinguishes hidden windows from visible ones; a hidden WebKit window can suspend animation callbacks.
+   Test builds allow background timers, and the application polls at reduced frequency when hidden and scheduled by the OS.
+   The WebKit probe reports Canvas drawing activity and packet bytes; the process RSS measurement excludes separate WebKit services.
    Keep test and production artifacts separate.

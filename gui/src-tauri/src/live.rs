@@ -62,12 +62,23 @@ pub fn authorize(source: Source) -> Result<(), Failure> {
     Ok(())
 }
 
+#[cfg(feature = "offline-test")]
+pub static FACTORY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(feature = "offline-test")]
+pub static DISCOVERY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl Live {
     pub fn start(source: Source) -> Result<Self, Failure> {
+        #[cfg(feature = "offline-test")]
+        FACTORY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         #[cfg(any(feature = "offline-test", test))]
         authorize(source)?;
         let detector = Trigger::new(TRIGGER).map_err(trigger_error)?;
+        #[cfg(feature = "offline-test")]
+        DISCOVERY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (host, mut client) = start_shared(source, initial(source), Role::Operator)?;
+        #[cfg(feature = "offline-test")]
+        eprintln!("stage: election completed owner={}", host.is_some());
         let state = match client.inspect().map_err(Failure::from).and_then(|s| {
             healthy(s.fault)?;
             if s.capabilities.channels != [1, 2] {
@@ -84,6 +95,8 @@ impl Live {
                 };
             }
         };
+        #[cfg(feature = "offline-test")]
+        eprintln!("stage: initial inspection completed");
         Ok(Self {
             host,
             client,

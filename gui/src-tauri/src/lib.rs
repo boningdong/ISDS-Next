@@ -142,7 +142,17 @@ pub mod commands {
             .lock()
             .map_err(|_| Failure::new("worker", "Instrument stopped"))?;
         desktop.check(generation)?;
-        desktop.poll(view).map(tauri::ipc::Response::new)
+        let result = desktop.poll(view);
+        #[cfg(feature = "offline-test")]
+        {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static COUNT: AtomicUsize = AtomicUsize::new(0);
+            let i = COUNT.fetch_add(1, Ordering::Relaxed);
+            if i < 3 || i.is_multiple_of(100) {
+                eprintln!("stage: poll {i} bytes={:?}", result.as_ref().map(Vec::len));
+            }
+        }
+        result.map(tauri::ipc::Response::new)
     }
     #[tauri::command]
     pub async fn action(

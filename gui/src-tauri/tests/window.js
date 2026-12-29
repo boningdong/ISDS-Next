@@ -1,27 +1,160 @@
 (async () => {
-  const events = [];
+  const stage = (name) => window.__TAURI_INTERNALS__.invoke("stage", { name });
+  const delay = (ms) => new Promise((done) => setTimeout(done, ms));
   const get = (selector) => document.querySelector(selector);
   const wait = async (name, match) => {
     const until = performance.now() + 8000;
     while (!match()) {
       if (performance.now() > until) throw Error(name + " timed out");
-      await new Promise((done) => requestAnimationFrame(done));
+      await delay(25);
     }
-    events.push(name);
+    await stage(name);
   };
-  let passed = false;
   try {
+    await stage(
+      `visibility ${document.visibilityState} focus ${document.hasFocus()}`,
+    );
+    if (await stage("begin")) {
+      await wait(
+        "cold file",
+        () =>
+          get("#status")?.innerText.includes("Recorded") &&
+          get("#groups")?.innerText.includes("3.30 V"),
+      );
+      get(".transport button:last-child").click();
+      await wait("closed file", () =>
+        get(".empty")?.innerText.includes("Offline file mode"),
+      );
+      get(".empty button").click();
+      await wait("picker reopened", () =>
+        get("#groups")?.innerText.includes("3.30 V"),
+      );
+      return stage("quit");
+    }
     await wait("device refused", () =>
       get(".empty")?.textContent.includes("Device disabled"),
     );
     get(".empty button:nth-child(2)").click();
+    await stage("simulator requested");
+    requestAnimationFrame(() => stage("first animation callback"));
+    setTimeout(() => stage("timer fired " + get("#status")?.textContent), 500);
     await wait("Rust simulator", () =>
       get("#groups")?.innerText.includes("3.30 V"),
     );
+    const canvas = get("canvas"),
+      ctx = canvas.getContext("2d"),
+      stroke = ctx.stroke;
+    let paints = 0,
+      last = -1,
+      bytes = 0,
+      packets = 0,
+      traceBytes = 0,
+      traceArrays = 0,
+      first,
+      latest;
+    const decode = TextDecoder.prototype.decode;
+    const FloatArray = window.Float32Array;
+    window.Float32Array = new Proxy(FloatArray, {
+      construct(target, args) {
+        const array = Reflect.construct(target, args);
+        traceArrays++;
+        traceBytes += array.byteLength;
+        return array;
+      },
+    });
+    TextDecoder.prototype.decode = function (data, ...rest) {
+      const text = decode.call(this, data, ...rest);
+      if (data?.buffer && text.startsWith("{") && text.includes('"basis"')) {
+        const id = JSON.parse(text).frame?.number;
+        if (id) {
+          first ??= id;
+          latest = id;
+          bytes += data.buffer.byteLength;
+          packets++;
+        }
+      }
+      return text;
+    };
+    ctx.stroke = function (...args) {
+      const time = document.hidden
+        ? Math.floor(performance.now() / 16)
+        : document.timeline.currentTime;
+      if (time !== last) {
+        paints++;
+        last = time;
+      }
+      return stroke.apply(this, args);
+    };
+    const start = performance.now();
+    await delay(3000);
+    await stage(
+      JSON.stringify({
+        paints,
+        visibility: document.visibilityState,
+        ms: performance.now() - start,
+        bytes,
+        packets,
+        traceArrays,
+        traceBytes,
+        first,
+        latest,
+      }),
+    );
+    if (paints < 2 || !first || first === latest)
+      throw Error("no live progress");
+    window.Float32Array = FloatArray;
+    const before = Number(latest);
+    // Stall the renderer only. The native worker and session must keep moving.
+    const until = performance.now() + 750;
+    while (performance.now() < until) {}
+    await wait("latest after stall", () => Number(latest) > before + 5);
+    await stage(
+      `recovered ${before} -> ${latest} after ${performance.now() - until} ms`,
+    );
+    const control = performance.now();
     get("#pause").click();
     await wait("paused", () => get("#status").innerText.includes("Paused"));
+    await stage("pause visible ms " + (performance.now() - control));
+    await stage("resize");
+    await wait(
+      "resized",
+      () =>
+        innerWidth === 760 &&
+        canvas.width === Math.round(canvas.clientWidth * devicePixelRatio),
+    );
+    await stage("backing " + canvas.width + "x" + canvas.height);
+    const dial = get('[role="slider"][aria-label="CH1 volts per division"]');
+    const value = dial.getAttribute("aria-valuenow");
+    dial.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        button: 2,
+        isPrimary: true,
+        bubbles: true,
+      }),
+    );
+    dial.dispatchEvent(
+      new PointerEvent("pointermove", {
+        clientY: -30,
+        isPrimary: true,
+        bubbles: true,
+      }),
+    );
+    dial.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true }));
+    if (dial.getAttribute("aria-valuenow") !== value)
+      throw Error("secondary drag");
+    await stage("secondary pointer ignored");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "c" }));
+    await wait("cursor shortcut", () => get("#cursor").ariaPressed === "true");
+    get("#cursor").click();
     get("#record").click();
     await wait("writing", () => get("#status").innerText.includes("Recording"));
+    await stage("cancel");
+    await delay(200);
+    if (
+      !(await stage("cancelled")) ||
+      !get("#status").innerText.includes("Recording")
+    )
+      throw Error("cancel failed");
     get("#gear").click();
     await wait("settings", () => get("#themes")?.children.length === 6);
     get("#looks [data-look=cyber]").click();
@@ -41,16 +174,22 @@
     get("nav button:nth-child(2)").click();
     get("#cursor").click();
     await wait("spectrum", () => /[1-9].* kHz/.test(get("#delta")?.innerText));
-    events.push(
-      get("canvas").width + "×" + get("canvas").height,
-      get("#delta").innerText,
+    await stage(get("#delta").innerText);
+    get(".transport button:last-child").click();
+    await wait(
+      "live restored",
+      () =>
+        get("#status").innerText.includes("Simulated") &&
+        !get("#record").disabled,
     );
-    passed = true;
+    get("#record").click();
+    await wait("record before exit", () =>
+      get("#status").innerText.includes("Recording"),
+    );
+    await delay(400);
+    await stage("close");
   } catch (e) {
-    events.push(String(e), document.body.innerText.slice(0, 350));
+    await stage(String(e) + " " + document.body.innerText.slice(0, 350));
+    await stage("failed");
   }
-  await window.__TAURI_INTERNALS__.invoke("finish_test", {
-    report: events.join("; "),
-    passed,
-  });
 })();
