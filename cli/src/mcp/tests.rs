@@ -54,10 +54,10 @@ fn host_reports_acquisition_and_cleanup_errors() {
             .canonicalize()
             .unwrap()
             .join(format!("m{:x}", getrandom::u32().unwrap()));
-        let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
-        builder.mode(0o700);
-        builder.create(&home).unwrap();
+        fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+        #[cfg(windows)]
+        fs::create_dir(&home).unwrap();
         let status = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",

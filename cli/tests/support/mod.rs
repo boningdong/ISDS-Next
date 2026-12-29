@@ -11,10 +11,10 @@ impl Home {
             .canonicalize()
             .unwrap()
             .join(format!("ic{:08x}", getrandom::u32().unwrap()));
-        let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
-        builder.mode(0o700);
-        builder.create(&path).unwrap();
+        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        #[cfg(windows)]
+        fs::create_dir(&path).unwrap();
         Self(path)
     }
 }

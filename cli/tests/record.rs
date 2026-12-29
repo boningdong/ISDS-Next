@@ -1,10 +1,16 @@
 use isds_acquisition::Origin;
-use isds_recording::{Error, Reader};
+#[cfg(unix)]
+use isds_recording::Error;
+use isds_recording::Reader;
 use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
+};
+#[cfg(unix)]
+use std::{
+    process::Stdio,
     time::{Duration, Instant},
 };
 
