@@ -53,6 +53,9 @@ pub async fn stage(app: tauri::AppHandle, name: String) -> Result<bool, String> 
             return Ok(cfg!(target_os = "linux") && std::env::var_os("ISDS_PRIVATE_XVFB").is_some());
         }
         "measure" => return Ok(std::env::var_os("ISDS_TEST_MEASURE").is_some()),
+        "minimum size" => window
+            .set_size(tauri::LogicalSize::new(360., 340.))
+            .map_err(|e| e.to_string())?,
         "full size" => window
             .set_size(tauri::LogicalSize::new(1440., 900.))
             .map_err(|e| e.to_string())?,

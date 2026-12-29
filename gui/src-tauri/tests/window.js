@@ -191,11 +191,25 @@
       return text;
     };
     let input;
+    let dispatched;
     function timestamp(event) {
-      if (event.key === "m" || event.key === "c")
+      if (event.key === "m" || event.key === "c") {
         input = { key: event.key, start: performance.now() };
+        dispatched = input;
+        stage(`keydown ${event.key}`);
+      }
+    }
+    function handled(event) {
+      if (dispatched?.key !== event.key) return;
+      const { start, key } = dispatched;
+      dispatched = undefined;
+      stage(`key handlers complete ${key} ms ${performance.now() - start}`);
+      requestAnimationFrame(() =>
+        stage(`animation callback ${key} ms ${performance.now() - start}`),
+      );
     }
     window.addEventListener("keydown", timestamp, true);
+    window.addEventListener("keydown", handled);
     ctx.stroke = function (...args) {
       if (input) {
         stage(
@@ -213,6 +227,7 @@
     const start = performance.now();
     await delay(measure ? 30000 : 3000);
     window.removeEventListener("keydown", timestamp, true);
+    window.removeEventListener("keydown", handled);
     intervals.sort((a, b) => a - b);
     await stage(
       JSON.stringify({
@@ -319,6 +334,40 @@
     await wait("peer before reload", () =>
       get("footer button")?.innerText.includes("Reclaim"),
     );
+    if (await stage("virtual input")) {
+      get("nav button").click();
+      await stage("minimum size");
+      await wait(
+        "compact controls",
+        () => innerWidth === 360 && innerHeight === 340 && get("#measurements"),
+      );
+      get("#info summary").click();
+      await wait(
+        "compact progress",
+        () => get("#instance")?.getBoundingClientRect().width > 0,
+      );
+      await delay(500);
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      if (
+        !data.some((v) => v) ||
+        canvas.clientHeight < 30 ||
+        !get("#status").innerText.includes("Recording")
+      )
+        throw Error("empty compact plot or stopped recording");
+      await stage(`compact recording ${canvas.width}x${canvas.height}`);
+      await delay(1200);
+      get("#measurements").click();
+      await wait(
+        "compact values",
+        () =>
+          get("#measurements").ariaExpanded === "true" && !canvas.clientHeight,
+      );
+      get("#measurements").click();
+      await wait("compact return", () => canvas.clientHeight > 0);
+      get("#info summary").click();
+      await stage("resize");
+      await wait("restore width", () => innerWidth === 760);
+    }
     location.reload();
   } catch (e) {
     await stage(String(e) + " " + document.body.innerText.slice(0, 350));
