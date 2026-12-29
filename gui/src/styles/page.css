@@ -83,6 +83,14 @@ footer span + span {
 footer #summary[data-edited="true"] {
   display: block;
 }
+#summary span + span {
+  margin-inline-start: 1ch;
+}
+@media (max-height: 440px) {
+  body:has(#info[open]) main {
+    overflow: clip;
+  }
+}
 @media (max-width: 719px) {
   footer {
     min-height: 40px;
