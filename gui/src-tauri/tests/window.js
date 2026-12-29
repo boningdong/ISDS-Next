@@ -121,6 +121,34 @@
       await stage("full size");
       await wait("1440x900", () => innerWidth === 1440 && innerHeight === 900);
     }
+    const disclosure = get("#info summary");
+    disclosure.click();
+    const instance = get("#instance"),
+      identity = instance.textContent;
+    const capture = () => get(".progress span:nth-child(2)").textContent;
+    const initialCapture = capture();
+    await wait("session progress", () => capture() !== initialCapture);
+    await delay(1000);
+    const bounds = instance.getBoundingClientRect();
+    if (
+      !/^Session \d+$/.test(identity) ||
+      get("#instance") !== instance ||
+      instance.textContent !== identity ||
+      !bounds.width ||
+      !bounds.height ||
+      bounds.left < 0 ||
+      bounds.right > innerWidth ||
+      bounds.bottom > innerHeight ||
+      !instance.contains(
+        document.elementFromPoint(
+          bounds.left + bounds.width / 2,
+          bounds.top + bounds.height / 2,
+        ),
+      )
+    )
+      throw Error("unstable or obscured session identity");
+    await stage(`stable ${identity}: ${initialCapture} to ${capture()}`);
+    disclosure.click();
     const canvas = get("canvas"),
       ctx = canvas.getContext("2d"),
       stroke = ctx.stroke;
@@ -162,7 +190,19 @@
       }
       return text;
     };
+    let input;
+    function timestamp(event) {
+      if (event.key === "m" || event.key === "c")
+        input = { key: event.key, start: performance.now() };
+    }
+    window.addEventListener("keydown", timestamp, true);
     ctx.stroke = function (...args) {
+      if (input) {
+        stage(
+          `first stroke after ${input.key} ms ${performance.now() - input.start}`,
+        );
+        input = undefined;
+      }
       const time = Math.floor(performance.now() / 16);
       if (time !== last) {
         paints++;
@@ -172,6 +212,7 @@
     };
     const start = performance.now();
     await delay(measure ? 30000 : 3000);
+    window.removeEventListener("keydown", timestamp, true);
     intervals.sort((a, b) => a - b);
     await stage(
       JSON.stringify({

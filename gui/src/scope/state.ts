@@ -216,7 +216,13 @@ export function subscribe(canvas: HTMLCanvasElement, paint: () => void) {
   });
   resize.observe(canvas);
   window.addEventListener("resize", paint);
-  const unsubscribe = useView.subscribe(() => {
+  const unsubscribe = useView.subscribe((view, before) => {
+    // These two switches only change the local projection. Draw the retained
+    // samples immediately even when a native pull is still outstanding.
+    if (view.cursor !== before.cursor || view.overlay !== before.overlay) {
+      paint();
+      return;
+    }
     dirty = true;
   });
   // WebKit can stop delivering animation callbacks even while visible.
