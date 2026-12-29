@@ -1,0 +1,364 @@
+/* Digital gauges use the same 270° range as the other instruments. The
+   marker sits on the track, so it also shows the exact minimum at zero sweep. */
+:is(.dial,.knob-sample)[data-look=cyber] {
+  & .ticks, & .knob-cap, &::after { display:none }
+  & :is(.track,.sweep) {
+    display:block;
+    stroke-width:3.6;
+    stroke-linecap:round;
+  }
+  & .track { stroke:color-mix(in srgb,var(--dim) 36%,transparent) }
+  & .sweep {
+    stroke:var(--pointer);
+    stroke-dasharray:100;
+    stroke-dashoffset:calc(100 - var(--sweep));
+  }
+  & .marker {
+    display:block;
+    fill:var(--pointer);
+    stroke:var(--panel,var(--surface));
+    stroke-width:1.6;
+    transform-origin:center;
+    transform:rotate(var(--turn));
+  }
+}
+#looks .knob-sample[data-look=cyber] { --pointer:var(--ca) }
+#looks .knob-sample[data-look=cyber]::before {
+  content:attr(data-value);
+  position:absolute;
+  inset:0;
+  display:grid;
+  place-items:center;
+  color:var(--ink);
+  font:500 11px var(--mono);
+}
+
+body[data-look=cyber] {
+  --r:8px;
+  --pane-radius:14px;
+  --pane-gap:8px;
+  --section-pad:12px;
+  --side-pad:10px;
+  --thumb-radius:50%;
+  --thumb-width:18px;
+  --panel:var(--surface);
+  --ground:var(--base);
+  --rim:color-mix(in srgb,var(--ink) 13%,transparent);
+  --hairline:color-mix(in srgb,var(--ink) 10%,transparent);
+  --key:color-mix(in srgb,var(--ink) 6%,transparent);
+  background:var(--ground);
+  &.tight { --pane-gap:5px;--section-pad:8px }
+  &[data-theme=arc] {
+    --panel:#14181b;
+    --ground:#0d1012;
+    --plot:#090d0f;
+    & #display { background:var(--plot) }
+  }
+  & aside section:has(#trigger) { --mark:var(--guide) }
+}
+
+/* The overview and plot share one matte face. Keep the rim inside the
+   display so the canvas and floating measurements use the same origin. */
+body[data-look=cyber] {
+  & article { margin:var(--pane-gap) 0 var(--pane-gap) var(--pane-gap) }
+  &.wide article { margin-right:var(--pane-gap) }
+  & #display {
+    overflow:hidden;
+    border-radius:var(--pane-radius);
+    box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 16%,transparent);
+  }
+  & canvas.overview { cursor:grab }
+  & canvas.overview:active { cursor:grabbing }
+  & #dock:not(.float) {
+    margin-top:var(--pane-gap);
+    border:1px solid var(--rim);
+    border-radius:var(--pane-radius);
+    & tbody tr:last-child td { border-bottom-color:transparent }
+  }
+}
+@media(max-width:1050px) {
+  body[data-look=cyber] { --pane-gap:6px;--side-pad:8px }
+}
+@media(max-width:920px) {
+  body[data-look=cyber] {
+    --overlay-shadow:-8px 0 20px #0003;
+    & article { margin-right:var(--pane-gap) }
+  }
+}
+@media(max-height:480px) {
+  /* Keep the short overview, 48 px of traces and the time labels visible.
+     Let the table scroll into view if both panels cannot fit at once. */
+  body[data-look=cyber] {
+    & article:has(#dock:not(.float,[hidden])) {
+      grid-template-rows:minmax(129px,1fr) max-content;
+      overflow-y:auto;
+      /* A swipe along the time labels can scroll the table. The traces
+         and overview above still receive their own pointer gestures. */
+      @media(any-pointer:coarse) {
+        & #display::after { content:"";position:absolute;inset:auto 0 0;height:var(--plot-bottom) }
+      }
+    }
+    & #dock:not(.float) :is(th,td) { padding-block:2px }
+    & #dock.float {
+      /* Preserve the title buttons even at maximum edge spacing. */
+      --room:calc(100% - var(--plot-top) - var(--plot-bottom));
+      --vertical-inset:clamp(0px,var(--inset),var(--room) - 40px);
+      max-height:calc(var(--room) - var(--vertical-inset));
+      &:not(.top) { bottom:calc(var(--plot-bottom) + var(--vertical-inset)) }
+      &.top { top:calc(var(--plot-top) + var(--vertical-inset)) }
+    }
+  }
+}
+@media(max-width:767px) and (max-height:360px) {
+  body[data-look=cyber] .tools { padding-block:4px }
+}
+
+body[data-look=cyber],
+body[data-look=cyber] aside section {
+  --accent:var(--mark,var(--active));
+  --accent-text:color-mix(in srgb,var(--accent) 80%,var(--ink));
+  --selection:color-mix(in srgb,var(--accent) 12%,transparent);
+  --focus:color-mix(in srgb,var(--accent) 24%,transparent);
+  --light:color-mix(in srgb,var(--accent) calc(22% * var(--panel-glow)),transparent);
+}
+
+/* Flat and glass share their outlines and spacing. Only the surfaces change. */
+body[data-look=cyber] {
+  & :is(header,footer,.tools) {
+    background:var(--panel);
+    border-color:var(--hairline);
+  }
+  & header strong { letter-spacing:1.5px }
+  & nav { height:34px }
+  & nav button { border-radius:var(--r) }
+  & nav button[aria-pressed=true] {
+    color:var(--ink);
+    background:var(--key);
+    box-shadow:none;
+  }
+  & .tools label { font:500 12px Plex,monospace }
+  & .rule { border-color:var(--rim) }
+  & :is(select,.box,.group,#lab,#options,dialog,#dock,th,td) { border-color:var(--rim) }
+  & :is(.box,select,.group) { background-color:var(--key) }
+  & :is(.box,select,.group button):hover { background-color:var(--selection) }
+  & :is(#panel,.tools button,.group button)[aria-pressed=true] {
+    color:var(--accent-text);
+    background:var(--selection);
+  }
+  & :is(#panel,.tools button,.group button)[aria-pressed=true]:hover { background:var(--focus) }
+  & #pause { background:var(--active) }
+  & #pause:hover { background:color-mix(in srgb,var(--active) 85%,var(--ink)) }
+  & .group {
+    background:color-mix(in srgb,var(--screen) 56%,transparent);
+    border-radius:calc(var(--r) + 3px);
+  }
+  & :is(#speed,.rail) { border-radius:4px;accent-color:var(--accent) }
+  & #speed::-webkit-slider-thumb { border-color:var(--panel);box-shadow:none }
+  & #speed::-moz-range-thumb { border-color:var(--panel);box-shadow:none }
+  & #time, & #length { color:var(--ink) }
+  & footer { box-shadow:inset 0 1px var(--hairline);color:var(--dim) }
+  & #status { color:var(--ink) }
+
+  & aside {
+    background:var(--panel);
+    border:var(--pane-gap) solid var(--ground);
+    border-radius:calc(var(--pane-radius) + var(--pane-gap));
+    box-shadow:inset 0 0 0 1px var(--rim),var(--overlay-shadow,0 0 transparent);
+  }
+  & aside section {
+    border:0;
+    padding:var(--section-pad) var(--side-pad);
+    position:relative;
+  }
+  & aside section + section { margin-top:var(--pane-gap) }
+  & aside section + section::before {
+    content:"";
+    position:absolute;
+    inset:calc(var(--pane-gap) / -2) var(--side-pad) auto;
+    height:1px;
+    background:var(--hairline);
+  }
+  & aside h3 { font:700 15px/17px Figtree,sans-serif;letter-spacing:0 }
+  & aside h3::after { display:none }
+  & aside h3 svg { color:var(--accent) }
+  & aside :is(.label,.caption,#levelLabel) {
+    font-weight:550;
+    color:var(--dim);
+    letter-spacing:0;
+  }
+  & aside :is(.label,#levelLabel) { font-size:13px }
+  & .key::before {
+    width:9px;
+    height:9px;
+    margin-inline:3.5px;
+    border-radius:50%;
+  }
+  & .key[aria-pressed=true] { color:var(--accent-text) }
+  & .key[aria-pressed=true] svg, & .key[aria-pressed=true]::before { color:var(--accent) }
+  & .key[aria-pressed=false] { color:var(--dim) }
+  & aside section:has(.key[aria-pressed=false]) { --accent:var(--dim) }
+  & aside .dial { --pointer:var(--accent) }
+  & .meter output { padding:3px 0 }
+  & aside .group button[aria-pressed=false] { color:var(--dim) }
+  & .meter button { color:var(--dim) }
+  & .meter button:hover { color:var(--accent);background:var(--selection) }
+  &[data-control=step] .meter, &[data-control=rail] .meter { border-color:var(--rim) }
+  & .dial:hover .marker, & .dial:focus-visible .marker { r:7.6px }
+  & .dial:focus-visible { outline-offset:4px }
+}
+
+/* The arc and its output share the space below the caption. Size the wider
+   trigger for −10.00 so the digits stay the same size while crossing zero. */
+body[data-look=cyber]:is(.paired,[data-control=inline]) #trigger,
+body[data-look=cyber].paired .knob {
+  position:relative;
+  --caption:16px;
+  --diameter:calc(var(--dial) * 1.7 + 12px);
+  &#trigger { --diameter:calc(var(--dial) * 2 + 12px) }
+  & :is(#levelLabel,.label) { height:var(--caption) }
+  & .dial { position:static;outline:none }
+  & :is(.graduations,.reading) {
+    position:absolute;
+    inset:var(--caption) 0 0;
+    margin:auto;
+    width:var(--diameter);
+    height:var(--diameter);
+    border-radius:50%;
+  }
+  & .graduations { pointer-events:auto }
+  & .dial:focus-visible .graduations { outline:2px solid var(--accent);outline-offset:-2px }
+  & .meter output { height:23px;pointer-events:none }
+  & .reading {
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    gap:3px;
+    padding-top:6px;
+    color:var(--dim);
+    font:550 12px/1 Figtree,sans-serif;
+    letter-spacing:0;
+  }
+  & .reading span {
+    font:500 calc(var(--dial) * .4 + 3px)/1 var(--mono);
+    font-variant-numeric:tabular-nums;
+    color:var(--ink);
+    letter-spacing:-.045em;
+  }
+  & .meter button { position:relative;color:var(--ink);background:transparent;border-radius:50% }
+  &.knob .meter button { min-width:28px }
+  & .meter button::before {
+    content:"";
+    position:absolute;
+    left:50%;
+    top:50%;
+    translate:-50% -50%;
+    width:27px;
+    height:27px;
+    border-radius:50%;
+    background:var(--key);
+  }
+  & .meter button:hover::before { background:var(--selection) }
+}
+/* On a narrow inspector only the space between − and + needs to shrink.
+   The live value is centered independently in the gauge above. */
+body[data-look=cyber].paired {
+  & :is(.knobs,.knob) { min-width:0 }
+  & .knob .meter { max-width:100% }
+  & .knob .meter output { width:65px;min-width:0 }
+}
+@media(max-width:620px) {
+  body[data-look=cyber].paired .knob .meter button { min-width:36px }
+}
+
+body[data-look=cyber] {
+  & :is(#dock.float,#lab,dialog) {
+    border-radius:var(--pane-radius);
+    box-shadow:0 8px 25px #0002;
+  }
+  & :is(#lab,#dock:not(.float),dialog,#lab #handle) { background:var(--panel) }
+  & #dock.float { background-color:color-mix(in srgb,var(--panel) var(--opacity),transparent) }
+  & #dock .title { background:transparent;font:650 13px Figtree,sans-serif;letter-spacing:0 }
+  & #dock .title button { color:var(--dim) }
+  & #groups details { border-color:var(--hairline) }
+  & #groups summary { list-style:none }
+  & #groups summary::-webkit-details-marker { display:none }
+  & #groups summary::before {
+    content:"";
+    display:inline-block;
+    width:.38em;
+    height:.38em;
+    margin:0 .7em .16em .12em;
+    border:solid currentColor;
+    border-width:0 1.5px 1.5px 0;
+    transform:rotate(-45deg);
+  }
+  & #groups details[open] summary::before { transform:translateY(-.12em) rotate(45deg) }
+  & #groups dt { color:color-mix(in srgb,var(--dim) 64%,var(--ink)) }
+  & #groups dt .glyph { color:var(--dim) }
+  & #delta { color:var(--active) }
+  & #lab :is(#looks,#themes) button { border-color:var(--rim) }
+  & #lab :is(#looks,#themes) button[aria-pressed=true] {
+    border-color:var(--active);
+    background:var(--selection);
+    box-shadow:none;
+  }
+  & #finish .group { width:156px }
+  & #finish button { display:flex;align-items:center;justify-content:center;gap:6px;padding-inline:4px }
+  & #finish button::before {
+    content:"";
+    width:14px;
+    height:12px;
+    border-radius:4px;
+    border:1px solid var(--rim);
+    background:var(--panel);
+  }
+  & #finish [data-finish=glass]::before {
+    background:linear-gradient(135deg,color-mix(in srgb,var(--active) 50%,var(--panel)),var(--panel) 75%);
+    box-shadow:inset 0 1px var(--rim);
+  }
+  & #toggle { color:var(--ink) }
+  & #toggle svg { color:var(--active) }
+}
+
+body[data-look=cyber][data-finish=glass] {
+  --sheen:linear-gradient(135deg,var(--key),transparent 45%,color-mix(in srgb,var(--ink) 3%,transparent));
+  --reflection:inset 0 1px color-mix(in srgb,var(--ink) 8%,transparent);
+  & :is(header,.tools,footer) { background-color:var(--ground) }
+  & aside {
+    background:var(--ground);
+    border-radius:0;
+    box-shadow:var(--overlay-shadow,none);
+  }
+  & aside section { isolation:isolate }
+  & aside section::before {
+    content:"";
+    position:absolute;
+    z-index:-1;
+    inset:0;
+    height:auto;
+    border:1px solid var(--hairline);
+    border-radius:var(--pane-radius);
+    background:var(--sheen),var(--panel);
+    box-shadow:var(--reflection);
+  }
+  & aside section:has(.key[aria-pressed=true])::before,
+  & aside section:has(#trigger)::before {
+    background:radial-gradient(ellipse 85% 90% at 6% 0,var(--light),transparent 82%),var(--sheen),var(--panel);
+  }
+  & :is(#lab,dialog,#dock.float) {
+    background-image:var(--sheen);
+    box-shadow:var(--reflection),0 8px 24px #0003;
+  }
+  & :is(#lab,dialog) {
+    background-color:color-mix(in srgb,var(--panel) 88%,transparent);
+    -webkit-backdrop-filter:blur(16px);
+    backdrop-filter:blur(16px);
+  }
+  & #lab #handle { background:transparent }
+  & #lab:has(#options:not([hidden])) #handle { background:var(--panel) }
+  & :is(.box,select,.group button[aria-pressed=true],#panel[aria-pressed=true],.tools button[aria-pressed=true]) {
+    box-shadow:var(--reflection);
+  }
+  & .key[aria-pressed=true]::before { box-shadow:0 0 12px 5px var(--light) }
+}

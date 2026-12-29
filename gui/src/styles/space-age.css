@@ -1,0 +1,278 @@
+/* The molded case uses one gap around the glass and between the controls. */
+body[data-look=space] {
+  --case-gap: 10px;
+  --case: var(--base);
+  --r: 16px;
+  --thumb-radius: 50%;
+  --thumb-width: 18px;
+  --glint: #fffe;
+  --edge: #121c212e;
+  --shade: #141c2226;
+  --well: color-mix(in srgb, var(--base) 91%, black);
+  --shell: linear-gradient(155deg, var(--surface), var(--base) 155%);
+  --recess: inset 1px 2px 4px #0003, 0 1px var(--glint);
+  --raised: inset 1px 1px 1px var(--glint), inset -1px -1px 2px #0001,
+            0 1px 0 var(--edge), 1px 3px 5px var(--shade);
+  --key-face: linear-gradient(165deg, var(--surface) 30%,
+              color-mix(in srgb, var(--surface) 90%, black));
+  --contact: inset 0 1px #fff4, inset 0 -2px 3px #0002,
+             0 1px 0 var(--edge), 1px 2px 3px var(--shade);
+}
+body[data-look=space][data-mode=dark] {
+  --glint: #ffffff29;
+  --edge: #0009;
+  --shade: #0006;
+  --well: color-mix(in srgb, var(--base) 77%, black);
+  --shell: linear-gradient(155deg, color-mix(in srgb, var(--surface) 94%, white), var(--surface) 56%);
+  --key-face: linear-gradient(165deg, color-mix(in srgb, var(--surface) 85%, white), var(--surface));
+}
+body[data-look=space] :is(header, .tools, aside, aside section, footer) {
+  border-color: transparent;
+}
+body[data-look=space] header {
+  background: linear-gradient(var(--surface), var(--base)) border-box;
+  box-shadow: inset 0 1px var(--glint);
+}
+body[data-look=space] header strong {
+  letter-spacing: 2.4px;
+  font-weight: 850;
+  color: var(--active);
+  text-shadow: 0 1px var(--glint);
+}
+body[data-look=space] .rule {
+  border-color: transparent;
+  border-radius: 2px;
+  background: var(--edge);
+  box-shadow: 1px 0 var(--glint);
+}
+body[data-look=space] main { background: var(--case) }
+body[data-look=space] article { margin: var(--case-gap) 0 var(--case-gap) var(--case-gap) }
+body[data-look=space].wide article { margin-right: var(--case-gap) }
+body[data-look=space] #dock:not(.float) { margin-top: var(--case-gap) }
+body[data-look=space] #display {
+  overflow: hidden;
+  border-radius: 28px;
+  box-shadow:
+    inset 0 0 0 1px #0008, inset 2px 3px 7px #0004,
+    0 -1px 1px var(--edge), 0 1px 1px var(--glint);
+}
+body[data-look=space] aside { background: var(--case); padding: 0 var(--case-gap); border-left: 0 }
+body[data-look=space] aside section {
+  margin: var(--case-gap) 0;
+  padding: calc(var(--pad) - 2px) 11px;
+  background: var(--shell) border-box;
+  border-radius: 22px;
+  box-shadow: var(--raised);
+}
+body[data-look=space] aside h3 { font-size: 15px; letter-spacing: -.2px }
+body[data-look=space] aside h3::after { display: none }
+body[data-look=space] aside :is(h3, .label, .caption) .glyph {
+  color: var(--mark, var(--active));
+}
+body[data-look=space] footer {
+  background: linear-gradient(var(--base), var(--surface)) border-box;
+}
+@media (max-width:920px) {
+  body[data-look=space] article { margin-right: var(--case-gap) }
+  body[data-look=space] aside { border-radius: 26px 0 0 26px }
+}
+
+/* Raised keycaps and recessed selector banks. */
+body[data-look=space] nav { height: auto; padding: 3px }
+body[data-look=space] nav button { border-radius: 24px; padding: 6px 14px }
+body[data-look=space] nav button[aria-pressed=true] { color: var(--ink) }
+body[data-look=space] :is(#minus, #plus, .meter button) {
+  padding: 0;
+  width: 26px;
+  height: 26px;
+  line-height: 1;
+  border-radius: 50%;
+}
+body[data-look=space] :is(nav, aside .group, #lab .group) {
+  background: var(--well);
+  box-shadow: var(--recess);
+  border-radius: 40px;
+  border-color: transparent;
+}
+body[data-look=space] :is(nav, aside .group) button:not([aria-pressed=true]) {
+  color: var(--ink);
+}
+body[data-look=space] :is(nav button[aria-pressed=true], #panel[aria-pressed=false]),
+body[data-look=space] :is(.tools, .meter) button:not(.primary, [aria-pressed=true]) {
+  background: var(--key-face);
+  border-color: var(--edge);
+  box-shadow: var(--raised);
+}
+body[data-look=space] select {
+  background-color: var(--surface);
+  border-color: var(--edge);
+  box-shadow: var(--raised);
+}
+body[data-look=space] #panel[aria-pressed=true],
+body[data-look=space] :is(.tools, .group) button:is(.primary, [aria-pressed=true]) {
+  background: linear-gradient(165deg, #fff2, transparent 55%, #0001), var(--active);
+  color: var(--on);
+  box-shadow: var(--contact);
+}
+body[data-look=space] :is(header, .tools, aside, #dock) :is(button, select):hover {
+  border-color: var(--active);
+}
+body[data-look=space] #speed {
+  border-radius: 8px;
+  background: var(--well);
+  box-shadow: var(--recess);
+}
+body[data-look=space] #speed::-webkit-slider-thumb {
+  background: radial-gradient(circle at 32% 26%, #fff5, transparent 60%), var(--active);
+  border-color: var(--surface);
+  box-shadow: var(--raised);
+}
+body[data-look=space] .key { font-family: Figtree,sans-serif; font-weight: 800 }
+body[data-look=space] .key::before,
+body[data-look=space] footer .led {
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--well), 0 2px 1px 1px var(--glint),
+              inset 1px 1px 2px #0005;
+}
+body[data-look=space] .key[aria-pressed=true]::before {
+  border-color: transparent;
+  background: radial-gradient(circle at 33% 27%, #fffa, transparent 43%), currentColor;
+}
+body[data-look=space] .key[aria-pressed=false]::before {
+  background: var(--well);
+}
+
+/* A stationary collar and a domed cap under one upper-left light.
+   The index dot still rotates independently with the original sweep. */
+:is(.dial,.knob-sample)[data-look=space]::after {
+  inset: 21% 44% 67%;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #0003;
+  transform-origin: 50% calc(var(--size) * .29);
+}
+:is(.dial,.knob-sample)[data-look=space] .minor { opacity: .5 }
+:is(.dial,.knob-sample)[data-look=space] .major { stroke-width: 3.4 }
+:is(body[data-look=space] .dial, .knob-sample[data-look=space]) .knob-cap {
+  background: linear-gradient(140deg, #fff9, transparent 44%, #0006), var(--cap);
+  box-shadow: 0 0 0 1px #0005, 0 var(--depth) 0 #0006,
+              var(--depth) calc(2 * var(--depth)) calc(2.2 * var(--depth)) #0005;
+}
+:is(body[data-look=space] .dial, .knob-sample[data-look=space]) .knob-cap::after {
+  background: radial-gradient(circle at 32% 25%, #fff5, transparent 40%),
+              radial-gradient(circle at 38% 34%, var(--cap) 34%, color-mix(in srgb, var(--cap) 68%, black));
+  box-shadow: inset 1px 1px 2px #fff6, inset -1px -1px 2px #0002;
+}
+
+/* Readouts sit below the key surface. No added padding around values. */
+body[data-look=space] .meter { gap: 3px }
+body[data-look=space] .meter,
+body[data-look=space] #time {
+  background: var(--screen);
+  border-color: transparent;
+  border-radius: 32px;
+  box-shadow: var(--recess);
+}
+body[data-look=space] #time {
+  box-shadow: 0 0 0 4px var(--screen), 0 1px 0 4px var(--glint),
+              0 -1px 1px 4px var(--edge);
+}
+body[data-look=space] .meter output {
+  color: color-mix(in srgb, var(--mark, var(--ink)) 60%, var(--ink));
+}
+
+/* Leave the floating panel's live opacity, blur and dimensions intact. */
+body[data-look=space] #dock {
+  border-radius: 20px;
+  border-color: var(--edge);
+  box-shadow: var(--raised);
+}
+body[data-look=space] #dock.float {
+  box-shadow: inset 1px 1px var(--glint), 1px 2px 4px var(--shade),
+              3px 8px 18px var(--shade);
+}
+body[data-look=space] #dock.float .title { padding-inline: 14px }
+body[data-look=space] #dock .title {
+  background: linear-gradient(160deg, color-mix(in srgb, var(--active) 14%, transparent), transparent);
+  border-color: transparent;
+}
+body[data-look=space] #dock .title button {
+  background: var(--key-face);
+  box-shadow: var(--raised);
+}
+body[data-look=space] #dock details { border-color: transparent }
+body[data-look=space] #dock :is(td, th) {
+  border-color: color-mix(in srgb, var(--line) 58%, transparent);
+}
+body[data-look=space] :is(header, .tools, aside, #dock) button:active {
+  box-shadow: var(--recess);
+}
+body[data-look=space] :is(#lab, dialog) { border-radius: 22px; border-color: var(--edge) }
+body[data-look=space] #lab:has(#options[hidden]) { box-shadow: var(--raised); border-radius: 24px }
+body[data-look=space] #lab #handle { background: var(--key-face) }
+body[data-look=space] #lab #options { border-color: transparent }
+body[data-look=space] #themes svg { border-radius: 12px 12px 4px 4px }
+
+/* Tangerine puts the color on the casing. The screen, markings and controls
+   stay on graphite surfaces, with ivory keys for the active tools. */
+body[data-look=space][data-theme=tangerine],
+#themes [data-id=tangerine] { --case: #f57327 }
+body[data-look=space] #themes [data-id=tangerine] svg { border: 3px solid var(--case) }
+body[data-look=space][data-theme=tangerine] {
+  --edge: #100e0dcc;
+  --glint: #ffffff38;
+  --case-ink: #231911;
+  --ivory: linear-gradient(165deg, #fffaf1 15%, #e2d9cc);
+  & header { background: linear-gradient(#ffa765, #fa8030 9%, var(--case)) border-box }
+  & .tools { background: var(--case) }
+  & footer { background: linear-gradient(var(--case), #df601a) border-box }
+  & #toggle { color: color-mix(in srgb, var(--active), var(--ink)) }
+  & :is(header strong, header strong svg, .device, .tools label, footer, #info) {
+    color: var(--case-ink);
+    text-shadow: 0 1px #fff3;
+  }
+  & :is(#panel, nav button, .tools button):is(.primary, [aria-pressed=true]) {
+    color: var(--case-ink);
+    background: var(--ivory);
+    box-shadow: var(--contact);
+  }
+  & :is(header, .tools) :focus-visible { outline-color: var(--case-ink) }
+  & nav button:focus-visible { outline-color: var(--active) }
+  & :is(#panel, nav button, .tools button):hover { border-color: var(--ink) }
+  & #display {
+    box-shadow: inset 0 0 0 1px #0009, inset 2px 3px 8px #0006,
+                0 1px 1px #fff8, 0 -1px 1px #5a200585;
+  }
+  & aside section {
+    box-shadow: inset 1px 1px 1px #ffffff45, inset -1px -2px 3px #0003,
+                0 1px 0 #0007, 1px 3px 5px #5724076b;
+  }
+}
+body[data-theme=tangerine] :is(.dial, .knob-sample)[data-look=space] {
+  --cap: #e3ddd2;
+  --pointer: color-mix(in srgb, var(--mark, var(--active)) 52%, #221a0f);
+}
+
+@media (max-width:1050px) {
+  body[data-look=space] { --case-gap: 7px }
+  body[data-look=space] aside section { padding-inline: 8px }
+  body[data-look=space] .meter { gap: 0 }
+  body[data-look=space] nav button { padding-inline: 6px }
+}
+@media (max-width:920px) {
+  body[data-look=space] #time {
+    margin-inline: 2px;
+    box-shadow: 0 0 0 2px var(--screen), 0 1px 0 2px var(--glint),
+                0 -1px 1px 2px var(--edge);
+  }
+}
+@media (max-width:620px) {
+  body[data-look=space] :is(#minus, #plus, .meter button) {
+    width: var(--key-size, 36px);
+    height: var(--key-size, 36px);
+    min-width: var(--key-size, 36px);
+    min-height: var(--key-size, 36px);
+  }
+  /* Two 65px readouts and four keys share the drawer's 273px inner width. */
+  body[data-look=space].paired .knobs { --key-size: 34px; gap: 7px }
+  body[data-look=space].paired .knob .meter { margin-block: 1px }
+}
