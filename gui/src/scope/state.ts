@@ -208,8 +208,8 @@ export function subscribe(canvas: HTMLCanvasElement, paint: () => void) {
   const unsubscribe = useView.subscribe(() => {
     dirty = true;
   });
-  // WebKit may suppress every animation callback while occluded. Keep one
-  // low-rate status pull alive whenever the OS allows background timers.
+  // WebKit can stop delivering animation callbacks even while visible.
+  // Whichever callback fires first cancels the other before pulling.
   let timer = 0,
     animation = 0,
     pending = false;
@@ -217,16 +217,17 @@ export function subscribe(canvas: HTMLCanvasElement, paint: () => void) {
     clearTimeout(timer);
     cancelAnimationFrame(animation);
     if (stopped || pending) return;
-    if (document.hidden)
-      timer = window.setTimeout(
-        () => next(performance.now()),
-        useSession.getState().status?.status === "Opening" ? 35 : 250,
-      );
-    else animation = requestAnimationFrame(next);
+    timer = window.setTimeout(
+      () => next(performance.now()),
+      useSession.getState().status?.status === "Opening" ? 35 : 250,
+    );
+    if (!document.hidden) animation = requestAnimationFrame(next);
   }
   document.addEventListener("visibilitychange", schedule);
   async function next(now: number) {
-    if (stopped) return;
+    if (stopped || pending) return;
+    clearTimeout(timer);
+    cancelAnimationFrame(animation);
     pending = true;
     const id = generation;
     const s = useView.getState();

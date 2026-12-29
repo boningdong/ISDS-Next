@@ -1,5 +1,11 @@
 (async () => {
   const stage = (name) => window.__TAURI_INTERNALS__.invoke("stage", { name });
+  window.addEventListener("error", (e) =>
+    stage(`window error ${e.message} ${e.error?.stack}`),
+  );
+  window.addEventListener("unhandledrejection", (e) =>
+    stage(`rejected ${e.reason} ${e.reason?.stack}`),
+  );
   const delay = (ms) => new Promise((done) => setTimeout(done, ms));
   const get = (selector) => document.querySelector(selector);
   const wait = async (name, match) => {
@@ -121,9 +127,7 @@
       return text;
     };
     ctx.stroke = function (...args) {
-      const time = document.hidden
-        ? Math.floor(performance.now() / 16)
-        : document.timeline.currentTime;
+      const time = Math.floor(performance.now() / 16);
       if (time !== last) {
         paints++;
         last = time;
