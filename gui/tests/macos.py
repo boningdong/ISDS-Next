@@ -53,7 +53,8 @@ def launch(capture=None):
                 not (home / ".isds").exists(), "unexpected live startup")
     else:
         for marker in ["stage: confirm=false", "stage: confirm=true", "stage: spectrum",
-                       "stage: window CloseRequested", "stage: record before exit"]:
+                       "stage: window CloseRequested", "stage: record before exit",
+                       "stage: retained recording and AI", "stage: reclaimed"]:
             require(marker in log, marker)
         files = sorted((home / "captures").glob("*.isds"))
         require(len(files) == 2, "missing completed recordings")

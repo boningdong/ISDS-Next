@@ -3,9 +3,13 @@ use isds_desktop::{
     State,
     live::{DISCOVERY, FACTORY},
 };
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering::SeqCst},
+};
 use tauri::Manager;
 static CANCEL: AtomicBool = AtomicBool::new(false);
+static PEER: Mutex<Option<isds_session::SharedClient>> = Mutex::new(None);
 pub fn enabled() -> bool {
     std::env::var_os("ISDS_TEST_WINDOW").is_some()
 }
@@ -40,6 +44,25 @@ pub async fn stage(app: tauri::AppHandle, name: String) -> Result<bool, String> 
     );
     match name.as_str() {
         "begin" => return Ok(app.state::<State>().lock().map_err(|_| "state")?.offline),
+        "reloaded" => return Ok(PEER.lock().unwrap().is_some()),
+        "claim" => {
+            use isds_session::{Role, Source, attach_shared};
+            let mut peer =
+                attach_shared(Source::Simulator, Role::Ai).map_err(|_| "fixture attach")?;
+            let basis = peer.inspect().map_err(|_| "fixture inspect")?;
+            peer.claim(&basis).map_err(|_| "fixture claim")?;
+            *PEER.lock().unwrap() = Some(peer);
+        }
+        "reclaimed" => {
+            let mut peer = PEER.lock().unwrap();
+            return Ok(peer
+                .as_mut()
+                .ok_or("missing peer")?
+                .inspect()
+                .map_err(|_| "fixture inspect")?
+                .controller
+                == 0);
+        }
         "resize" => window
             .set_size(tauri::LogicalSize::new(760., 480.))
             .map_err(|e| e.to_string())?,

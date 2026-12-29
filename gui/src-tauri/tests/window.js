@@ -31,6 +31,20 @@
       );
       return stage("quit");
     }
+    if (await stage("reloaded")) {
+      await wait(
+        "retained recording and AI",
+        () =>
+          get("#status")?.innerText.includes("Recording") &&
+          get("footer button")?.innerText.includes("Reclaim"),
+      );
+      if (document.body.dataset.look !== "cyber") throw Error("lost theme");
+      get("footer button").click();
+      await wait("operator restored", () => !get("footer button"));
+      if (!(await stage("reclaimed"))) throw Error("controller still held");
+      await stage("close");
+      return;
+    }
     await wait("device refused", () =>
       get(".empty")?.textContent.includes("Device disabled"),
     );
@@ -186,8 +200,11 @@
     await wait("record before exit", () =>
       get("#status").innerText.includes("Recording"),
     );
-    await delay(400);
-    await stage("close");
+    await stage("claim");
+    await wait("peer before reload", () =>
+      get("footer button")?.innerText.includes("Reclaim"),
+    );
+    location.reload();
   } catch (e) {
     await stage(String(e) + " " + document.body.innerText.slice(0, 350));
     await stage("failed");
