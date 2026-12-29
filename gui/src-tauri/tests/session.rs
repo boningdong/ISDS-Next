@@ -153,6 +153,15 @@ fn shared_control_trigger_record_reopen() {
     );
 }
 
+fn require_recording(app: &mut Desktop, slow: bool, elapsed_ms: usize) {
+    let packet = header(&app.poll(view(0, 0.5, false)).unwrap());
+    assert_eq!(
+        packet["recording"], true,
+        "slow={slow} scheduled_ms={elapsed_ms} before stop: failure={:?} packet={packet}",
+        app.library.failure
+    );
+}
+
 #[test]
 #[ignore = "requires marked fixture home; writes two ten-second recordings"]
 fn sustained_hold() {
@@ -161,21 +170,20 @@ fn sustained_hold() {
         poll_until(&mut app, 0, 0.5, |h| h["frame"]["rate"] == 1_000_000.);
         app.action(Action::Pause).unwrap();
         app.action(Action::Record).unwrap();
-        for _ in 0..40 {
+        for tick in 1..=40 {
             std::thread::sleep(Duration::from_millis(250));
             if slow {
-                assert_eq!(
-                    header(&app.poll(view(0, 0.5, false)).unwrap())["recording"],
-                    true
-                );
+                require_recording(&mut app, slow, tick * 250);
             }
         }
-        assert_eq!(
-            header(&app.poll(view(0, 0.5, false)).unwrap())["recording"],
-            true
-        );
+        require_recording(&mut app, slow, 10_000);
         app.action(Action::Record).unwrap();
-        poll_until(&mut app, 0, 0.5, |h| h["recording"] == false);
+        let stopped = poll_until(&mut app, 0, 0.5, |h| h["recording"] == false);
+        assert!(
+            app.library.failure.is_none(),
+            "slow={slow} after stop: failure={:?} packet={stopped}",
+            app.library.failure
+        );
         app.close().unwrap();
         let saved = &app.library.saved[0];
         let mut reader =

@@ -141,10 +141,29 @@ impl Interval {
             }
             #[cfg(feature = "record-metrics")]
             let read = Instant::now();
-            let Some((next, capture)) = next_exact(number, progress, PROGRESS_LIMIT, |n| {
+            let result = next_exact(number, progress, PROGRESS_LIMIT, |n| {
                 client.display(Some(id.capture_id(n)))
-            })?
-            else {
+            });
+            #[cfg(feature = "record-metrics")]
+            if let Err(error) = &result {
+                // Sample only after failure. The producer may advance before inspection.
+                let stop = boundary.as_ref().map(|(last, _)| *last);
+                eprintln!(
+                    "recorder failure={error:?} requested={} writer={number} saved={} stop={stop:?}",
+                    number.saturating_add(1),
+                    self.frames
+                );
+                match client.inspect() {
+                    Ok(state) => eprintln!(
+                        "after failure oldest={} latest={} lag={}",
+                        state.oldest,
+                        state.latest,
+                        state.latest.saturating_sub(number)
+                    ),
+                    Err(e) => eprintln!("after failure history unavailable: {e:?}"),
+                }
+            }
+            let Some((next, capture)) = result? else {
                 continue;
             };
             #[cfg(any(test, feature = "test-support"))]
