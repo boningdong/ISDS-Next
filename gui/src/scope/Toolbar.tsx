@@ -2,6 +2,7 @@ import {
   clamp,
   edit,
   initial,
+  resetRate,
   send,
   times,
   unit,
@@ -79,7 +80,14 @@ export function Toolbar({
         >
           +
         </button>
-        <button id="reset" onClick={() => edit(initial())}>
+        <button
+          id="reset"
+          onClick={() => {
+            edit(initial());
+            const request = resetRate(state);
+            if (request) void send(request);
+          }}
+        >
           Reset
         </button>
         <i className="rule" />

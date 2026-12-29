@@ -352,8 +352,9 @@ try {
   );
   await click("#cursor");
   assert.equal(await page.locator("#delta").innerText(), "Δ 100 µs");
-  await page.selectOption("#rate", "1000000");
+  await click("#reset");
   await page.waitForFunction(() => window.latest.frame.rate === 1000000);
+  assert.equal(await page.locator("#rate").inputValue(), "1000000");
   await click("#expand");
   await click("#expand");
   const level = page.getByRole("slider", {

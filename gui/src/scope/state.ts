@@ -42,6 +42,23 @@ export const initial = () => ({
 export type View = ReturnType<typeof initial>;
 export const useView = create(initial);
 export const edit = useView.setState;
+export function resetRate(
+  state: Pick<
+    Status,
+    "player" | "pending" | "ai" | "rates" | "rate" | "basis"
+  > | null,
+): Action | undefined {
+  const rate = 1_000_000;
+  if (
+    state &&
+    !state.player &&
+    !state.pending &&
+    state.ai === "0" &&
+    state.rate !== rate &&
+    state.rates.includes(rate)
+  )
+    return { op: "rate", basis: state.basis, rate };
+}
 export function channel(
   field: "enabled" | "scale" | "pos" | "points",
   i: number,

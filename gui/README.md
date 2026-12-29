@@ -36,6 +36,7 @@ Drag the overview to pan, drag the nearest cursor with cursors enabled, or drag 
 Adjust dials vertically or use arrow, Home and End keys.
 Settings are stored per instrument style in local webview storage.
 Changing the sample rate uses shared control; scale, position, grids, visibility, triggers and hold are local.
+Reset also requests 1 MSa/s when supported and under operator control, except during playback or a pending rate change.
 The timebase readout uses the displayed frame, including during hold.
 An asterisk means the available samples or sample spacing limited the request; hover for the requested interval.
 ADC and voltage channels retain their own scales in replay, and unavailable channel spectra are labeled.
