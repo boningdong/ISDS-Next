@@ -25,8 +25,22 @@ export function Toolbar({
 }) {
   const s = useView(),
     state = useSession((x) => x.status);
+  const requested = times[s.time],
+    effective = state?.frame ? state.frame.span / 10 : requested;
+  const limited = Math.abs(effective - requested) > 1e-6;
   function time(v: number) {
-    edit({ time: clamp(v, 0, 6), pan: 0 });
+    const time = clamp(v, 0, 6),
+      frame = state?.frame;
+    const center = frame
+      ? frame.start * frame.total + frame.span / 2 - frame.pan
+      : 0;
+    const half = frame ? Math.min(times[time] * 5, frame.total / 2) : 0;
+    edit({
+      time,
+      pan: frame
+        ? clamp(frame.pan, half - center, frame.total - half - center)
+        : 0,
+    });
   }
   return (
     <div className="tools">
@@ -47,8 +61,16 @@ export function Toolbar({
         >
           −
         </button>
-        <output id="time" htmlFor="speed">
-          {unit(times[s.time])}/div
+        <output
+          id="time"
+          htmlFor="speed"
+          title={
+            limited
+              ? `Limited by frame · requested ${unit(requested)}/div`
+              : undefined
+          }
+        >
+          {unit(effective)}/div{limited ? " *" : ""}
         </output>
         <button
           id="plus"
@@ -102,7 +124,7 @@ export function Toolbar({
         <button
           id="single"
           className="box"
-          disabled={!state || !!state.player || state.frame?.raw}
+          disabled={!state || !!state.player || state.frame?.raw[s.source]}
           onClick={() => {
             edit({ mode: 2 });
             void send({ op: "resume" });
@@ -130,7 +152,13 @@ export function Footer() {
       {f && (
         <span id="info">
           {rate(f.rate)} &nbsp; {f.length / 1000} kSa
-          {f.estimated ? " · Estimated V ×1" : f.raw ? " · Raw ADC" : ""}
+          {f.estimated
+            ? " · Estimated V ×1"
+            : f.raw.every(Boolean)
+              ? " · Raw ADC"
+              : f.raw.some(Boolean)
+                ? ` · CH${f.raw.indexOf(true) + 1} raw ADC`
+                : ""}
           {f.unknown ? " · Nominal time" : ""}
           {f.continuity !== "Continuous" ? " · Continuity unknown" : ""}
         </span>

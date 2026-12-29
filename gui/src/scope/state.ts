@@ -15,7 +15,7 @@ export const unit = (n: number) =>
   Math.abs(n) >= 1000
     ? +(n / 1000).toFixed(3) + " ms"
     : n
-      ? +n.toFixed(1) + " µs"
+      ? +n.toPrecision(4) + " µs"
       : "0 s";
 export const rate = (n: number) =>
   n >= 1e6 ? n / 1e6 + " MSa/s" : n / 1000 + " kSa/s";

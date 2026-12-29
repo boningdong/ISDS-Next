@@ -90,9 +90,12 @@ export function plot(
   ) {
     ctx.font = font;
     const ticks = Array.from({ length: 11 }, (_, j) => {
-      const label = s.spectrum
-        ? +(((meta?.frequency ?? 0) * j) / 10000).toFixed(2) + " kHz"
-        : unit(((j - 5) * span) / 10 + (meta?.pan ?? s.pan));
+      const label =
+        s.spectrum && !meta?.frequency
+          ? ""
+          : s.spectrum
+            ? +(((meta?.frequency ?? 0) * j) / 10000).toFixed(2) + " kHz"
+            : unit(((j - 5) * span) / 10 + (meta?.pan ?? s.pan));
       const half = cyber ? ctx.measureText(label).width / 2 : 0;
       const x = Math.min(left + (W * j) / 10, w - 6 - half);
       return { label, x, half };
@@ -214,18 +217,19 @@ export function plot(
     function tracePath(i: number, mini: boolean) {
       const points = plots[i * 2 + (mini ? 0 : 1)];
       const path = new Path2D();
-      if (!s.enabled[i] || !points) return path;
+      if (!s.enabled[i] || !points || (!mini && meta?.spectrum !== s.spectrum))
+        return path;
       for (let k = 0; k < points.length; k += 2) {
         const x = Math.abs(points[k]) * W;
         let y = points[k + 1];
-        if (meta?.raw)
+        if (meta?.raw[i] && (mini || !s.spectrum))
           y = (y - 128) / (mini ? 32 : [8, 16, 32, 64, 128][s.scale[i]]);
         if (mini)
           y = cyber
             ? inset + boxHeight * (0.28 + i * 0.48 - y * 0.067)
             : (top - 16) * (0.35 + i * 0.36) - y * (top - 16) * 0.06;
         else if (s.spectrum) y = bot - (H * y) / (meta?.peak || 1);
-        else y = zero(i) - (y * div) / (meta?.raw ? 1 : volts[s.scale[i]]);
+        else y = zero(i) - (y * div) / (meta?.raw[i] ? 1 : volts[s.scale[i]]);
         if (points[k] < 0) path.moveTo(left + x, y);
         else path.lineTo(left + x, y);
       }
@@ -359,7 +363,7 @@ export function plot(
               const y = mid(i) - j * div;
               if (Math.abs(y - zero(i)) > 14 && (div > 16 || j % 2 === 0))
                 text(
-                  meta?.raw
+                  meta?.raw[i]
                     ? String(
                         Math.round(
                           128 +
@@ -387,12 +391,12 @@ export function plot(
         line(tx, top, tx, bot, guide + "a0");
         tag("T", tx, top - 9, guide);
       }
-      if (!meta?.raw && ty >= top && ty <= bot)
+      if (!meta?.raw[s.source] && ty >= top && ty <= bot)
         line(left, ty, right, ty, guide + "bb");
       ctx.setLineDash([]);
     }
     paths.forEach((path, i) => trace(path, i));
-    if (!meta?.raw && !s.spectrum && ty >= top && ty <= bot)
+    if (!meta?.raw[s.source] && !s.spectrum && ty >= top && ty <= bot)
       tag((s.level / 10).toFixed(2) + " V", right - 13, ty, guide);
     if (s.cursor)
       s.points.forEach((p, i) => {

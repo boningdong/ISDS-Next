@@ -14,7 +14,8 @@ const finite = z.number().finite();
 const values = z.array(finite.nullable()).length(5).nullable();
 const frame = z.object({
   number: z.string().regex(/^\d+$/),
-  raw: z.boolean(),
+  raw: z.tuple([z.boolean(), z.boolean()]),
+  spectra: z.tuple([z.boolean(), z.boolean()]),
   estimated: z.boolean(),
   unknown: z.boolean(),
   rate: finite.positive(),

@@ -211,9 +211,18 @@ function App() {
               {status.failure}
             </span>
           )}
-          {s.spectrum && status?.frame && !status.frame.frequency && (
-            <span className="notice">Spectrum unavailable for this frame</span>
-          )}
+          {s.spectrum &&
+            status?.frame?.spectrum &&
+            status.frame.spectra.some((ok, i) => !ok && s.enabled[i]) && (
+              <span className="notice">
+                Spectrum unavailable:{" "}
+                {status.frame.spectra
+                  .flatMap((ok, i) =>
+                    !ok && s.enabled[i] ? [`CH${i + 1}`] : [],
+                  )
+                  .join(", ")}
+              </span>
+            )}
           {connected && error && (
             <button
               className="notice"

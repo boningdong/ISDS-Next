@@ -66,7 +66,7 @@ export function Canvas() {
             channel("points", i, clamp((next - g.left) / g.W, 0, 1));
         } else if (
           !s.spectrum &&
-          !meta?.raw &&
+          !meta?.raw[s.source] &&
           !current()?.status.player &&
           Math.abs(y - g.ty) < 16
         )
@@ -115,7 +115,7 @@ export function Readings({
     if (j === 4) return unit(n * 1e6);
     if (j === 1)
       return n >= 1000 ? (n / 1000).toFixed(2) + " kHz" : n.toFixed(2) + " Hz";
-    return n.toFixed(2) + (frame?.raw ? " codes" : " V");
+    return n.toFixed(2) + (frame?.raw[i] ? " codes" : " V");
   };
   return (
     <div
@@ -138,7 +138,11 @@ export function Readings({
           {s.cursor && frame
             ? "Δ " +
               (s.spectrum
-                ? ((delta * frame.frequency) / 1000).toFixed(2) + " kHz"
+                ? frame.spectra.some(
+                    (available, i) => available && s.enabled[i],
+                  )
+                  ? ((delta * frame.frequency) / 1000).toFixed(2) + " kHz"
+                  : "—"
                 : unit(delta * frame.span))
             : ""}
         </span>

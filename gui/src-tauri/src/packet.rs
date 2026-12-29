@@ -98,12 +98,14 @@ fn signals(s: &Snapshot, v: &Viewport, bytes: &mut Vec<u8>) -> serde_json::Value
     let mut values = Vec::new();
     let mut frequency = 0.;
     let mut peak = 0.0f64;
+    let raw = [0, 1].map(|lane| matches!(s.samples(lane), Samples::AdcCodes(_)));
+    let mut spectra = [false; 2];
     let (continuity, breaks): (&str, &[usize]) = match &s.frame.metadata().within {
         Continuity::Continuous => ("Continuous", &[]),
         Continuity::Unknown => ("Unknown", &[]),
         Continuity::Breaks(indices) => ("Breaks", indices),
     };
-    for i in 0..2 {
+    for (i, available) in spectra.iter_mut().enumerate() {
         let codes;
         let samples = match s.samples(i) {
             Samples::AdcCodes(raw) => {
@@ -138,6 +140,10 @@ fn signals(s: &Snapshot, v: &Viewport, bytes: &mut Vec<u8>) -> serde_json::Value
                     bins.push(bin.peak_volts)
                 }
             }
+            *available = bins.len() > 1;
+            if !*available {
+                bins.clear();
+            }
             trace(bytes, &bins, v.width, 0, &[]);
         } else {
             trace(bytes, &samples[start..start + len], v.width, start, breaks)
@@ -154,7 +160,7 @@ fn signals(s: &Snapshot, v: &Viewport, bytes: &mut Vec<u8>) -> serde_json::Value
         }));
     }
     let meta = s.frame.metadata();
-    json!({"number":meta.id.number.to_string(),"raw":s.indexed(),"estimated":s.estimated(),"unknown":meta.applied.is_none(),
+    json!({"number":meta.id.number.to_string(),"raw":raw,"spectra":spectra,"estimated":s.estimated(),"unknown":meta.applied.is_none(),
         "rate":rate,"length":n,"span":len as f64*1e6/rate,"total":total,"start":start as f64/n as f64,
         "pan":(start as f64+len as f64/2.-center as f64)*1e6/rate,"hit":s.event.is_some(),"values":values,
         "continuity":continuity,"spectrum":v.spectrum,"frequency":frequency,"peak":peak*1.1})
@@ -361,7 +367,7 @@ fn estimated_square_preserves_raw_codes_and_labels_uncertainty() {
     assert_eq!(s.event.unwrap().index, 9000);
     let raw = Snapshot::recorded(s.frame.with_scales(None));
     let result = signals(&raw, &v, &mut vec![]);
-    assert_eq!(result["raw"], true);
+    assert_eq!(result["raw"], json!([true, true]));
     assert_eq!(result["estimated"], false);
     assert_eq!(result["values"][0][0], 40.);
     assert_eq!(result["values"][0][1], serde_json::Value::Null);
@@ -379,4 +385,64 @@ fn one_pixel_keeps_both_spikes_in_order() {
         .map(|p| f32::from_le_bytes(p[4..].try_into().unwrap()))
         .collect();
     assert_eq!(ys, [0., 8., -3., 1.]);
+}
+
+#[test]
+fn replay_units_and_clock_are_independent() {
+    use isds_acquisition::*;
+    let settings = Settings {
+        rate_hz: 16000,
+        samples_per_channel: 16,
+    };
+    let view = Viewport {
+        width: 1440,
+        time_us: 200,
+        level: 0.5,
+        source: 1,
+        falling: false,
+        mode: 0,
+        spectrum: true,
+        pan: 0.,
+    };
+    for raw in [[true, false], [true, true], [false, false]] {
+        for (applied, within) in [
+            (Some(settings), Continuity::Continuous),
+            (None, Continuity::Unknown),
+            (Some(settings), Continuity::Breaks(vec![8])),
+        ] {
+            let usable = applied.is_some() && within == Continuity::Continuous;
+            let metadata = Metadata {
+                id: CaptureId {
+                    origin: Origin::Simulated,
+                    session: 42,
+                    number: 1,
+                },
+                requested: settings,
+                applied,
+                first_index: None,
+                host_elapsed: None,
+                preceding: Boundary::First,
+                within,
+            };
+            let channels = (0..2)
+                .map(|i| Channel {
+                    id: i as u8 + 1,
+                    label: format!("CH{i}"),
+                    samples: if raw[i] {
+                        Samples::AdcCodes(vec![128; 16])
+                    } else {
+                        Samples::Volts([0., 1.].repeat(8))
+                    },
+                    requested: None,
+                    applied: None,
+                })
+                .collect();
+            let s = Snapshot::recorded(Frame::new(metadata, channels).unwrap());
+            let h = signals(&s, &view, &mut vec![]);
+            assert_eq!(h["span"], 1000.);
+            assert_eq!(h["raw"], json!(raw));
+            assert_eq!(h["spectra"], json!(raw.map(|code| usable && !code)));
+            assert_eq!(h["frequency"], if usable && !raw[1] { 8000. } else { 0. });
+        }
+    }
 }

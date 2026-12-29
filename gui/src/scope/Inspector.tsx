@@ -159,9 +159,9 @@ export function Inspector() {
         </div>
       </section>
       <section
-        inert={!!state?.player || frame?.raw}
+        inert={!!state?.player || frame?.raw[s.source]}
         title={
-          state?.player || frame?.raw
+          state?.player || frame?.raw[s.source]
             ? "Trigger requires live voltage data"
             : undefined
         }
@@ -256,13 +256,13 @@ export function Inspector() {
                 {look === "cyber" ? "Scale" : "V/div"}
               </span>
               <Dial
-                label={`CH${i + 1} ${frame?.raw ? "codes" : "volts"} per division`}
+                label={`CH${i + 1} ${frame?.raw[i] ? "codes" : "volts"} per division`}
                 value={s.scale[i]}
                 min={0}
                 max={4}
-                unit={frame?.raw ? "codes/div" : "V/div"}
+                unit={frame?.raw[i] ? "codes/div" : "V/div"}
                 text={String(
-                  frame?.raw
+                  frame?.raw[i]
                     ? [8, 16, 32, 64, 128][s.scale[i]]
                     : volts[s.scale[i]],
                 )}
