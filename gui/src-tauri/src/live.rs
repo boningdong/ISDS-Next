@@ -74,7 +74,11 @@ impl Live {
         FACTORY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         #[cfg(any(feature = "offline-test", test))]
         authorize(source)?;
-        let detector = Trigger::new(TRIGGER).map_err(trigger_error)?;
+        let requested_trigger = Config {
+            level_v: 0.5,
+            ..TRIGGER
+        };
+        let detector = Trigger::new(requested_trigger).map_err(trigger_error)?;
         #[cfg(feature = "offline-test")]
         DISCOVERY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (host, mut client) = start_shared(source, initial(source), Role::Operator)?;
@@ -108,7 +112,7 @@ impl Live {
             last: 0,
             progress: Instant::now(),
             waiting: false,
-            requested_trigger: TRIGGER,
+            requested_trigger,
         })
     }
 

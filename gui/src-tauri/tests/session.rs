@@ -36,6 +36,7 @@ fn desktop() -> Desktop {
 #[ignore = "requires private marked fixture home"]
 fn shared_control_trigger_record_reopen() {
     let mut owner = desktop();
+    assert_eq!(owner.session()["trigger"]["level"], 0.5);
     let mut attached = desktop();
     let initial = poll_until(&mut owner, 0, 0.5, |h| !h["frame"].is_null());
     assert_eq!(initial["owner"], true);
