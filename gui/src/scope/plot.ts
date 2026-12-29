@@ -2,6 +2,9 @@ import { type View, editedTrigger, unit, times, volts } from "./state";
 import type { Preferences } from "../settings/preferences";
 import type { Packet } from "../backend/session";
 export type Geometry = {
+  width: number;
+  height: number;
+  spectrum: boolean;
   left: number;
   W: number;
   top: number;
@@ -19,7 +22,6 @@ const css = (name: string) =>
     .trim();
 const glowLayer = document.createElement("canvas"),
   lamp = glowLayer.getContext("2d")!;
-const geometry = new WeakMap<HTMLCanvasElement, Geometry>();
 export function plot(
   canvas: HTMLCanvasElement,
   s: View,
@@ -29,7 +31,6 @@ export function plot(
   const ctx = canvas.getContext("2d")!;
   const meta = packet?.status.frame,
     plots = packet?.plots ?? [];
-  let geom = geometry.get(canvas);
   // Diffuse light can be rendered at half CSS resolution. The graticule and
   // unfiltered trace cores are drawn over it at the display's full resolution.
   function halo(path: Path2D, width: number, strength: number) {
@@ -58,6 +59,10 @@ export function plot(
     ctx.drawImage(glowLayer, 0, 0, w * 2, h * 2);
   }
   function overviewLayout(height: number, cyber: boolean) {
+    if (height < 150) {
+      const strip = height >= 76 ? 24 : 0;
+      return { strip, top: strip || 3, inset: 2, boxHeight: 20, center: 11 };
+    }
     const short = height < 320;
     if (cyber) {
       // Leave a separate row for the 18 px trigger marker below the navigator.
@@ -86,7 +91,7 @@ export function plot(
     W: number,
     span: number,
     font: string,
-    cyber: boolean,
+    fitLabels: boolean,
   ) {
     ctx.font = font;
     const ticks = Array.from({ length: 11 }, (_, j) => {
@@ -96,8 +101,12 @@ export function plot(
           : s.spectrum
             ? +(((meta?.frequency ?? 0) * j) / 10000).toFixed(2) + " kHz"
             : unit(((j - 5) * span) / 10 + (meta?.pan ?? s.pan));
-      const half = cyber ? ctx.measureText(label).width / 2 : 0;
-      const x = Math.min(left + (W * j) / 10, w - 6 - half);
+      const half = fitLabels ? ctx.measureText(label).width / 2 : 0;
+      const rim = canvas.clientHeight < 150 ? 14 : 6;
+      const x = Math.max(
+        half + rim,
+        Math.min(left + (W * j) / 10, w - rim - half),
+      );
       return { label, x, half };
     });
     // Panning can turn “1 ms” into “-5.234 ms”. Keep both endpoints inside
@@ -116,7 +125,6 @@ export function plot(
     const w = canvas.clientWidth,
       h = canvas.clientHeight,
       d = devicePixelRatio;
-    if (!w || !h) return;
     if (
       canvas.width !== Math.round(w * d) ||
       canvas.height !== Math.round(h * d)
@@ -131,12 +139,16 @@ export function plot(
     const { top, strip, inset, boxHeight, center } = overviewLayout(h, cyber);
     const left = w < 550 ? 40 : 58,
       right = w - 22,
-      bot = h - 33,
+      bot = h - (h < 48 ? 3 : h < 150 ? 21 : 33),
       W = right - left,
       H = bot - top;
-    if (W <= 0 || H <= 0) return;
-    if (geom?.left !== left || geom?.top !== top) {
-      const style = canvas.closest("article")!.style;
+    if (W <= 0 || H < 24) return;
+    const style = canvas.closest("article")!.style;
+    if (
+      style.getPropertyValue("--plot-top") !== top + "px" ||
+      style.getPropertyValue("--plot-bottom") !== h - bot + "px" ||
+      style.getPropertyValue("--plot-left") !== left + "px"
+    ) {
       style.setProperty("--plot-left", left + "px");
       style.setProperty("--plot-right", w - right + "px");
       style.setProperty("--plot-top", top + "px");
@@ -157,8 +169,6 @@ export function plot(
       zero = (i: number) => mid(i) - (s.pos[i] / 10) * div;
     const tx = left + W * (0.5 - (meta?.pan ?? s.pan) / span),
       ty = zero(s.source) - ((s.level / 10) * div) / volts[s.scale[s.source]];
-    geom = { left, W, top, strip, bot, span, ty, zero: zero(s.source), div };
-    geometry.set(canvas, geom);
     function line(
       x: number,
       y: number,
@@ -250,52 +260,55 @@ export function plot(
       }
       ctx.restore();
     }
-    if (cyber) {
-      const ink = css("ink");
-      ctx.fillStyle = ink + "09";
-      ctx.fillRect(0, 0, w, strip - 1);
-      ctx.fillStyle = ink + "1a";
-      ctx.fillRect(0, strip - 1, w, 1);
-    }
-    text(meta ? unit(meta.total) : "—", left / 2, center);
-    ctx.save();
-    ctx.lineJoin = "round";
-    ctx.lineWidth = 1;
-    ctx.globalAlpha = 0.62;
-    for (let i = 0; i < 2; i++)
-      if (s.enabled[i]) {
-        ctx.strokeStyle = colors[i];
-        ctx.stroke(tracePath(i, true));
+    if (strip) {
+      if (cyber) {
+        const ink = css("ink");
+        ctx.fillStyle = ink + "09";
+        ctx.fillRect(0, 0, w, strip - 1);
+        ctx.fillStyle = ink + "1a";
+        ctx.fillRect(0, strip - 1, w, 1);
       }
-    ctx.restore();
-    const start = left + W * (meta?.start ?? 0),
-      end = start + (W * span) / (meta?.total ?? span);
-    const frame = look === "lab" ? axis : active;
-    ctx.save();
-    ctx.beginPath();
-    if ((look === "space" || cyber) && ctx.roundRect)
-      ctx.roundRect(
-        start,
-        inset,
-        end - start,
-        boxHeight,
-        look === "space" ? 15 : 8,
-      );
-    else ctx.rect(start, inset, end - start, boxHeight);
-    ctx.fillStyle = frame + (look === "cyber" ? "18" : "21");
-    ctx.fill();
-    ctx.strokeStyle = look === "cyber" ? frame + "99" : frame;
-    ctx.stroke();
-    if (look === "space" || look === "cyber") ctx.lineCap = "round";
-    for (const x of [start, end]) {
-      if (look === "cyber") {
-        line(x, strip * 0.37, x, strip * 0.63, frame, 3);
-      } else if (look === "space") {
-        line(x, top * 0.34, x, top * 0.54, frame, 6);
-        line(x - 1, top * 0.34, x - 1, top * 0.54, "#ffffff55", 1.5);
-      } else line(x, top * 0.25, x, top * 0.65, axis, 4);
+      if (h >= 320 || (left >= 58 && h >= 150))
+        text(meta ? unit(meta.total) : "—", left / 2, center);
+      ctx.save();
+      ctx.lineJoin = "round";
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = 0.62;
+      for (let i = 0; i < 2; i++)
+        if (s.enabled[i]) {
+          ctx.strokeStyle = colors[i];
+          ctx.stroke(tracePath(i, true));
+        }
+      ctx.restore();
+      const start = left + W * (meta?.start ?? 0),
+        end = start + (W * span) / (meta?.total ?? span);
+      const frame = look === "lab" ? axis : active;
+      ctx.save();
+      ctx.beginPath();
+      if ((look === "space" || cyber) && ctx.roundRect)
+        ctx.roundRect(
+          start,
+          inset,
+          end - start,
+          boxHeight,
+          look === "space" ? 15 : 8,
+        );
+      else ctx.rect(start, inset, end - start, boxHeight);
+      ctx.fillStyle = frame + (look === "cyber" ? "18" : "21");
+      ctx.fill();
+      ctx.strokeStyle = look === "cyber" ? frame + "99" : frame;
+      ctx.stroke();
+      if (look === "space" || look === "cyber") ctx.lineCap = "round";
+      for (const x of [start, end]) {
+        if (look === "cyber") {
+          line(x, strip * 0.37, x, strip * 0.63, frame, 3);
+        } else if (look === "space") {
+          line(x, top * 0.34, x, top * 0.54, frame, 6);
+          line(x - 1, top * 0.34, x - 1, top * 0.54, "#ffffff55", 1.5);
+        } else line(x, top * 0.25, x, top * 0.65, axis, 4);
+      }
+      ctx.restore();
     }
-    ctx.restore();
     const paths = [tracePath(0, false), tracePath(1, false)];
     if (light) paths.forEach((path, i) => trace(path, i, true));
     if (s.grid) {
@@ -352,13 +365,21 @@ export function plot(
       }
       ctx.globalAlpha = 1;
     }
-    for (const { label, x } of horizontalTicks(w, left, W, span, font, cyber))
-      text(label, x, bot + 17);
+    if (h >= 48)
+      for (const { label, x } of horizontalTicks(
+        w,
+        left,
+        W,
+        span,
+        font,
+        cyber || h < 320 || s.spectrum,
+      ))
+        text(label, x, bot + (h < 150 ? 10 : 17));
     if (!s.spectrum) {
       for (let i = 0; i < 2; i++)
         if (s.enabled[i]) {
           line(left, zero(i), right, zero(i), colors[i] + "55");
-          if (split || i === s.enabled.indexOf(true))
+          if (H >= 90 && (split || i === s.enabled.indexOf(true)))
             for (let j = -3; j <= 3; j++) {
               const y = mid(i) - j * div;
               if (Math.abs(y - zero(i)) > 14 && (div > 16 || j % 2 === 0))
@@ -389,7 +410,7 @@ export function plot(
       ctx.setLineDash([4, 4]);
       if (meta?.hit && tx >= left && tx <= right) {
         line(tx, top, tx, bot, guide + "a0");
-        tag("T", tx, top - 9, guide);
+        if (h >= 150) tag("T", tx, top - 9, guide);
       }
       if (!meta?.raw[s.source] && ty >= top && ty <= bot)
         line(left, ty, right, ty, guide + "bb");
@@ -399,7 +420,12 @@ export function plot(
     if (!meta?.raw[s.source] && !s.spectrum && ty >= top && ty <= bot) {
       const next = editedTrigger(packet?.status, s);
       const label = (next ? "Next " : "") + (s.level / 10).toFixed(2) + " V";
-      tag(label, Math.min(right - 13, w - label.length * 3.5 - 6), ty, guide);
+      tag(
+        label,
+        Math.min(right - 13, w - label.length * 3.5 - (h < 76 ? 65 : 6)),
+        ty,
+        guide,
+      );
     }
     if (s.cursor)
       s.points.forEach((p, i) => {
@@ -407,7 +433,26 @@ export function plot(
         line(x, top, x, bot, axis);
         tag(i ? "B" : "A", x, top + 12, axis);
       });
+    if (
+      !meta ||
+      meta.spectrum !== s.spectrum ||
+      !s.enabled.some((on, i) => on && (!s.spectrum || meta.spectra[i]))
+    )
+      return;
+    return {
+      width: w,
+      height: h,
+      spectrum: s.spectrum,
+      left,
+      W,
+      top,
+      strip,
+      bot,
+      span,
+      ty,
+      zero: zero(s.source),
+      div,
+    };
   }
-  draw();
-  return geom;
+  return draw();
 }

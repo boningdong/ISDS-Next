@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { captureDrag } from "./drag";
 import { Face, Icon, variables, position } from "../shared/Controls";
 import { icons } from "../shared/icons";
 import { useDesign } from "../settings/preferences";
@@ -45,11 +46,7 @@ function Dial({ label, value, min, max, text, unit, change, big }: DialProps) {
         onPointerDown={(e) => {
           if (e.button !== 0 || !e.isPrimary) return;
           start.current = [e.clientY, value];
-          e.currentTarget.setPointerCapture(e.pointerId);
-        }}
-        onPointerCancel={(e) => {
-          if (e.currentTarget.hasPointerCapture(e.pointerId))
-            e.currentTarget.releasePointerCapture(e.pointerId);
+          captureDrag(e.currentTarget, e.pointerId);
         }}
         onPointerMove={(e) => {
           if (e.currentTarget.hasPointerCapture(e.pointerId))

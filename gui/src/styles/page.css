@@ -86,9 +86,45 @@ footer #summary[data-edited="true"] {
 #summary span + span {
   margin-inline-start: 1ch;
 }
-@media (max-height: 440px) {
-  body:has(#info[open]) main {
-    overflow: clip;
+#measurements {
+  position: absolute;
+  right: 4px;
+  top: 1px;
+  z-index: 2;
+  font-size: 12px;
+  min-height: 24px;
+  padding: 3px 7px;
+  color: var(--ink);
+  background: var(--surface);
+}
+body[data-look] article #dock.compact.float {
+  inset: 0;
+  width: 100%;
+  max-height: 100%;
+  background: var(--surface);
+  padding-right: 100px;
+}
+article:has(#measurements[aria-expanded="true"]) canvas {
+  display:none;
+}
+@media (max-height: 440px) and (max-width: 767px) {
+  body[data-look] .tools {
+    padding-block: 3px;
+    row-gap: 3px;
+  }
+  body[data-look] .tools button {
+    min-height: 30px;
+    padding-block: 3px;
+  }
+  footer {
+    font-size: 11px;
+    row-gap: 0;
+  }
+  #info .progress {
+    gap: 0 9px;
+  }
+  footer button {
+    padding-block: 2px;
   }
 }
 @media (max-width: 719px) {
