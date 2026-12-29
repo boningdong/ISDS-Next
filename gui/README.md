@@ -15,6 +15,7 @@ Use the workspace Rust toolchain, Node 22.12+ and npm.
 Install native Tauri 2 prerequisites for your host beforehand: Xcode command-line tools and libusb on macOS, WebKitGTK 4.1, GTK 3, build tools and libusb development packages on Linux, or MSVC build tools, Windows SDK and WebView2 on Windows.
 Check the native USB library and driver availability on the deployment host.
 macOS builds linked to Homebrew libusb require its matching dynamic library at runtime.
+The Debian package requires GTK 3, WebKitGTK 4.1 and `libusb-1.0-0`.
 Distribution needs separate dependency, license and signing review.
 
 From `gui/`, `npm ci` installs local tools from the locked registry dependencies and `npm run build` checks strict TypeScript and builds `dist/`.

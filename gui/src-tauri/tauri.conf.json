@@ -12,5 +12,9 @@
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'"
     }
   },
-  "bundle": {"active":true,"targets":["app","deb","nsis"]}
+  "bundle": {
+    "active": true,
+    "targets": ["app","deb","nsis"],
+    "linux": {"deb": {"depends": ["libusb-1.0-0"]}}
+  }
 }
