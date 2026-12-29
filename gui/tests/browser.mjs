@@ -144,6 +144,18 @@ const shot = async (p, name) => {
 };
 try {
   await page.goto("http://localhost/");
+  if (process.env.CHECK_FOOTER) {
+    const { checkFooter } = await import("./footer.mjs");
+    await checkFooter(page, output);
+    assert.deepEqual(errors, []);
+  } else await standardViews();
+} finally {
+  writeFileSync(resolve(output, "geometry.json"), JSON.stringify(log, null, 2));
+  await page.screenshot({ path: resolve(output, "last.png") });
+  await browser.close();
+  rust.stdin.end();
+}
+async function standardViews() {
   await page.getByText("Simulator", { exact: true }).click({ timeout: 5000 });
   await page
     .getByText("3.30 V", { exact: true })
@@ -475,9 +487,4 @@ try {
   );
   assert.deepEqual(errors, []);
   console.log("Completed", log.length, "views");
-} finally {
-  writeFileSync(resolve(output, "geometry.json"), JSON.stringify(log, null, 2));
-  await page.screenshot({ path: resolve(output, "last.png") });
-  await browser.close();
-  rust.stdin.end();
 }

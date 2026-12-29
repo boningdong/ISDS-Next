@@ -55,7 +55,7 @@ function App() {
       }
       if (
         (e.target instanceof Element &&
-          e.target.matches("input,select,button,[role=slider]")) ||
+          e.target.matches("input,select,button,summary,[role=slider]")) ||
         e.metaKey ||
         e.ctrlKey ||
         e.altKey

@@ -1,6 +1,7 @@
 import {
   clamp,
   edit,
+  editedTrigger,
   initial,
   resetRate,
   send,
@@ -150,13 +151,27 @@ export function Footer() {
   const { source, status, owner, recording } = useSession(),
     s = useView(),
     f = status?.frame;
-  const held = status?.held && !status.player ? f?.trigger : null;
-  const changed =
-    held &&
-    (held.mode !== s.mode ||
-      held.source !== s.source + 1 ||
-      held.falling !== !!s.edge ||
-      held.level !== s.level / 10);
+  const held = editedTrigger(status, s);
+  const facts = f && (
+    <>
+      <span>
+        {rate(f.rate)} &nbsp; {f.length / 1000} kSa
+      </span>
+      {f.estimated ? (
+        <span>Estimated V ×1</span>
+      ) : f.raw.every(Boolean) ? (
+        <span>Raw ADC</span>
+      ) : f.raw.some(Boolean) ? (
+        <span>CH{f.raw.indexOf(true) + 1} raw ADC</span>
+      ) : null}
+      {f.unknown && <span>Nominal time</span>}
+      {f.continuity !== "Continuous" && (
+        <span>
+          {f.continuity === "Breaks" ? "Known gap" : "Continuity unknown"}
+        </span>
+      )}
+    </>
+  );
   return (
     <footer>
       <span id="status" data-playing={!!status && !status.held}>
@@ -169,45 +184,39 @@ export function Footer() {
           <span className="compact-role"> / {owner ? "Host" : "Attached"}</span>
         )}
       </span>
-      {f && (
-        <span
-          id="info"
-          title={
-            status.player
-              ? undefined
-              : `Session ${status.basis.split(":")[0]} · Capture ${f.number} · Received ${status.received} · ${f.length} samples/channel · ${f.hit ? "Triggered" : "No trigger"}`
-          }
-        >
-          {rate(f.rate)} &nbsp; {f.length / 1000} kSa
-          {source === "Device" &&
-            !status.player &&
-            ` · #${f.number} · Received ${status.received} · ${f.hit ? "Triggered" : "No trigger"}`}
-          {f.estimated
-            ? " · Estimated V ×1"
-            : f.raw.every(Boolean)
-              ? " · Raw ADC"
-              : f.raw.some(Boolean)
-                ? ` · CH${f.raw.indexOf(true) + 1} raw ADC`
-                : ""}
-          {f.unknown ? " · Nominal time" : ""}
-          {f.continuity === "Breaks"
-            ? " · Known gap"
-            : f.continuity !== "Continuous"
-              ? " · Continuity unknown"
-              : ""}
-        </span>
-      )}
+      {f &&
+        (status.player ? (
+          <div id="info">{facts}</div>
+        ) : (
+          <details id="info" key={status.basis.split(":")[0]}>
+            <summary aria-description="Show session and capture progress">
+              {facts}
+              {source === "Device" && <span>Session</span>}
+            </summary>
+            <div className="progress">
+              <span id="instance">Session {status.basis.split(":")[0]}</span>
+              <span>Capture #{f.number}</span>
+              <span>Received {status.received}</span>
+              <span>{f.length} samples/channel</span>
+              <span>{f.hit ? "Triggered" : "No trigger"}</span>
+            </div>
+          </details>
+        ))}
       {status && status.ai !== "0" && (
         <button onClick={() => send({ op: "reclaim", basis: status.basis })}>
           AI {status.ai} · Reclaim
         </button>
       )}
       {!status?.player && (
-        <span className="push" id="summary">
-          {changed &&
-            `Held: ${modes[held.mode]} CH${held.source} ${held.falling ? "Falling" : "Rising"} ${held.level.toFixed(2)} V · Next: `}
-          {modes[s.mode]} trigger &nbsp; CH{s.source + 1} &nbsp;{" "}
-          {s.edge ? "Falling" : "Rising"} &nbsp; {(s.level / 10).toFixed(2)} V
+        <span className="push" id="summary" data-edited={!!held}>
+          {held && (
+            <span>{`Held: ${modes[held.mode]} CH${held.source} ${held.falling ? "Falling" : "Rising"} ${held.level.toFixed(2)} V`}</span>
+          )}
+          <span>
+            {held && " Next: "}
+            {modes[s.mode]} trigger &nbsp; CH{s.source + 1} &nbsp;{" "}
+            {s.edge ? "Falling" : "Rising"} &nbsp; {(s.level / 10).toFixed(2)} V
+          </span>
         </span>
       )}
     </footer>

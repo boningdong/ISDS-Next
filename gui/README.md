@@ -39,8 +39,9 @@ Settings are stored per instrument style in local webview storage.
 Changing the sample rate uses shared control; scale, position, grids, visibility, triggers and hold are local.
 Reset also requests 1 MSa/s when supported and under operator control, except during playback or a pending rate change.
 The timebase readout uses the displayed frame, including during hold.
-Hover over the live footer rate for the session, capture number, received count, samples per channel and trigger result.
-Device mode also shows the capture number and received count inline.
+Select the live footer rate (or focus it and press Enter or Space) to expand session and capture details.
+The session ID stays visible alongside the changing capture number, received count, samples per channel and trigger result.
+Voltage, timing and continuity qualifications remain visible with the details collapsed.
 Received counts distinct frames accepted for display by this client since connection, including across window reloads.
 It excludes skipped acquisitions and repeated paints of the same frame.
 An asterisk means the available samples or sample spacing limited the request; hover for the requested interval.
@@ -48,7 +49,7 @@ ADC and voltage channels retain their own scales in replay, and unavailable chan
 Reloading the webview reconnects its controls to the retained native state.
 After a lost display reply, Restore retries the retained session without ending it.
 Replacing a live session requires confirmation.
-The footer distinguishes a held capture's trigger from edits for the next acquisition.
+After a trigger edit during hold, the footer shows Held and Next and the adjustable plot guide reads Next.
 Returning from replay preserves a live hold.
 Playback controls stay disabled until a validated frame is available; close a failed file or choose another recording to recover.
 The desktop rejects commands originating from an older renderer or source generation.
@@ -79,10 +80,13 @@ The offline factory denies device requests before election, permits simulator el
    The separate `matched_display` test takes about three minutes and saves large private recordings.
    Run `sustained_hold` the same way in both debug and release to decode two ten-second recordings and verify every CH1 sample and frame sequence.
    The offline recorder reports producer and writer IDs, lag and mean successful fetch and append costs per 100 frames.
+   An exact-read failure also reports the requested ID, stop boundary if known and a follow-up history sample when the session still responds.
 2. Build `cargo build --offline --locked -p isds-desktop --features offline-test --example offline`.
    From `gui/` with `CARGO_TARGET_DIR` set, run `node tests/browser.mjs FIXTURE_HOME PRIVATE_OUTPUT PINNED_HTML` with installed Chrome, an empty private output directory and the approved HTML.
    The harness connects Playwright to the Rust example via standard streams and intercepts all local application asset requests.
    Repeat with `DPR=2` and a fresh evidence directory for high-DPI comparisons.
+   Use `CHECK_FOOTER=1` separately to check visible text bounds, hit testing and screenshot pixels for held edits, long counters, recording and Reclaim.
+   This mode uses simulator acquisition and substitutes device qualifications and long identifiers only in the browser response.
 3. Build the offline window using `npm run tauri -- build --ci --no-sign --no-binary-patching --debug -f offline-test -b app -- --locked --offline`.
    On macOS verify the build provenance and use `python3 tests/macos.py FIXTURE_HOME "$CARGO_TARGET_DIR/debug/bundle/macos/ISDS Next.app/Contents/MacOS/isds-desktop"` from `gui/`.
    The harness checks fixture markers, creates separate private homes, logs binary identity and enables `ISDS_TEST_WINDOW=1` only for those processes.

@@ -40,6 +40,17 @@ export const initial = () => ({
   spectrum: false,
 });
 export type View = ReturnType<typeof initial>;
+
+export function editedTrigger(status: Status | null | undefined, view: View) {
+  const held = status?.held && !status.player ? status.frame?.trigger : null;
+  return held &&
+    (held.mode !== view.mode ||
+      held.source !== view.source + 1 ||
+      held.falling !== !!view.edge ||
+      held.level !== view.level / 10)
+    ? held
+    : null;
+}
 export const useView = create(initial);
 export const edit = useView.setState;
 export function resetRate(

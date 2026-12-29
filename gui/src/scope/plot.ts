@@ -1,4 +1,4 @@
-import { type View, unit, times, volts } from "./state";
+import { type View, editedTrigger, unit, times, volts } from "./state";
 import type { Preferences } from "../settings/preferences";
 import type { Packet } from "../backend/session";
 export type Geometry = {
@@ -396,8 +396,11 @@ export function plot(
       ctx.setLineDash([]);
     }
     paths.forEach((path, i) => trace(path, i));
-    if (!meta?.raw[s.source] && !s.spectrum && ty >= top && ty <= bot)
-      tag((s.level / 10).toFixed(2) + " V", right - 13, ty, guide);
+    if (!meta?.raw[s.source] && !s.spectrum && ty >= top && ty <= bot) {
+      const next = editedTrigger(packet?.status, s);
+      const label = (next ? "Next " : "") + (s.level / 10).toFixed(2) + " V";
+      tag(label, Math.min(right - 13, w - label.length * 3.5 - 6), ty, guide);
+    }
     if (s.cursor)
       s.points.forEach((p, i) => {
         const x = left + W * p;

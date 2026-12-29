@@ -38,11 +38,65 @@ article:has(.transport) {
 aside section[inert] {
   opacity: 0.6;
 }
-footer:has(button) {
+footer {
   height: auto;
   min-height: 31px;
+  flex-direction: row;
   flex-wrap: wrap;
+  row-gap: 2px;
+  column-gap: 8px;
   white-space: normal;
+  overflow: visible;
+  padding-block: 2px;
+}
+footer span + span {
+  margin-left: 0;
+}
+#info {
+  max-width: calc(100% - 14px);
+  margin-left: 14px;
+}
+#info summary {
+  cursor: pointer;
+  padding-block: 3px;
+}
+#info summary:focus-visible {
+  outline: 2px solid var(--active);
+}
+#info span,
+#summary span {
+  display: inline-block;
+}
+#info span + span::before {
+  content: " · ";
+  white-space: pre;
+}
+#info .progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  color: var(--ink);
+}
+#info .progress span::before {
+  content: none;
+}
+footer #summary[data-edited="true"] {
+  display: block;
+}
+@media (max-width: 719px) {
+  footer {
+    min-height: 40px;
+    justify-content: flex-start;
+    align-items: center;
+  }
+  #info,
+  footer #summary {
+    margin-left: 0;
+    max-width: 100%;
+  }
+  footer #summary {
+    font-size: 11px;
+  }
 }
 footer button {
   color: var(--active);
