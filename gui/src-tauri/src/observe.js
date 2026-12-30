@@ -1,4 +1,9 @@
-(() => {
+(async () => {
+  if (/*FRAME*/ false) {
+    await document.fonts.ready;
+    for (let i = 0; i < 3; ++i)
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
   const ids = (window.__isdsObservation ??= {
     document: crypto.getRandomValues(new Uint32Array(4)).join("-"),
     nodes: new WeakMap(),

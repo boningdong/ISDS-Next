@@ -78,6 +78,13 @@ pub fn start(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                         break;
                     }
                 }
+                "frame" => {
+                    // A DOM read can precede layout, canvas redraw and presentation.
+                    let script = include_str!("observe.js").replace("/*FRAME*/ false", "true");
+                    if window.eval(&script).is_err() {
+                        break;
+                    }
+                }
                 request if request.starts_with("hit ") => {
                     let Ok([x, y]) = serde_json::from_str::<[u32; 2]>(&request[4..]) else {
                         break;

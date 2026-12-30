@@ -90,13 +90,15 @@ async def identity(scope):
         "pointer", action="click", ref=old, runId="0" * 32, error="STALE_GENERATION"
     )
     await scope.pointer("library")
+    await scope.wait_control("Open .isds file")
     await c.call("prepare_dialog", selection="fixture")
     before = c.state["ui"]["document"]
     await c.call("recover", action="reload")
+    await scope.wait("3.30 V")
     assert c.state["ui"]["document"] != before
     await c.call("pointer", action="click", ref=old, error="STALE_TARGET")
-    await scope.wait("3.30 V")
     await scope.pointer("library")
+    await scope.wait_control("Open .isds file")
     await scope.pointer("Open .isds file")
     await asyncio.sleep(0.3)
     assert not (await c.call("snapshot"))["session"]["player"]

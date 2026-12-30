@@ -72,6 +72,9 @@ Example pointer arguments after substituting current values:
 Client PNGs use pixels; `scale` converts logical units to pixels and `origin` locates the client on the private desktop.
 Native confirmation images cover the entire virtual desktop.
 Use tool discovery for keyboard keys, drag, resize, picker fixtures and diagnostics.
+Screenshots wait for fonts and three animation frames before sampling Xvfb.
+If the view changes or a resize still shows a blank frame, refresh the snapshot and retry only the screenshot after the expected control appears.
+Use the observed control state to confirm each action before sending another input.
 Observe the new state after each action; application work can finish asynchronously.
 After stale input, cancellation or a timeout inspect `desktop_status` and refresh references before deciding what to do.
 Cancellation suppresses the response; dispatched input can take effect.

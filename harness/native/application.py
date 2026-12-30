@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import time
 from ..container.preflight import require, web_process
+from ..controller import Rejected
 from ..recordings import generated, verify_simulator
 from .display import Display
 
@@ -151,14 +152,17 @@ class Application:
             time.sleep(0.1)
         raise RuntimeError("Expected startup UI or private framebuffer paint missing")
 
-    def observe(self, point=None):
+    def observe(self, point=None, *, frame=False):
         require(self.process.poll() is None, "Application exited")
         require(not (self.home / ".isds.lock").exists(), "Unexpected device lock")
         win = self.display.window(self.process.pid, "ISDS Next")
         require(win == self.window, "Window replaced")
         geo = self.display.check(win)
-        self.send("observe" if point is None else "hit " + json.dumps(point))
-        result = json.loads(self.line(3))
+        if frame:
+            self.send("frame")
+        else:
+            self.send("observe" if point is None else "hit " + json.dumps(point))
+        result = json.loads(self.line(6 if frame else 3))
         require(
             result["session"]["source"] in ("", "Simulated"),
             "Unexpected instrument source",
@@ -204,7 +208,25 @@ class Application:
 
     def execute(self, name, args, state, node):
         if name == "screenshot":
-            return {"png": png(self.display.capture(self.window))}
+            current = self.observe(frame=True)
+            if any(
+                current["ui"][k] != state["ui"][k]
+                for k in (
+                    "document",
+                    "view",
+                    "width",
+                    "height",
+                    "scale",
+                    "style",
+                    "palette",
+                )
+            ):
+                raise Rejected("STALE_SNAPSHOT")
+            image = self.display.capture(self.window)
+            low, high = image.convert("L").getextrema()
+            if low == high:
+                raise Rejected("PAINT_PENDING")
+            return {"png": png(image)}
         if name == "prepare_dialog":
             self.prepare(args["selection"])
         elif name == "diagnostics":

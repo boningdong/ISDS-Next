@@ -106,6 +106,12 @@ try {
     return page.evaluate(() => window.observed);
   }
   const canvas = (await observe()).nodes.find((n) => n.role === "canvas");
+  await page.evaluate(() => {
+    window.observed = null;
+  });
+  await page.evaluate(observer.replace("/*FRAME*/ false", "true"));
+  const frame = await page.evaluate(() => window.observed);
+  assert.equal(frame.nodes.find((n) => n.role === "canvas").node, canvas.node);
   await page.locator("#cursor").click();
   const [left, top, w, h] = canvas.bounds;
   const delta = (await observe()).delta;

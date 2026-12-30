@@ -26,12 +26,24 @@ class Scope:
         return matches[0]
 
     async def wait(self, text):
+        await self.until(lambda ui: re.search(text, ui["text"]), text)
+
+    async def until(self, ready, description):
         deadline = time.monotonic() + 6
-        while not re.search(text, self.ui["text"]):
+        while not ready(self.ui):
             if time.monotonic() >= deadline:
-                raise AssertionError((text, self.ui["text"]))
+                raise AssertionError((description, self.ui["text"]))
             await asyncio.sleep(0.1)
             await self.c.call("snapshot")
+
+    async def wait_control(self, name):
+        await self.until(
+            lambda ui: any(
+                n["reachable"] and not n["disabled"] and name in (n["id"], n["name"])
+                for n in ui["nodes"]
+            ),
+            name,
+        )
 
     async def pointer(self, name, action="click", **args):
         return await self.c.call(
@@ -86,7 +98,12 @@ class Scope:
 
     async def choose(self, name, prefix, expected):
         # Keyboard selection avoids dispatching into an unverified native popup.
-        for _ in range(100):
+        if name == "rate":
+            # WebKit doesn't wrap Tab from the last footer summary. Start just
+            # before the select, restoring the original measurements visibility.
+            await self.pointer("hide")
+            await self.pointer("hide")
+        for _ in range(12):
             if self.node(name)["focused"]:
                 await self.key(prefix)
                 for _ in range(30):
@@ -188,6 +205,7 @@ class Scope:
         await self.pointer("Trigger level", "drag", x=0.5, y=0.8, toX=0.5, toY=0.2)
         assert self.node("Trigger level")["value"] != old
         await self.c.call("resize", width=760, height=360)
+        await self.wait_control("measurements")
         await self.pointer("measurements")
         await self.wait("3.30 V")
         await self.pointer("measurements")
@@ -203,6 +221,7 @@ class Scope:
         await self.key("Escape")
         await self.pointer("record")
         await self.pointer("library")
+        await self.wait_control("Open .isds file")
         await self.wait(r"View .* frames")
         recorded = (await self.c.call("diagnostics"))["recordings"]
         assert len(recorded) == 1 and recorded[0]["frames"] >= 2
@@ -214,11 +233,13 @@ class Scope:
         await self.wait(f"2/{recorded[0]['frames']}")
         await self.shot()
         await self.pointer("Live")
-        await self.wait("Paused")
+        await self.wait("Simulated · Paused")
         for selection in ("cancel", "invalid", "fixture"):
             await self.pointer("library")
+            await self.wait_control("Open .isds file")
             await self.c.call("prepare_dialog", selection=selection)
             await self.pointer("Open .isds file")
+            await self.until(lambda ui: ui["view"][1] is None, "Recordings closed")
             if selection == "cancel":
                 assert not self.c.state["session"]["player"]
             elif selection == "invalid":

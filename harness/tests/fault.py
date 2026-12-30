@@ -85,6 +85,36 @@ def test():
     assert not painted(image, ui, False)
     image.paste("white", (30, 30, 55, 55))
     assert painted(image, ui, False) and not painted(image, ui, True)
+    from unittest.mock import Mock
+    from ..native.application import Application
+    from ..controller import Rejected
+
+    app = Application.__new__(Application)
+    state = dict(
+        ui=dict(
+            document=1,
+            view=["Scope"],
+            width=100,
+            height=100,
+            scale=1,
+            style="space",
+            palette="orbit",
+        )
+    )
+    app.window = 1
+    app.display = Mock()
+    app.observe = Mock(return_value=state)
+    app.display.capture.return_value = Image.new("RGB", (100, 100), "white")
+    for expected in ("PAINT_PENDING", "STALE_SNAPSHOT"):
+        try:
+            app.execute("screenshot", {}, state, None)
+        except Rejected as exc:
+            assert str(exc) == expected
+        else:
+            raise AssertionError(expected)
+        app.observe.assert_called_with(frame=True)
+        app.observe.return_value = dict(ui=dict(state["ui"], document=2))
+    app.display.capture.assert_called_once()
     for k, v in dict(
         Devices=["usb"],
         NetworkMode="bridge",
