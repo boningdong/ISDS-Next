@@ -4,7 +4,15 @@ import sys
 
 
 def main(args):
-    if args == ["build"]:
+    if args in (["mcp"], ["mcp", "--recovery"]):
+        from .mcp.server import serve
+
+        serve(len(args) == 2)
+    elif args == ["test", "protocol"]:
+        from .tests.protocol import test
+
+        test()
+    elif args == ["build"]:
         from .container.build import build
 
         build()

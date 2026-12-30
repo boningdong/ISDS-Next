@@ -17,3 +17,29 @@ Read `preflight.json` for the individual results.
 If namespace creation is denied, use a host supporting unprivileged Bubblewrap with normal Docker profiles.
 An enabled WebKit flag alone cannot demonstrate process isolation.
 Keep seccomp, no-new-privileges and WebKit sandboxing enabled.
+
+## Testing MCP
+
+Use `sh` with the absolute script path and `mcp` as the arguments, without a TTY.
+This stdio MCP server (2025-06-18) tests the window; [instrument MCP](../docs/mcp.md) operates shared sessions separately.
+Call `desktop_start` after building, then `desktop_snapshot` with `runId` and `generation`.
+Pass those fields and the latest `snapshot` token to input and screenshot tools.
+Use `desktop_find` with literal `text` and a returned `ref` for `desktop_pointer`.
+Example pointer arguments after substituting current values:
+
+```json
+{"runId":"...","generation":1,"snapshot":"...","ref":"...","action":"click"}
+```
+
+`bounds` are logical x, y, width and height; pointer offsets are fractions of those bounds.
+Client PNGs use pixels; `scale` converts logical units to pixels and `origin` locates the client on the private desktop.
+Native confirmation images cover the entire virtual desktop.
+Use tool discovery for keyboard keys, drag, resize, picker fixtures and diagnostics.
+Observe the new state after each action; application work can finish asynchronously.
+After stale input, cancellation or a timeout inspect `desktop_status` and refresh references before deciding what to do.
+Cancellation suppresses the response; dispatched input can take effect.
+`desktop_restart` retains the disposable profile, invalidates all references and advances the generation.
+`desktop_stop` and stdin EOF close the owner, accepting its confirmation; the evidence directory survives.
+The optional `mcp --recovery` mode enables `desktop_recover` for disposable crash, reload and finalization tests only.
+Use `test protocol` for an in-memory controller with the same server and independent SDK and raw clients.
+Its tiny PNG is a protocol fixture and provides no native rendering evidence.
