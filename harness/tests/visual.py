@@ -1,7 +1,8 @@
 """Compare composited framebuffer pixels independently of DOM and Canvas drawing calls."""
 
 import asyncio
-from PIL import Image, ImageChops, ImageColor, ImageDraw
+import math
+from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter
 
 PALETTE = {
     "paper": ("#b32b46", "#075ab9"),
@@ -26,10 +27,11 @@ def color_mask(image, color, tolerance=14):
     )
 
 
-def traces(plot, palette):
-    # Generated replay has two split, periodic sine traces. Ignore axes and overview.
+def traces(plot, palette, style="space"):
+    # Axes in the scale-one replay layouts, independent of the drawing commands.
     w, h = plot.size
-    top = 76 if h >= 320 else 38
+    top = 76 if h >= 320 else (48 if style == "cyber" else 38)
+    assert h >= 150
     half = (h - 33 - top) // 2
     for i, color in enumerate(PALETTE[palette]):
         band = plot.crop(
@@ -51,6 +53,19 @@ def traces(plot, palette):
             x, y = part.getprojection()
             spans.append(sum(x) > 0.45 * part.width and sum(y) > 0.10 * half)
         assert sum(spans) >= 6, (color, spans)
+        # 10 x 200 us at 1 MSa/s, centered on sample 8000. Each channel has
+        # eight divisions at 1 V/div. Test the actual phase at pixel centers.
+        period = (400, 200)[i]
+        nearby = mask.filter(ImageFilter.MaxFilter(5))
+        matches = 0
+        for x in range(band.width):
+            sample = 7000 + 1999 * (x + 0.5) / band.width
+            volts = math.sin(math.tau * sample / period)
+            y = round(half * (0.5 - volts / 8) - 0.5)
+            matches += bool(nearby.getpixel((x, y)))
+        # Two pixels for rounding and stroke coverage; the floating measurements
+        # obscure part of CH2. Require agreement over most of each channel.
+        assert matches >= 0.65 * band.width, (color, matches, band.width)
 
 
 def spectrum(image, node):
@@ -87,6 +102,35 @@ def compare(a, b):
     assert not diff.getbbox(), diff.getbbox()
 
 
+def displaced():
+    # Fixed 1000 x 640 graticule, five inverted and ten upright periods.
+    # Translate either trace alone or both together, leaving the axes fixed.
+    for channels in ((1, 2), (1,), (2,)):
+        for dx, dy in ((0, 0), (0, 55), (130, 0)):
+            frame = Image.new("RGB", (1080, 749))
+            draw = ImageDraw.Draw(frame)
+            for ch, color in enumerate(PALETTE["paper"], 1):
+                base, amplitude = (236, 40) if ch == 1 else (556, -40)
+                draw.line((58, base, 1057, base), fill="grey")
+                sx, sy = (dx, dy) if ch in channels else (0, 0)
+                draw.line(
+                    [
+                        (
+                            58 + x + sx,
+                            base + sy + amplitude * math.sin(math.tau * x * ch / 200),
+                        )
+                        for x in range(1000)
+                    ],
+                    fill=color,
+                    width=2,
+                )
+            compare(frame, frame.copy())
+            if not (dx or dy):
+                traces(frame, "paper")
+            else:
+                yield traces, (frame, "paper")
+
+
 def negative():
     swatches = Image.new("RGB", (1000, 500))
     for j, color in enumerate(PALETTE["orbit"]):
@@ -101,8 +145,6 @@ def negative():
         ImageDraw.Draw(wrong).rectangle((x - 2, y, x + 2, 455), fill="#a03910")
     canvas = dict(bounds=[0, 0, *dot.size])
     one = Image.new("RGB", swatches.size)
-    import math
-
     ImageDraw.Draw(one).line(
         [(x, 175 + 25 * math.sin(x / 30)) for x in range(1000)], fill="#a03910", width=2
     )
@@ -111,6 +153,7 @@ def negative():
     shifted.putpixel((10, 10), (255, 0, 0))
     missing = Image.new("RGB", (128, 128), "#a03910")
     for fn, args in (
+        *displaced(),
         (traces, (swatches, "orbit")),
         (traces, (one, "orbit")),
         (traces, (one, "arc")),
@@ -150,7 +193,9 @@ async def visual(scope):
             first = await scope.shot()
             assert scope.ui["fonts"] == "loaded"
             assert (scope.ui["style"], scope.ui["palette"]) == (style, palette)
-            traces(region(first, scope.node("Two-channel oscilloscope")), palette)
+            traces(
+                region(first, scope.node("Two-channel oscilloscope")), palette, style
+            )
             compare(first, await scope.shot())
             print(style, palette, "identical paired native frames")
         for w, h in ((760, 480), (390, 844)):
@@ -162,7 +207,9 @@ async def visual(scope):
             await scope.pointer("hide")
             await asyncio.sleep(0.2)
             clear = await scope.shot()
-            traces(region(clear, scope.node("Two-channel oscilloscope")), "orbit")
+            traces(
+                region(clear, scope.node("Two-channel oscilloscope")), "orbit", style
+            )
             compare(clear, await scope.shot())
             await scope.pointer("hide")
     await c.call("resize", width=1440, height=900)
