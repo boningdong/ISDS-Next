@@ -116,17 +116,20 @@ class Application:
 
     def recordings(self):
         files = []
-        for path in (self.home / "captures").glob("*.isds"):
+        for path in sorted((self.home / "captures").glob("*.isds")):
             require(
-                path.is_file()
-                and not path.is_symlink()
-                and path.stat().st_size <= 64 << 20,
-                "Unsafe or oversized recording",
+                path.is_file() and not path.is_symlink() and path.stat().st_nlink == 1,
+                "Unsafe recording",
             )
+            if path.stat().st_size > 64 << 20:
+                files.append(dict(error="OVERSIZED_CLIP"))
+                continue
             data = path.read_bytes()
-            files.append(
-                dict(sha256=hashlib.sha256(data).hexdigest(), **verify_simulator(data))
-            )
+            try:
+                details = verify_simulator(data)
+            except ValueError:
+                details = dict(error="UNSUPPORTED_OR_INVALID_CLIP")
+            files.append(dict(sha256=hashlib.sha256(data).hexdigest(), **details))
         return files
 
     def execute(self, name, args, state, node):
@@ -156,10 +159,33 @@ class Application:
                 self.process.wait(timeout=3)
                 return {"failed": True}
             if action == "finalization":
+                require(state["session"]["recording"], "Active recording required")
+                captures = self.home / "captures"
+                require(
+                    any(p.stat().st_size > 0 for p in captures.glob(".isds-*.partial")),
+                    "No staged samples",
+                )
                 self.send(action)
-                time.sleep(0.1)
-                image = self.display.close(self.window, self.process, True)
-                time.sleep(0.7)
+                import re
+
+                name = self.line(2).decode()
+                require(
+                    re.fullmatch(r"capture-[0-9a-f]{16}-[0-9]+\.isds", name),
+                    "Missing active destination",
+                )
+                # Occupy only the active writer's destination until hard-link publication fails.
+                destination = captures / name
+                destination.mkdir()
+                try:
+                    image = self.display.close(self.window, self.process, True)
+                    self.send("verify_failure")
+                    require(
+                        self.line(3) == b"publication failed",
+                        "Recording did not fail publication",
+                    )
+                finally:
+                    destination.rmdir()
+                time.sleep(0.5)
                 self.display.focus(self.window)
                 return {"png": png(image)}
             self.send(action)

@@ -64,7 +64,7 @@ def cli():
         env = prepare(home)
         binary = Path(env["CARGO_TARGET_DIR"]) / "debug/isds"
 
-        def call(cmd, *args, ok=True):
+        def call(cmd, *args, ok=True, label=None):
             process = subprocess.run(
                 [binary, cmd, *args, "--json"],
                 cwd=home,
@@ -73,7 +73,7 @@ def cli():
                 capture_output=True,
             )
             packet = json.loads(process.stdout)
-            evidence.report(cmd, packet)
+            evidence.report(label or cmd, packet)
             assert (process.returncode == 0) == packet["ok"] == ok, packet.get("error")
             return packet["result" if ok else "error"]
 
@@ -93,6 +93,40 @@ def cli():
         )
         data = (home / "sample.isds").read_bytes()
         assert verify_simulator(data)["frames"] == 3
+        from ..native.application import Application
+
+        app = Application.__new__(Application)
+        app.home = home
+        captures = home / "captures"
+        captures.mkdir()
+        for rate in (1, 4, 8, 16, 48):
+            file = captures / f"{rate}.isds"
+            call(
+                "record",
+                "--simulate",
+                "--output",
+                str(file),
+                "--rate",
+                str(rate * 1000000),
+                "--frames",
+                "2",
+                "--samples",
+                "16000",
+                label=f"record-{rate}",
+            )
+            assert (
+                call("replay", "--input", str(file), label=f"replay-{rate}")["frames"]
+                == "2"
+            )
+        (captures / "bad.isds").write_bytes(data[:-2])
+        results = app.recordings()
+        assert (
+            len(results) == 6 and results[-1]["error"] == "UNSUPPORTED_OR_INVALID_CLIP"
+        )
+        assert sorted(
+            item["rates"][0] for item in results[:-1] if item["frames"] == 2
+        ) == [1000000, 4000000, 8000000, 16000000, 48000000]
+        evidence.report("diagnostics", results)
         for bad in (data[:-1], data[:100] + b"\xff" + data[101:], data + b"x"):
             try:
                 verify_simulator(bad)

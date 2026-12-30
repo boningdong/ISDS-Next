@@ -3,6 +3,7 @@
 import math
 import struct
 import zlib
+from functools import lru_cache
 
 HEADER = b"ISDSREC\n\x01\x00"
 
@@ -32,6 +33,22 @@ def generated():
     return bytes(data) + record(2, pack("Q", 4))
 
 
+@lru_cache(maxsize=5)
+def cycle(rate):
+    # Settle a discrete RC recurrence independently of the closed-form simulator.
+    samples = rate // 1_000_000
+    length = 400 * samples
+    decay = math.exp(-1 / (135 * samples))
+    value = 0.0
+    period = []
+    for i in range(length * 16):
+        high = 3.3 if i % length < 160 * samples else 0.0
+        if i >= length * 15:
+            period.append((high, value))
+        value = decay * value + (1 - decay) * high
+    return period
+
+
 def verify_simulator(data):
     def check(ok):
         if not ok:
@@ -41,16 +58,10 @@ def verify_simulator(data):
     offset = len(HEADER)
     number = first = session = None
     count = 0
-    # Discrete RC recurrence, independent of the simulator's closed-form sample function.
-    decay = math.exp(-1 / 135)
-    value = 0.0
-    period = []
-    for i in range(400 * 16):
-        high = 3.3 if i % 400 < 160 else 0.0
-        if i >= 400 * 15:
-            period.append((high, value))
-        value = decay * value + (1 - decay) * high
+    previous = None
+    rates = set()
     while offset < len(data):
+        check(len(data) - offset >= 9)
         kind, size = struct.unpack_from("<BI", data, offset)
         payload = data[offset + 5 : offset + 5 + size]
         check(
@@ -60,9 +71,15 @@ def verify_simulator(data):
         offset += size + 9
         if kind == 2:
             check(count and payload == pack("Q", count) and offset == len(data))
-            return {"frames": count, "last": str(number), "session": str(session)}
+            return {
+                "frames": count,
+                "last": str(number),
+                "session": str(session),
+                "rates": sorted(rates),
+            }
         check(kind == 1)
         fmt = "<BQQIIBIIBQBBBI"
+        check(size >= struct.calcsize(fmt))
         (
             origin,
             sid,
@@ -81,20 +98,28 @@ def verify_simulator(data):
         ) = struct.unpack_from(fmt, payload)
         check(
             (origin, rate, n, applied, hz, length, known, elapsed, gaps, channels)
-            == (0, 1000000, 16000, 1, 1000000, 16000, 1, 0, 0, 2)
+            == (0, rate, 16000, 1, rate, 16000, 1, 0, 0, 2)
+            and rate in (1000000, 4000000, 8000000, 16000000, 48000000)
         )
         if count:
-            check((sid, num, start, boundary) == (session, number + 1, first + n, 1))
+            check((sid, num) == (session, number + 1))
+            check((start, boundary) == ((first + n, 1) if previous == rate else (0, 2)))
+        else:
+            check(boundary == (0 if num == 1 else 2 if start == 0 else 1))
+        previous = rate
+        rates.add(rate)
+        period = cycle(rate)
         session, number, first = sid, num, start
         pos = struct.calcsize(fmt)
         for ch, name in enumerate((b"PWM input", b"RC output")):
             prefix = pack("BI", ch + 1, len(name)) + name + b"\0\0\1"
             check(payload.startswith(prefix, pos))
             pos += len(prefix)
+            check(pos + 8 * n <= size)
             samples = struct.unpack_from("<16000d", payload, pos)
             check(
                 all(
-                    abs(x - period[(start + i) % 400][ch]) < 1e-10
+                    abs(x - period[(start + i) % len(period)][ch]) < 1e-10
                     for i, x in enumerate(samples)
                 )
             )

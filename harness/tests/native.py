@@ -63,12 +63,39 @@ async def recovery(scope):
     await scope.wait("3.30 V")
     assert not (await c.call("diagnostics"))["recordings"]
     await scope.shot()
+
+    async def record():
+        await scope.pointer("record")
+        await scope.wait("· Recording")
+        await asyncio.sleep(0.35)
+        assert c.state["session"]["recording"]
+
+    async def finish():
+        await scope.pointer("record")
+        for _ in range(30):
+            await asyncio.sleep(0.1)
+            if not (await c.call("snapshot"))["session"]["recording"]:
+                return (await c.call("diagnostics"))["recordings"]
+        raise AssertionError("Recording did not finish")
+
+    await record()
+    prior = await finish()
+    assert len(prior) == 1 and prior[0]["frames"] >= 2
+    await record()
     await c.call("recover", action="finalization")
-    await scope.wait("Shutdown failed")
+    await scope.wait("Shutdown failed: choose a new recording path")
+    assert (await c.call("diagnostics"))["recordings"] == prior
     await scope.shot()
     await c.call("restart")
     await scope.pointer("Simulator")
     await scope.wait("3.30 V")
+    await record()
+    after = await finish()
+    assert (
+        len(after) == 2
+        and prior[0] in after
+        and all(item["frames"] >= 2 for item in after)
+    )
 
 
 async def load():

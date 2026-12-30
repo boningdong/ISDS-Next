@@ -71,11 +71,20 @@ pub fn start(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 "finalization" if recovery => {
-                    if let Ok(mut desktop) = window.state::<State>().lock() {
-                        desktop.library.failure = Some(isds_instrument::failure::Failure::new(
-                            "recording_incomplete",
-                            "fixture finalization error",
-                        ));
+                    if let Ok(desktop) = window.state::<State>().lock()
+                        && let Some((capture, _)) = &desktop.library.active
+                        && let Some(name) = std::path::Path::new(&capture.path).file_name()
+                    {
+                        println!("{}", name.to_string_lossy());
+                    }
+                }
+                "verify_failure" if recovery => {
+                    if let Ok(desktop) = window.state::<State>().lock()
+                        && !desktop.library.recording()
+                        && desktop.shutdown_error.as_deref()
+                            == Some("Shutdown failed: choose a new recording path")
+                    {
+                        println!("publication failed");
                     }
                 }
                 _ => break,
