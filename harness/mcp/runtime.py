@@ -128,6 +128,9 @@ class Runtime:
                 result={k: v for k, v in result.items() if k != "png"},
             ),
         )
+        if "dragUncertain" in result:
+            # The input may already have taken effect. Keep its trace before refusal.
+            raise Rejected("DRAG_UNCERTAIN")
         return {**self.status(), **result}
 
     def close(self):

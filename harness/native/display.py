@@ -4,6 +4,7 @@ import os
 import time
 from .modal import answer
 from ..container.preflight import require
+from .drag import drag
 
 
 def point(node, x, y, scale):
@@ -99,46 +100,40 @@ class Display:
                 )
                 fake_input(con, x.MotionNotify, x=geo.x + px, y=geo.y + py)
                 con.sync()
+                return px, py
 
             a, b = args.get("x", 0.5), args.get("y", 0.5)
-            move(a, b)
+            start = move(a, b)
             require(self.root.query_pointer().child == win, "Covered target")
             if args["action"] != "hover":
                 button = {"up": 4, "down": 5}.get(args["action"], 1)
-                fake_input(con, x.ButtonPress, button)
-                try:
-                    if args["action"] in ("drag", "resize_drag"):
-                        for i in range(1, 11):
-                            move(
-                                a + (args["toX"] - a) * i / 10,
-                                b + (args["toY"] - b) * i / 10,
-                            )
-                            time.sleep(0.015)
-                            if args["action"] == "resize_drag" and i == 5:
-                                time.sleep(0.1)
-                                mid = observe()["ui"]
-                                require(
-                                    any(
-                                        n["node"] == node["node"] and n["captured"]
-                                        for n in mid["nodes"]
-                                    ),
-                                    "Drag never captured",
-                                )
-                                details["heldDelta"] = mid.get("delta")
-                                win.configure(width=1400, height=880)
-                                con.sync()
-                                time.sleep(0.2)
-                                geo = self.check(win)
-                                after = observe()["ui"]
-                                require(
-                                    after["document"] == ui["document"]
-                                    and (after["width"], after["height"]) == (1400, 880)
-                                    and not any(n["captured"] for n in after["nodes"]),
-                                    "Resize did not cancel drag",
-                                )
-                finally:
+
+                def release():
                     fake_input(con, x.ButtonRelease, button)
                     con.sync()
+
+                def resize():
+                    nonlocal geo
+                    win.configure(width=1400, height=880)
+                    con.sync()
+                    time.sleep(0.2)
+                    geo = self.check(win)
+
+                if args["action"] in ("drag", "resize_drag"):
+                    details = drag(
+                        ui,
+                        node,
+                        args,
+                        move,
+                        lambda: fake_input(con, x.ButtonPress, button),
+                        release,
+                        resize,
+                        observe,
+                    )
+                    details["drag"].update(origin=[geo.x, geo.y], start=start)
+                    return details
+                fake_input(con, x.ButtonPress, button)
+                release()
         con.sync()
         return details
 

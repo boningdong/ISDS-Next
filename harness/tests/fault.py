@@ -21,10 +21,11 @@ def rejects(fn, *args):
 
 
 def test():
-    from .cursor import controls
+    from . import cursor, drag
     from .pipe import interruptions
 
-    controls()
+    cursor.controls()
+    drag.controls()
     interruptions(False)
     quota()
     negative()

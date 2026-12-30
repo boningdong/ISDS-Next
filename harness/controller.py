@@ -45,7 +45,7 @@ class Controller:
             "epoch": self.epoch,
             "snapshot": self.token,
             "ui": {
-                **state["ui"],
+                **{k: v for k, v in state["ui"].items() if k != "pointerTrace"},
                 "nodes": [dict(node, ref=key) for key, node in self.refs.items()],
             },
         }
@@ -132,6 +132,8 @@ class Controller:
         self.snapshot = None
         self.inputs += 1
         details = self.app.execute(name, args, state, node)
+        if "dragUncertain" in details:
+            return {**details, "inputs": self.inputs}
         if details.get("failed"):
             self.active = False
             return details

@@ -13,15 +13,34 @@
     if (!ids.nodes.has(el)) ids.nodes.set(el, ++ids.next);
     return ids.nodes.get(el);
   }
+  const selector = "input,button,select,canvas,summary,[role=slider],output";
   if (!ids.listening) {
     ids.listening = true;
-    document.addEventListener(
-      "gotpointercapture",
-      (event) => {
-        ids.pointer = event.pointerId;
-      },
-      true,
-    );
+    ids.sequence = 0;
+    ids.events = [];
+    function record(e) {
+      const el = e.target instanceof Element ? e.target.closest(selector) : null;
+      if (e.type === "gotpointercapture") ids.pointer = e.pointerId;
+      const rect = el?.getBoundingClientRect();
+      ids.events.push({
+        seq: ++ids.sequence,
+        time: e.timeStamp,
+        type: e.type,
+        target: el && identity(el),
+        pointer: e.pointerId,
+        buttons: e.buttons,
+        client: [e.clientX, e.clientY],
+        local: rect && [e.clientX - rect.left, e.clientY - rect.top],
+        captured: el?.hasPointerCapture(e.pointerId) ?? false,
+      });
+      if (ids.events.length > 32) ids.events.shift();
+    }
+    for (const type of [
+      "pointerdown", "gotpointercapture", "pointermove", "pointerup",
+      "lostpointercapture", "pointercancel",
+    ]) window.addEventListener(type, record, { capture: true, passive: true });
+    window.addEventListener("resize", record);
+    window.addEventListener("blur", record);
   }
   const modal = document.querySelector("dialog[open]");
   const scope = modal ?? document;
@@ -33,7 +52,6 @@
       point[0] / devicePixelRatio,
       point[1] / devicePixelRatio,
     );
-  const selector = "input,button,select,canvas,summary,[role=slider],output";
   for (const el of scope.querySelectorAll(selector)) {
     const { x, y, width, height } = el.getBoundingClientRect();
     if (!width || !height || getComputedStyle(el).visibility !== "visible")
@@ -77,6 +95,7 @@
   window.__TAURI_INTERNALS__.invoke("observation", {
     snapshot: {
       document: ids.document,
+      pointerTrace: ids.events,
       view,
       nodes,
       text: document.body.innerText.slice(0, 8192),
