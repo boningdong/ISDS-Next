@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import time
 from .client import sdk, smoke
 from .protocol import raw
 from .scope import Scope
@@ -101,33 +100,6 @@ async def recovery(scope):
     )
 
 
-async def load():
-    for trial in range(2):
-        for stalled in (False, True):
-            async with sdk() as c:
-                scope = Scope(c)
-                await scope.simulator()
-                await c.call("resize", width=1440, height=900)
-                await scope.progress()
-                start = time.monotonic()
-                stats = []
-                while time.monotonic() - start < 30:
-                    t = time.monotonic()
-                    result = await c.call("diagnostics")
-                    stats.append(
-                        [time.monotonic() - t, result["rssBytes"], result["cpuSeconds"]]
-                    )
-                    await asyncio.sleep(5 if stalled else 0.25)
-                assert max(row[0] for row in stats) < 10
-                await scope.shot()
-                t = time.monotonic()
-                await c.call("stop")
-                assert time.monotonic() - t < 30
-                print(
-                    trial, stalled, "latency, RSS, CPU (app only)", stats[0], stats[-1]
-                )
-
-
 async def scenario(suite):
     if suite == "mcp":
         await smoke(True)
@@ -136,7 +108,9 @@ async def scenario(suite):
     if suite == "lifecycle":
         return await lifecycle()
     if suite == "limits":
-        return await load()
+        from .load import load
+
+        return await asyncio.to_thread(load, True)
     async with sdk(recovery=suite in ("recovery", "identity")) as client:
         scope = Scope(client)
         if suite == "visual":

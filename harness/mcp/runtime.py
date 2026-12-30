@@ -3,6 +3,8 @@
 import base64
 import struct
 import time
+import resource
+import sys
 import zlib
 from ..controller import Rejected
 from ..evidence import Evidence
@@ -38,6 +40,7 @@ class Runtime:
         self.generation = 0
         self.stage = "idle"
         self.failure = None
+        self.transport_stats = {}
         self.source = "linux-native" if factory is Connection else "protocol-fixture"
 
     def status(self):
@@ -101,6 +104,13 @@ class Runtime:
         if name in ("start", "restart"):
             self.stage = "starting"
         result = self.connection.call("start" if name == "restart" else name, args)
+        if name == "diagnostics":
+            usage = resource.getrusage(resource.RUSAGE_SELF)
+            result.update(
+                serverPeakBytes=usage.ru_maxrss
+                * (1 if sys.platform == "darwin" else 1024),
+                serverCpuSeconds=usage.ru_utime + usage.ru_stime,
+            )
         self.save_image(result)
         if result.get("failed"):
             self.stage = "failed"
@@ -140,7 +150,11 @@ class Runtime:
             self.connection = None
             try:
                 self.evidence.finish(
-                    {**self.status(), **{k: v for k, v in result.items() if k != "png"}}
+                    {
+                        **self.status(),
+                        "transport": self.transport_stats,
+                        **{k: v for k, v in result.items() if k != "png"},
+                    }
                 )
             except Exception:
                 self.stage = "failed"

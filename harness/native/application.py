@@ -209,7 +209,8 @@ class Application:
             self.process is not None and self.process.poll() is None,
             "Desktop exited before normal shutdown",
         )
-        state = self.observe()["session"]
+        last = self.observe()
+        state = last["session"]
         image = self.display.close(
             self.window, self.process, state["owner"] or state["recording"]
         )
@@ -228,4 +229,9 @@ class Application:
                     os.fstat(stream.fileno()).st_ino == lock.lstat().st_ino,
                     "Lock changed",
                 )
-        return {"exit": 0, "retired": True, **({"png": png(image)} if image else {})}
+        return {
+            "exit": 0,
+            "retired": True,
+            "lastText": last["ui"]["text"],
+            **({"png": png(image)} if image else {}),
+        }

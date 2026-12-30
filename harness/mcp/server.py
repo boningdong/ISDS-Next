@@ -40,6 +40,15 @@ class Server:
         self.cancelled = False
         self.failed = False
         self.lock = asyncio.Lock()
+        self.writers = 0
+        self.stats = runtime.transport_stats
+        self.stats.update(
+            writerHighWater=0,
+            mutationHighWater=0,
+            busy=0,
+            blockedWrites=0,
+            writerSeconds=0.0,
+        )
 
     async def reply(self, request, result=None, error=None):
         packet = dict(jsonrpc="2.0", id=request)
@@ -50,18 +59,32 @@ class Server:
         data = memoryview(json.dumps(packet).encode() + b"\n")
         if len(data) > 16 << 20:
             raise ValueError("Oversized output")
-        async with self.lock:
-            try:
+        self.writers += 1
+        start = None
+        self.stats["writerHighWater"] = max(self.writers, self.stats["writerHighWater"])
+        try:
+            async with self.lock:
+                if self.failed:
+                    return
+                start = asyncio.get_running_loop().time()
                 async with asyncio.timeout(5):
                     while data:
                         try:
                             data = data[os.write(1, data) :]
                         except BlockingIOError:
+                            self.stats["blockedWrites"] += 1
                             await asyncio.sleep(0.01)
-            except (OSError, TimeoutError):
-                self.failed = True
-                self.runtime.failure = "OUTPUT_FAILED"
-                self.transport.close()
+        except (OSError, TimeoutError):
+            self.failed = True
+            self.runtime.failure = "OUTPUT_FAILED"
+            self.transport.close()
+        finally:
+            self.writers -= 1
+            if start is not None:
+                self.stats["writerSeconds"] = max(
+                    self.stats["writerSeconds"],
+                    asyncio.get_running_loop().time() - start,
+                )
 
     def rejected(self, code):
         return tool_result(
@@ -169,9 +192,11 @@ class Server:
         if name == "desktop_status":
             return await self.reply(id, tool_result(self.runtime.status()))
         if self.work and not self.work.done():
+            self.stats["busy"] += 1
             return await self.reply(id, self.rejected("BUSY"))
         self.cancelled = False
         self.request = id
+        self.stats["mutationHighWater"] = 1
         self.work = asyncio.create_task(self.call(id, name[8:], args))
 
     async def serve(self):

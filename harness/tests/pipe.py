@@ -74,8 +74,14 @@ class Pipe:
 
 
 @contextmanager
-def connected(native, delay=False):
-    cmd = launch(native)
+def connected(native, delay=False, simulator=False):
+    import sys
+
+    cmd = (
+        [sys.executable, "-B", "-m", "harness.tests.simulator"]
+        if simulator and not native
+        else launch(native)
+    )
     if delay and not native:
         cmd.append("--delay")
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
