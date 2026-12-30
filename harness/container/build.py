@@ -107,6 +107,7 @@ def image_record(image, source):
         or config.get("Volumes")
         or config["Labels"].get(OWNER_KEY) != owner()
         or config["Labels"].get("isds.snapshot") != source["archive"]
+        or config["Labels"].get("isds.commit") != source["head"]
     ):
         raise RuntimeError("Incompatible image or source")
     return dict(
@@ -119,24 +120,29 @@ def image_record(image, source):
     )
 
 
-def verified():
-    record = output() / "current.json"
+def read_record(record):
     if not record.is_file() or record.is_symlink() or record.stat().st_nlink != 1:
-        raise RuntimeError("Missing trusted build record; run build")
-    saved = json.loads(record.read_bytes())
+        raise RuntimeError("Missing trusted build record; check for a shared image")
+    return json.loads(record.read_bytes())
+
+
+def verified():
+    saved = read_record(output() / "current.json")
     _, source = snapshot()
     if saved.get("source") != source or image_record(saved["image"], source) != saved:
-        raise RuntimeError("Stale build; run build")
+        raise RuntimeError("Stale build; check for a matching image before rebuilding")
     return saved
 
 
 def build():
-    evidence = Evidence("build")
     current = output() / "current.json"
     if current.is_symlink() or (current.exists() and current.stat().st_nlink != 1):
         raise ValueError("Unsafe build pointer")
-    current.unlink(missing_ok=True)
     context, source = snapshot()
+    if current.exists() and read_record(current).get("source") == source:
+        print("Reusing", verified()["image"])
+        return
+    evidence = Evidence("build")
     iid = evidence.path / "image"
     print("Building", evidence.run, source["archive"], flush=True)
     subprocess.run(
@@ -147,6 +153,8 @@ def build():
             str(iid),
             "--label",
             "isds.snapshot=" + source["archive"],
+            "--label",
+            "isds.commit=" + source["head"],
             "--label",
             "isds.build=" + evidence.run,
             *owner_label(),
@@ -163,6 +171,5 @@ def build():
     # Publish a separate inode; retained evidence remains immutable.
     staging = evidence.path / "current"
     staging.write_bytes((evidence.path / "build.json").read_bytes())
-    os.link(staging, current)
-    staging.unlink()
+    os.replace(staging, current)
     print(record["image"])

@@ -82,7 +82,12 @@ class Server:
             response = self.rejected(str(exc))
         except Exception as exc:
             print(type(exc).__name__, str(exc)[:512], file=sys.stderr)
-            self.runtime.failure = "TOOL_FAILED"
+            if self.runtime.failure != "CLEANUP_FAILED":
+                self.runtime.failure = (
+                    "PREREQUISITE_FAILED"
+                    if self.runtime.stage == "preflight"
+                    else "TOOL_FAILED"
+                )
             try:
                 await asyncio.to_thread(self.runtime.close)
             except Exception:

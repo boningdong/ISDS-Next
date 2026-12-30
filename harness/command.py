@@ -66,6 +66,11 @@ def main(args):
         from .container.build import build
 
         build()
+    elif args == ["test", "image"]:
+        from .container.build import verified
+
+        result = verified()
+        print(result["image"], result["source"]["head"], result["architecture"])
     elif args == ["test", "preflight"]:
         from .container.connection import Connection
         from .evidence import Evidence
@@ -74,10 +79,15 @@ def main(args):
         connection = Connection(evidence, False)
         print(evidence.path)
         try:
-            connection.open(probe_only=True)
-        finally:
-            connection.close()
-        evidence.finish("ready")
+            try:
+                connection.open(probe_only=True)
+            finally:
+                connection.close()
+        except Exception as exc:
+            evidence.finish({"stage": "failed", "reason": str(exc)[:1024]})
+            raise
+        else:
+            evidence.finish("ready")
     elif args == ["test", "provenance"]:
         import unittest
 
@@ -86,7 +96,7 @@ def main(args):
         )
     else:
         raise SystemExit(
-            "usage: docker-harness.sh build | mcp [--recovery] | test {all,preflight,"
+            "usage: docker-harness.sh build | mcp [--recovery] | test {all,image,preflight,"
             + ",".join((*PORTABLE, *NATIVE))
             + "} | test hardware --dry-run"
         )

@@ -1,7 +1,32 @@
 # Desktop test harness
 
-Run `sh harness/container/docker-harness.sh test provenance` with Python 3.11+ and `sh harness/container/docker-harness.sh build` with a local Linux Docker Engine and BuildKit.
+Use Python 3.11+, a local Linux Docker Engine and BuildKit.
 Use a trusted clean committed checkout and default Docker profiles.
+The harness is for offline testing only.
+It never requires an instrument, host display, host profile, Docker socket inside a container, client registration or published port.
+Do not run the normal desktop binary to test the harness: it can start physical acquisition.
+
+## Check and reuse the standard image
+
+Keep one standard project image for development, UI and functional verification across tickets, branches and roles.
+Before building, check the designated Docker context and shared build record with the person coordinating the work.
+Use the same context, immutable image ID, owner label and matching `current.json` record across roles.
+Each role can use a separate private output directory by copying only the trusted record as a new regular `current.json` file into that directory.
+Do not edit its contents to force a match.
+
+```sh
+sh harness/container/docker-harness.sh test provenance
+sh harness/container/docker-harness.sh test image
+```
+
+`test image` verifies clean HEAD, the exact commit, file hashes, image identity and labels without launching or building.
+If verification passes, go straight to preflight.
+If the record is missing, first check for a matching build in the shared inventory.
+Resolve Docker connection, ownership or record errors before deciding to rebuild.
+Only after confirming no compatible build exists, use `sh harness/container/docker-harness.sh build` in a private output directory with a single builder.
+Never use an older image to verify different source, even when only documentation changed.
+The launcher reuses a matching recorded image and publishes a new build record only after image verification.
+Keep the existing default until the replacement passes its required checks.
 The build downloads digest-pinned Linux base images, Debian dependencies and locked npm and Cargo inputs, then compiles without network.
 System package versions are recorded; Debian repositories can change between builds.
 The build retains Docker layers and a private `.harness-runs/` record keyed by source and image identity.
@@ -9,11 +34,13 @@ Set `ISDS_HARNESS_OUTPUT` to a fresh absolute canonical private path to keep all
 Optionally set `ISDS_HARNESS_OWNER` to a lowercase task slug before building and use the same value when running.
 The launcher checks the `agent-workflow.owner` label on images and containers.
 The offline Debian package requires Zenity for native exit confirmation even on systems with a portal.
-Rebuild after any commit.
 
-The harness is for offline testing only.
-It never requires an instrument, host display, host profile, Docker socket inside a container, client registration or published port.
-Do not run the normal desktop binary to test the harness: it can start physical acquisition.
+Each run starts a clean container with its own display, profile, generated files and evidence.
+Treat special builds, superseded images and leftover containers as temporary.
+At ticket close, or once at the end of a batch when all consumers finish, identify the retained default separately and list extras by purpose, short ID and estimated space where available.
+Shared layers can reduce actual savings.
+Ask which extras to remove and wait for explicit approval before deleting any leftovers.
+Keep active, shared, unrelated or uncertain resources and retain their records if cleanup is deferred.
 
 Run `sh harness/container/docker-harness.sh test preflight` to check the private display, Zenity, accessibility, package and sandbox.
 Read `preflight.json` for the individual results.

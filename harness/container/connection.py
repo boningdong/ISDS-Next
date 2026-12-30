@@ -10,6 +10,11 @@ from ..controller import Rejected
 from .build import OWNER_KEY, owner as configured_owner, owner_label, run, verified
 from .preflight import ready, require
 
+# The AT-SPI service activated by D-Bus inherits the container's stdout.
+REGISTRY_BANNER = (
+    b"SpiRegistry daemon is running with well-known name - org.a11y.atspi.Registry"
+)
+
 
 def inspect_policy(info, image, owner):
     config, host = info["Config"], info["HostConfig"]
@@ -46,10 +51,19 @@ class Connection:
         self.recovery = recovery
         self.cid = self.pipe = None
         self.buffer = bytearray()
+        self.denied = False
+        self.banner = False
 
     def read(self, seconds):
         end = time.monotonic() + seconds
-        while b"\n" not in self.buffer:
+        while True:
+            if b"\n" in self.buffer:
+                line, _, self.buffer = self.buffer.partition(b"\n")
+                if line == REGISTRY_BANNER and not self.banner:
+                    self.banner = True
+                    self.evidence.save("accessibility.log", line)
+                    continue
+                return json.loads(line)
             if not select.select(
                 [self.pipe.stdout], [], [], max(0, end - time.monotonic())
             )[0]:
@@ -60,8 +74,6 @@ class Connection:
                 "Lost or oversized response",
             )
             self.buffer.extend(data)
-        line, _, self.buffer = self.buffer.partition(b"\n")
-        return json.loads(line)
 
     def open(self, probe_only=False):
         build = verified()
@@ -99,6 +111,9 @@ class Connection:
                 "id": cid,
                 "image": image,
                 "owner": owner,
+                "created": info["Created"],
+                "labels": info["Config"]["Labels"],
+                "context": os.environ.get("DOCKER_CONTEXT", "current"),
                 "security": info["HostConfig"]["SecurityOpt"],
             },
         )
@@ -111,6 +126,7 @@ class Connection:
         report = self.read(45)
         self.evidence.report("preflight", report)
         if not ready(report["checks"]):
+            self.denied = True
             raise RuntimeError("Prerequisites failed: " + str(report["checks"]))
         if not probe_only:
             self.pipe.stdin.write(b"recovery\n" if self.recovery else b"normal\n")
@@ -141,14 +157,26 @@ class Connection:
         try:
             if self.pipe:
                 self.pipe.stdin.close()
-                require(self.pipe.wait(timeout=15) == 0, "Unclean controller exit")
+                # Stop forwarding any unread output after a framing error.
+                self.pipe.stdout.close()
+                require(
+                    self.pipe.wait(timeout=15) == (2 if self.denied else 0),
+                    "Unclean controller exit",
+                )
         finally:
             info = self.inspect()
             forced = info["State"]["Running"]
             run("docker", "rm", *(["-f"] if forced else []), self.cid, timeout=6)
             self.evidence.report(
                 "cleanup",
-                dict(container=self.cid, forced=forced, exit=info["State"]["ExitCode"]),
+                dict(
+                    container=self.cid,
+                    forced=forced,
+                    exit=info["State"]["ExitCode"],
+                    started=info["State"]["StartedAt"],
+                    finished=info["State"]["FinishedAt"],
+                    removed=time.time(),
+                ),
             )
             self.cid = None
             require(not forced, "Forced disposable container cleanup")

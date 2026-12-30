@@ -4,6 +4,45 @@ from ..container.build import allowed, image_record
 
 
 class Inputs(unittest.TestCase):
+    def test_verified_build_reuses_exact_commit_and_refuses_drift(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from ..container.build import build, verified
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = {"head": "first", "archive": "identical"}
+            saved = {"image": "sha256:" + "2" * 64, "source": source}
+            (root / "current.json").write_text(json.dumps(saved))
+            with (
+                patch("harness.container.build.output", return_value=root),
+                patch(
+                    "harness.container.build.snapshot", return_value=(b"", source)
+                ) as snap,
+                patch("harness.container.build.image_record", return_value=saved),
+                patch("harness.container.build.subprocess.run") as invocation,
+            ):
+                build()
+                invocation.assert_not_called()
+                snap.return_value = (b"", dict(source, head="second"))
+                with self.assertRaisesRegex(RuntimeError, "Stale build"):
+                    verified()
+
+    def test_accessibility_startup_does_not_replace_the_probe(self):
+        from unittest.mock import Mock
+        from ..container.connection import Connection
+        import json
+
+        connection = Connection(Mock(), False)
+        banner = b"SpiRegistry daemon is running with well-known name - org.a11y.atspi.Registry\n"
+        connection.buffer.extend(banner + b'{"checks":{"webkit":"denied"}}\n')
+        self.assertEqual(connection.read(1)["checks"]["webkit"], "denied")
+        connection.evidence.save.assert_called_once()
+        connection.buffer.extend(b"alien diagnostic\n")
+        with self.assertRaises(json.JSONDecodeError):
+            connection.read(1)
+
     def test_owner_is_data(self):
         from ..container.build import owner_label
 
