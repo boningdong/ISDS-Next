@@ -9,6 +9,10 @@ workspace = true
 
 [features]
 offline-test = ["isds-instrument/record-metrics"]
+desktop-harness = ["offline-test", "dep:webkit2gtk"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "2", features = ["v2_26"], optional = true }
 
 [dependencies]
 isds-instrument = { path = "../../instrument" }

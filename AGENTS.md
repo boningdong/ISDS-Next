@@ -22,6 +22,10 @@ Update or remove obsolete guidance in the same change.
 
 ## Working agreement
 
+Use the [Docker desktop harness](harness/README.md) for development and UI or functional verification when its prerequisites pass.
+Check for the standard shared image before building, reuse it only for the verified commit and run each check in a clean container.
+At ticket or batch close, list leftover temporary images and containers and ask for explicit approval before removing them.
+
 - Clarify open questions that affect expected behavior before implementing a change.
 - Keep mechanical formatting and broad renames separate from behavior changes.
 - Report the outcome, checks performed and any behavior that remains unverified.

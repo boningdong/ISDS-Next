@@ -126,7 +126,19 @@ pub mod commands {
             .lock()
             .map_err(|_| Failure::new("worker", "Instrument stopped"))?
             .check(generation)?;
-        #[cfg(feature = "offline-test")]
+        #[cfg(feature = "desktop-harness")]
+        let path = {
+            live::authorize(Source::Simulator)?;
+            let home = std::env::home_dir().ok_or(isds_session::Error::UnsafePath)?;
+            let choice = std::fs::read_to_string(home.join("picker")).unwrap_or_default();
+            let _ = std::fs::remove_file(home.join("picker"));
+            match choice.as_str() {
+                "fixture" => Some(home.join("fixture.isds")),
+                "invalid" => Some(home.join("invalid.isds")),
+                _ => None,
+            }
+        };
+        #[cfg(all(feature = "offline-test", not(feature = "desktop-harness")))]
         let path = std::env::home_dir().map(|p| p.join("fixture.isds"));
         #[cfg(not(feature = "offline-test"))]
         let path = rfd::AsyncFileDialog::new()
