@@ -79,7 +79,7 @@ For reproducible private Linux runs and interactive testing MCP, see the [deskto
 The dedicated `desktop-harness` feature includes `offline-test` and retains preferences only within a disposable guest profile.
 Only the trusted device-disabled Docker harness uses WebKitGTK defaults with sandbox status reported as a diagnostic.
 Production, physical qualification and its rehearsal retain their separate security requirements.
-It is excluded from ordinary packages.
+Ordinary packages exclude the harness.
 
 Run `npm run lint`, `npm test` and `npm run build` from `gui/`.
 Run `cargo fmt --all --check`, `cargo clippy --offline --locked --workspace --all-targets -- -D warnings` and `cargo test --offline --locked --workspace -- --test-threads=1` at the workspace root.

@@ -4,6 +4,56 @@ from ..container.build import allowed, image_record
 
 
 class Inputs(unittest.TestCase):
+    def test_debian_dependencies_come_from_desktop_config(self):
+        import json
+        import shlex
+        from ..evidence import ROOT
+
+        config = json.loads((ROOT / "gui/src-tauri/tauri.conf.json").read_text())
+        depends = config["bundle"]["linux"]["deb"]["depends"]
+        self.assertIn("libusb-1.0-0", depends)
+        self.assertIn("zenity", depends)
+
+        dockerfile = (ROOT / "harness/container/Dockerfile").read_text()
+        (command,) = (
+            line
+            for line in dockerfile.replace("\\\n", " ").splitlines()
+            if "npm run tauri -- build" in line
+        )
+        args = shlex.split(command)
+        self.assertIn("desktop-harness", args)
+        self.assertIn("deb", args)
+        for arg in args:
+            self.assertNotIn(arg.split("=")[0], ("-c", "--config"))
+
+    def test_debian_proof_requires_mandatory_zenity(self):
+        import shlex
+        import subprocess
+        from ..evidence import ROOT
+
+        dockerfile = (ROOT / "harness/container/Dockerfile").read_text()
+        (line,) = (
+            line
+            for line in dockerfile.splitlines()
+            if "grep " in line and "/proof/depends" in line
+        )
+        grep, flags, pattern, path = shlex.split(line.split(";")[0])
+        self.assertEqual((grep, flags, path), ("grep", "-Eq", "/proof/depends"))
+        for entry, status in (
+            ("zenity", 0),
+            ("zenity (>= 3.0)", 0),
+            ("zenity-common", 1),
+            ("zenity | other", 1),
+            ("other | zenity", 1),
+            ("other", 1),
+        ):
+            result = subprocess.run(
+                ["grep", "-Eq", pattern],
+                input=f"libusb-1.0-0, {entry}, libgtk-3-0\n",
+                text=True,
+            )
+            self.assertEqual(result.returncode, status, entry)
+
     def test_adjacent_startup_reports(self):
         import os
         from types import SimpleNamespace

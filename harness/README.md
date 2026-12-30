@@ -33,7 +33,8 @@ The build retains Docker layers and a private `.harness-runs/` record keyed by s
 Set `ISDS_HARNESS_OUTPUT` to a fresh absolute canonical private path to keep all host evidence elsewhere.
 Optionally set `ISDS_HARNESS_OWNER` to a lowercase task slug before building and use the same value when running.
 The launcher checks the `agent-workflow.owner` label on images and containers.
-The offline Debian package requires Zenity for native exit confirmation even on systems with a portal.
+The harness inherits the [desktop Debian dependencies](../gui/README.md#build) from `gui/src-tauri/tauri.conf.json`.
+The build checks that the generated package requires Zenity for native exit confirmation even on systems with a portal.
 
 Each run starts a clean container with its own display, profile, generated files and evidence.
 Treat special builds, superseded images and leftover containers as temporary.
