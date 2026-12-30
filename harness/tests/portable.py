@@ -33,13 +33,15 @@ def prepare(home):
 
 
 def browser():
+    # Resolve version-manager shims before switching to the empty fixture home.
+    node = subprocess.check_output(["node", "-p", "process.execPath"], text=True).strip()
     evidence = Evidence("browser")
     print("browser", evidence.path, flush=True)
     with fixture() as path:
         env = prepare(Path(path))
         script = ROOT / "harness/tests/browser.mjs"
         subprocess.run(
-            ["node", str(script), str(evidence.path)],
+            [node, str(script), str(evidence.path)],
             cwd=ROOT / "gui",
             env=env,
             timeout=100,

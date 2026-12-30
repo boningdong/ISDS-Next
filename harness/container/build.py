@@ -79,6 +79,21 @@ def snapshot():
     return context, dict(head=head, tree=tree, archive=digest(context), files=hashes)
 
 
+OWNER_KEY = "agent-workflow.owner"
+
+
+def owner():
+    value = os.getenv("ISDS_HARNESS_OWNER")
+    if value is not None and not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", value):
+        raise ValueError("Invalid ISDS_HARNESS_OWNER")
+    return value
+
+
+def owner_label():
+    value = owner()
+    return ["--label", f"{OWNER_KEY}={value}"] if value else []
+
+
 def image_record(image, source):
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
         raise ValueError("Invalid image ID")
@@ -90,10 +105,18 @@ def image_record(image, source):
         or info["Architecture"] not in ("arm64", "amd64")
         or config["User"] != "10001:10001"
         or config.get("Volumes")
+        or config["Labels"].get(OWNER_KEY) != owner()
         or config["Labels"].get("isds.snapshot") != source["archive"]
     ):
         raise RuntimeError("Incompatible image or source")
-    return dict(source=source, image=image, architecture=info["Architecture"])
+    return dict(
+        source=source,
+        image=image,
+        architecture=info["Architecture"],
+        created=info["Created"],
+        owner=owner(),
+        build=config["Labels"]["isds.build"],
+    )
 
 
 def verified():
@@ -126,6 +149,7 @@ def build():
             "isds.snapshot=" + source["archive"],
             "--label",
             "isds.build=" + evidence.run,
+            *owner_label(),
             "-f",
             "harness/container/Dockerfile",
             "-",

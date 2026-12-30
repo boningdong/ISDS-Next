@@ -27,7 +27,7 @@ async def sdk(native=True, recovery=False):
     cmd, *args = launch(native, recovery)
     env = {
         k: os.environ[k]
-        for k in ("PATH", "ISDS_HARNESS_OUTPUT", "DOCKER_CONTEXT")
+        for k in ("PATH", "ISDS_HARNESS_OUTPUT", "ISDS_HARNESS_OWNER", "DOCKER_CONTEXT")
         if k in os.environ
     }
     server = StdioServerParameters(command=cmd, args=args, cwd=str(ROOT), env=env)

@@ -8,6 +8,7 @@ from .visual import negative
 from ..evidence import Evidence
 from ..mcp.runtime import Runtime, image_bytes
 from ..container.connection import inspect_policy
+from ..container.build import OWNER_KEY, owner
 
 
 def rejects(fn, *args):
@@ -32,7 +33,7 @@ def test():
     info = dict(
         Image="image",
         Mounts=[],
-        Config=dict(User="10001:10001", Labels={"isds.run": "run"}),
+        Config=dict(User="10001:10001", Labels={"isds.run": "run", OWNER_KEY: owner()}),
         HostConfig=dict(
             NetworkMode="none",
             Privileged=False,

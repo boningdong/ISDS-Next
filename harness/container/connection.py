@@ -7,7 +7,7 @@ import select
 import subprocess
 import time
 from ..controller import Rejected
-from .build import run, verified
+from .build import OWNER_KEY, owner as configured_owner, owner_label, run, verified
 from .preflight import ready, require
 
 
@@ -16,6 +16,7 @@ def inspect_policy(info, image, owner):
     require(
         info["Image"] == image
         and config["Labels"]["isds.run"] == owner
+        and config["Labels"].get(OWNER_KEY) == configured_owner()
         and config["User"] == "10001:10001"
         and not info["Mounts"]
         and host["NetworkMode"] == "none"
@@ -80,6 +81,7 @@ class Connection:
                 "--security-opt=no-new-privileges",
                 "--label",
                 "isds.run=" + owner,
+                *owner_label(),
                 "--name",
                 "isds-test-" + owner,
                 image,

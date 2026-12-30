@@ -4,6 +4,17 @@ from ..container.build import allowed, image_record
 
 
 class Inputs(unittest.TestCase):
+    def test_owner_is_data(self):
+        from ..container.build import owner_label
+
+        with patch.dict("os.environ", ISDS_HARNESS_OWNER="desktop-harness"):
+            self.assertEqual(
+                owner_label(), ["--label", "agent-workflow.owner=desktop-harness"]
+            )
+        with patch.dict("os.environ", ISDS_HARNESS_OWNER="--network=host"):
+            with self.assertRaises(ValueError):
+                owner_label()
+
     def test_pixels(self):
         from ..native.display import point
 

@@ -6,6 +6,9 @@ The build downloads digest-pinned Linux base images, Debian dependencies and loc
 System package versions are recorded; Debian repositories can change between builds.
 The build retains Docker layers and a private `.harness-runs/` record keyed by source and image identity.
 Set `ISDS_HARNESS_OUTPUT` to a fresh absolute canonical private path to keep all host evidence elsewhere.
+Optionally set `ISDS_HARNESS_OWNER` to a lowercase task slug before building and use the same value when running.
+The launcher checks the `agent-workflow.owner` label on images and containers.
+The offline Debian package requires Zenity for native exit confirmation even on systems with a portal.
 Rebuild after any commit.
 
 The harness is for offline testing only.
