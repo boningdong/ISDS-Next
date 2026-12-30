@@ -43,6 +43,18 @@ Drag the overview to pan, drag the nearest cursor with cursors enabled, or drag 
 Adjust dials vertically or use arrow, Home and End keys.
 Settings are stored per instrument style in local webview storage.
 Changing the sample rate uses shared control; scale, position, grids, visibility, triggers and hold are local.
+For a revision 08 ISDS205C, select 1 (default), 4, 8, 16 or 48 MSa/s under Acquisition.
+Both channels retain 16,384 samples with the same wide/DC request.
+Pending ends when a pull begins; Awaiting means a frame from that revision has yet to arrive.
+The shown request belongs to the displayed frame, including while paused or replaying a mixed-rate recording.
+Session details count IDs skipped between display reads, including during hold; recording reads independently and reports incomplete intervals.
+
+Physical time is nominal and continuity unknown even on a complete transfer.
+At higher rates samples may be lost; at 48 MSa/s gaps between blocks can distort triggers, cursor intervals, pulse measurements and FFT peaks.
+Block behavior and priming observed on a related 205X have not been established on the 205C.
+No automatic priming capture or lower-rate substitution occurs.
+Only the 1 MSa/s request has prior bench timing evidence; higher rates, clock accuracy and gap locations need physical validation.
+
 Reset also requests 1 MSa/s when supported and under operator control, except during playback or a pending rate change.
 The timebase readout uses the displayed frame, including during hold.
 Select the live footer rate (or focus it and press Enter or Space) to expand session and capture details.
@@ -83,6 +95,15 @@ Ordinary packages exclude the harness.
 
 Run `npm run lint`, `npm test` and `npm run build` from `gui/`.
 Run `cargo fmt --all --check`, `cargo clippy --offline --locked --workspace --all-targets -- -D warnings` and `cargo test --offline --locked --workspace -- --test-threads=1` at the workspace root.
+
+### Physical request tests without hardware
+
+Use a fresh, short, canonical private `HOME` named `isds-test-*` with an `isds-offline.fixture` marker and provisioned offline dependencies.
+Run `cargo test --offline --locked -p isds-desktop --lib physical_rate_packets -- --ignored --nocapture` in that home from the workspace root.
+The test creates a private shared session with a scripted transport and saves the desktop packets, actions and a synthetic recording under that home.
+From `gui/`, run `node tests/rates.mjs PACKET_HOME BUILT_FRONTEND NEW_OUTPUT` with a separate marked browser home, the packet home from the test, a fresh `npm run build` output and an unused private screenshot path.
+This requires provisioned Playwright and Chrome and runs headlessly with local assets only.
+The browser checks layout and submitted actions against the packets; it never opens a native window or a physical session.
 Use only isolated test programs for verification.
 Never point a device-capable executable at another home to bypass ownership.
 

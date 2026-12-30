@@ -747,7 +747,7 @@ The command uses the same lock and handshake and accepts the [standalone options
 ```
 
 Capture requests CH1 and CH2 at 1,000,000 Sa/s and retains 16,384 samples per channel.
-Other advertised rates are unavailable for capture.
+Standalone capture uses this preset; an attached command follows the shared session's selected rate.
 The wide input preset requests DC coupling, coarse gain `0x052e` and fine gain `0x006e` on both channels.
 Capture requires `0x006e` as the unique minimum level code on each input at the same descriptor level.
 The observed 205C descriptor corroborates this choice, inferred from the historical wide capture's conversion step.

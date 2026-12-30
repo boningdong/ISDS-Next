@@ -23,8 +23,10 @@
 }
 .transport input {
   flex: 1;
+  min-width: 0;
 }
 article:has(.transport) {
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 1fr auto auto;
 }
 .notice {
@@ -70,6 +72,13 @@ footer span + span {
 #info span + span::before {
   content: " · ";
   white-space: pre;
+}
+#info .gap-risk {
+  color: var(--ink);
+  font-weight: 700;
+}
+body[data-look="lab"] #pause:hover {
+  background: var(--active);
 }
 #info .progress {
   display: flex;

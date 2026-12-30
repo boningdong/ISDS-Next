@@ -271,8 +271,15 @@ export function plot(
         ctx.fillStyle = ink + "1a";
         ctx.fillRect(0, strip - 1, w, 1);
       }
-      if (h >= 320 || (left >= 58 && h >= 150))
-        text(meta ? unit(meta.total) : "—", left / 2, center);
+      if (h >= 320 || (left >= 58 && h >= 150)) {
+        const duration = meta ? unit(meta.total) : "—";
+        ctx.font = font;
+        if (meta?.unknown && ctx.measureText(duration).width > left - 8) {
+          const [value, suffix] = duration.split(" ");
+          text(value, left / 2, center - 7);
+          text(suffix, left / 2, center + 7);
+        } else text(duration, left / 2, center);
+      }
       ctx.save();
       ctx.lineJoin = "round";
       ctx.lineWidth = 1;
@@ -375,7 +382,7 @@ export function plot(
         W,
         span,
         font,
-        cyber || h < 320 || s.spectrum,
+        cyber || h < 320 || s.spectrum || !!meta?.unknown,
       ))
         text(label, x, bot + (h < 150 ? 10 : 17));
     if (!s.spectrum) {

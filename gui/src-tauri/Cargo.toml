@@ -29,6 +29,9 @@ rfd = "0.15"
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[dev-dependencies]
+isds-session = { path = "../../session", features = ["test-support"] }
+
 [[example]]
 name = "offline"
 required-features = ["offline-test"]

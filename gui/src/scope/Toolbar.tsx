@@ -155,6 +155,7 @@ export function Footer() {
   const facts = f && (
     <>
       <span>
+        {f.unknown && "Shown request: "}
         {rate(f.rate)} &nbsp; {f.length / 1000} kSa
       </span>
       {f.estimated ? (
@@ -170,6 +171,20 @@ export function Footer() {
           {f.continuity === "Breaks" ? "Known gap" : "Continuity unknown"}
         </span>
       )}
+      {f.unknown && f.rate >= 4_000_000 && (
+        <span className="gap-risk">
+          {f.rate === 48_000_000
+            ? "48 MSa/s: possible block gaps"
+            : "Possible sample gaps"}
+        </span>
+      )}
+      {!status.player &&
+        source === "Device" &&
+        (status.previous || status.awaiting) && (
+          <span>
+            {status.awaiting ? "Awaiting" : "Selected"}: {rate(status.rate)}
+          </span>
+        )}
     </>
   );
   return (
@@ -197,6 +212,9 @@ export function Footer() {
               <span id="instance">Session {status.basis.split(":")[0]}</span>
               <span>Capture #{f.number}</span>
               <span>Received {status.received}</span>
+              {source === "Device" && (
+                <span>Skipped by display: {status.skipped}</span>
+              )}
               <span>{f.length} samples/channel</span>
               <span>{f.hit ? "Triggered" : "No trigger"}</span>
             </div>
