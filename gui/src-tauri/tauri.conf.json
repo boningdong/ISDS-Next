@@ -1,0 +1,20 @@
+{
+  "productName": "ISDS Next",
+  "version": "0.1.0",
+  "identifier": "com.instrutar.isds-next",
+  "build": {
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{"title":"ISDS Next","width":1280,"height":800,"minWidth":360,"minHeight":340}],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app","deb","nsis"],
+    "linux": {"deb": {"depends": ["libusb-1.0-0", "zenity"]}}
+  }
+}

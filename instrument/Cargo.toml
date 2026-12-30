@@ -1,0 +1,20 @@
+[package]
+name = "isds-instrument"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+test-support = []
+record-metrics = []
+
+[dependencies]
+isds-acquisition = { path = "../acquisition" }
+isds-analysis = { path = "../analysis" }
+isds-device = { path = "../device" }
+isds-session = { path = "../session" }
+isds-recording = { path = "../recording" }
+serde = { version = "1", features = ["derive"] }

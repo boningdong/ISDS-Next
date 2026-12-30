@@ -1,0 +1,17 @@
+[package]
+name = "isds-recording"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+crc32fast = "1"
+bytemuck = "1"
+getrandom = "0.3"
+isds-acquisition = { path = "../acquisition" }
+
+[dev-dependencies]
+isds-device = { path = "../device" }
