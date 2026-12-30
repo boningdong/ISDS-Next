@@ -27,6 +27,11 @@ def output():
 
 
 class Evidence:
+    MAX_FILES = 2048
+    MAX_BYTES = 256 << 20
+    # Shutdown can still need a modal PNG, Docker disposition and final manifest.
+    RESERVE = 12 << 20
+
     def __init__(self, kind):
         self.run = secrets.token_hex(16)
         self.path = output() / self.run
@@ -35,10 +40,15 @@ class Evidence:
         self.total = 0
         self.kind = kind
 
-    def save(self, name, data):
+    def room(self, count, size, terminal=False):
+        return len(self.files) + count <= self.MAX_FILES - (
+            0 if terminal else 3
+        ) and self.total + size <= self.MAX_BYTES - (0 if terminal else self.RESERVE)
+
+    def save(self, name, data, *, terminal=False):
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}\.(png|json|log)", name):
             raise ValueError("Unsafe artifact")
-        if len(self.files) >= 2048 or self.total + len(data) > 256 << 20:
+        if not self.room(1, len(data), terminal):
             raise RuntimeError("Evidence quota exceeded")
         if self.path.resolve() != self.path:
             raise ValueError("Output changed")
@@ -55,11 +65,14 @@ class Evidence:
         self.files.append(entry)
         return entry
 
-    def report(self, name, data):
-        return self.save(name + ".json", json.dumps(data, sort_keys=True).encode())
+    def report(self, name, data, *, terminal=False):
+        return self.save(
+            name + ".json", json.dumps(data, sort_keys=True).encode(), terminal=terminal
+        )
 
     def finish(self, result):
         self.report(
             "manifest",
             dict(run=self.run, kind=self.kind, result=result, files=self.files),
+            terminal=True,
         )

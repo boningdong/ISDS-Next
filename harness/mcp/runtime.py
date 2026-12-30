@@ -49,7 +49,7 @@ class Runtime:
             failure=self.failure,
         )
 
-    def save_image(self, result):
+    def save_image(self, result, terminal=False):
         if "png" in result:
             data, w, h = image_bytes(result["png"])
             result["image"] = dict(
@@ -57,7 +57,9 @@ class Runtime:
                 height=h,
                 units="pixels",
                 artifact=self.evidence.save(
-                    f"capture-{len(self.evidence.files):04}.png", data
+                    f"capture-{len(self.evidence.files):04}.png",
+                    data,
+                    terminal=terminal,
                 ),
             )
 
@@ -86,6 +88,8 @@ class Runtime:
                 raise Rejected("NOT_RUNNING")
         if name == "stop":
             return self.close()
+        if not self.evidence.room(2, 11 << 20):
+            raise Rejected("EVIDENCE_FULL")
         if name == "restart":
             self.stage = "restarting"
             closed = self.connection.call("stop", {})
@@ -124,7 +128,7 @@ class Runtime:
             try:
                 if stage == "running":
                     result = self.connection.call("stop", {})
-                    self.save_image(result)
+                    self.save_image(result, terminal=True)
             finally:
                 self.connection.close()
             self.stage = "failed" if self.failure else "stopped"
@@ -134,7 +138,12 @@ class Runtime:
             raise
         finally:
             self.connection = None
-            self.evidence.finish(
-                {**self.status(), **{k: v for k, v in result.items() if k != "png"}}
-            )
+            try:
+                self.evidence.finish(
+                    {**self.status(), **{k: v for k, v in result.items() if k != "png"}}
+                )
+            except Exception:
+                self.stage = "failed"
+                self.failure = "MANIFEST_FAILED"
+                raise
         return {**self.status(), **result}

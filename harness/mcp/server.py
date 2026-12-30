@@ -58,9 +58,10 @@ class Server:
                             data = data[os.write(1, data) :]
                         except BlockingIOError:
                             await asyncio.sleep(0.01)
-            except OSError:
+            except (OSError, TimeoutError):
                 self.failed = True
-                self.reader.feed_eof()
+                self.runtime.failure = "OUTPUT_FAILED"
+                self.transport.close()
 
     def rejected(self, code):
         return tool_result(
@@ -82,7 +83,7 @@ class Server:
             response = self.rejected(str(exc))
         except Exception as exc:
             print(type(exc).__name__, str(exc)[:512], file=sys.stderr)
-            if self.runtime.failure != "CLEANUP_FAILED":
+            if self.runtime.failure not in ("CLEANUP_FAILED", "MANIFEST_FAILED"):
                 self.runtime.failure = (
                     "PREREQUISITE_FAILED"
                     if self.runtime.stage == "preflight"
@@ -179,6 +180,7 @@ class Server:
         transport, _ = await loop.connect_read_pipe(
             lambda: asyncio.StreamReaderProtocol(self.reader), sys.stdin
         )
+        self.transport = transport
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, transport.close)
         os.set_blocking(1, False)
@@ -199,9 +201,11 @@ class Server:
                 await self.dispatch(packet)
         finally:
             transport.close()
-            if self.work:
-                await self.work
-            await asyncio.to_thread(self.runtime.close)
+            try:
+                if self.work:
+                    await self.work
+            finally:
+                await asyncio.to_thread(self.runtime.close)
         if self.failed:
             raise RuntimeError("MCP transport failed")
 

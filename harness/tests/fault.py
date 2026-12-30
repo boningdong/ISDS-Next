@@ -20,6 +20,10 @@ def rejects(fn, *args):
 
 
 def test():
+    from .pipe import interruptions
+
+    interruptions(False)
+    quota()
     negative()
     evidence = Evidence("fault")
     for name in ("../escape.png", "/absolute.log", ".hidden.json", "file.isds"):
@@ -112,3 +116,54 @@ def test():
             p.wait(timeout=10)
     evidence.finish("boundary fault checks")
     print("boundary faults, image controls, blocked stdout", evidence.path)
+
+
+def quota():
+    from unittest.mock import patch
+    from ..controller import Rejected
+
+    class Tracked(Local):
+        def __init__(self, evidence, recovery):
+            super().__init__(evidence, recovery)
+            self.evidence = evidence
+
+        def close(self):
+            self.evidence.report("cleanup", {"active": self.active}, terminal=True)
+
+    for field in ("MAX_FILES", "MAX_BYTES", "capture", "manifest"):
+        runtime = Runtime(factory=Tracked)
+        state = runtime.invoke("start", {})
+        ev = runtime.evidence
+        if field.startswith("MAX_"):
+            # Shrink the ordinary allocation to one event while retaining the real reserve.
+            if field == "MAX_FILES":
+                ev.MAX_FILES = 6
+            else:
+                ev.MAX_BYTES = ev.total + ev.RESERVE + (11 << 20)
+            runtime.invoke("snapshot", state)
+            try:
+                runtime.invoke("snapshot", state)
+            except Rejected as e:
+                assert str(e) == "EVIDENCE_FULL" and runtime.connection.active
+            else:
+                raise AssertionError("Admitted after quota")
+            assert runtime.close()["stage"] == "stopped"
+        elif field == "capture":
+            runtime.connection.app.stop = lambda: runtime.connection.app.execute(
+                "screenshot", {}, None, None
+            )
+            with patch.object(runtime, "save_image", side_effect=OSError("disk full")):
+                rejects(runtime.close)
+            assert runtime.failure == "CLEANUP_FAILED"
+        else:
+            with patch.object(ev, "finish", side_effect=OSError("read only")):
+                rejects(runtime.close)
+            assert runtime.stage == "failed" and runtime.failure == "MANIFEST_FAILED"
+        assert not json.loads((ev.path / "cleanup.json").read_text())["active"]
+        if field != "manifest":
+            manifest = json.loads((ev.path / "manifest.json").read_text())
+            assert (
+                manifest["result"]["stage"] == runtime.stage
+                and len(ev.files) <= ev.MAX_FILES
+                and ev.total <= ev.MAX_BYTES
+            )

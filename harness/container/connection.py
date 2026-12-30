@@ -177,6 +177,7 @@ class Connection:
                     finished=info["State"]["FinishedAt"],
                     removed=time.time(),
                 ),
+                terminal=True,
             )
             self.cid = None
             require(not forced, "Forced disposable container cleanup")

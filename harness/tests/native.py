@@ -10,6 +10,9 @@ from ..evidence import output
 
 
 async def lifecycle():
+    from .pipe import interruptions
+
+    await asyncio.to_thread(interruptions, True)
     async with sdk() as a, sdk() as b:
         first, second = Scope(a), Scope(b)
         await asyncio.gather(first.simulator(), second.simulator())

@@ -18,6 +18,7 @@ class Fixture:
         self.width = 800
         self.picker = None
         self.pressed = False
+        self.recording = False
         self.control = 1
         self.count = 0
         self.delay = 0
@@ -41,7 +42,7 @@ class Fixture:
             window=self.window,
             process=self.pid,
             origin=[0, 0],
-            session=dict(generation=1),
+            session=dict(generation=1, recording=self.recording),
             ui=dict(
                 nodes=[control],
                 document=self.document,
@@ -62,6 +63,7 @@ class Fixture:
         self.count += 1
         if name == "pointer":
             self.pressed = not self.pressed
+            self.recording = self.pressed
         if name == "resize":
             self.width = args["width"]
         if name == "prepare_dialog":
@@ -73,7 +75,7 @@ class Fixture:
         return {}
 
     def stop(self):
-        return {"exit": 0}
+        return {"exit": 0, "retired": True, "closedRecording": self.recording}
 
 
 class Local(Controller):
@@ -89,4 +91,12 @@ class Local(Controller):
 
 
 if __name__ == "__main__":
-    asyncio.run(Server(Runtime(factory=Local)).serve())
+    import sys
+
+    class Delayed(Local):
+        def open(self):
+            time.sleep(0.3)
+
+    asyncio.run(
+        Server(Runtime(factory=Delayed if "--delay" in sys.argv else Local)).serve()
+    )
