@@ -5,6 +5,7 @@ import subprocess
 from .client import launch
 from .fixture import Local
 from .visual import negative
+from .repeatability import edge_controls
 from ..evidence import Evidence
 from ..mcp.runtime import Runtime, image_bytes
 from ..container.connection import inspect_policy
@@ -25,6 +26,7 @@ def test():
     interruptions(False)
     quota()
     negative()
+    edge_controls()
     evidence = Evidence("fault")
     for name in ("../escape.png", "/absolute.log", ".hidden.json", "file.isds"):
         rejects(evidence.save, name, b"")

@@ -162,6 +162,16 @@ async def scenario(suite):
         from .load import load
 
         return await asyncio.to_thread(load, True)
+    if suite == "visual":
+        from .repeatability import repeat
+
+        first = await run_native(suite)
+        second = await run_native(suite)
+        return repeat(first, second)
+    await run_native(suite)
+
+
+async def run_native(suite):
     async with sdk(recovery=suite in ("recovery", "identity")) as client:
         scope = Scope(client)
         if suite == "visual":
@@ -182,3 +192,4 @@ async def scenario(suite):
         run = output() / client.state["runId"]
         assert not json.loads((run / "cleanup.json").read_text())["forced"]
         print(suite, run)
+        return run

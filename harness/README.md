@@ -87,6 +87,9 @@ Its tiny PNG is a protocol fixture and provides no native rendering evidence.
 ## Verification
 
 Use Python 3.11+ with `mcp==1.26.0` and `pillow==11.3.0` for the independent SDK client and image assertions.
+Provision these host dependencies in advance for `protocol`, `fault`, the native SDK suites including `visual`, and `all`.
+Use the same Python environment for both fresh visual runs; the host Pillow decoder and filters are separate from the guest screenshot tools.
+Record the actual versions if a local cache differs from these pins.
 For example, with `uv` and an already provisioned cache:
 
 ```sh
@@ -121,10 +124,27 @@ A failed prerequisite produces a nonzero result; native tests stay blocked.
 | `simulator`   | Session progress, rates, readings, trigger, hold and spectrum  |
 | `interaction` | Keyboard, overview, trigger and cursor drags, compact controls |
 | `replay`      | Explicit recording, v1 bytes, library and standalone playback  |
-| `visual`      | Paired screenshots for 18 combinations and Settings persistence |
+| `visual`      | Two fresh runs of 18 combinations, six compact pairs and Settings persistence |
 | `lifecycle`   | Concurrent desktops, native close cancellation and reopen      |
 | `recovery`    | Interrupted recording, simulated crash and failed finalization |
 | `limits`      | Two 30-second trials each with responsive and blocked readers |
+
+### Visual comparisons
+
+`test visual` runs two sequential disposable desktops and records a separate comparison directory with run IDs, PNG differences and per-case counts.
+Each input is sent once; the client waits up to six seconds for the expected selection and matching focus and layout across consecutive observations.
+Within a desktop both RGB images of each pair must match exactly.
+For each channel the generated 1 V sine must follow the phase of samples 7000–8999 at 1 MSa/s, with periods of 400 and 200 samples and eight vertical divisions per channel.
+The two-pixel radius accounts for stroke width and rounding; at least 65% of columns must match independently per channel because the floating readout can obscure part of a trace.
+The least visible channel in the reference captures still matched 71%.
+
+Across desktops the controls, bounds, focus, text, scale and both canvas trace color masks must match exactly.
+The full RGB comparison permits a difference only within the local 3×3 contrast in both images, so flat pixels must match.
+The observed text and control edge variation reached 0.761% of pixels, 77 levels peak and 0.033 levels averaged over the frame, using the largest absolute RGB component per pixel.
+The limits are 1%, 80 and 0.05 respectively; no region is skipped.
+The underlying rasterization cause is unconfirmed.
+
+### Resource checks
 
 `test limits` records application RSS and CPU, server peak memory and CPU, progress, latency and shutdown.
 Each stalled trial leaves stdin open and stdout unread during a final request burst and requires a writer timeout and a usable new session.
