@@ -1,11 +1,72 @@
 """Deterministic event streams for the native drag handshake."""
 
+import asyncio
 import json
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from ..native.drag import drag
 from ..controller import Rejected
 from ..mcp.runtime import Runtime
 from .fixture import Local
+from .scope import Scope
+
+
+async def resize_readiness():
+    """Stop at the first input and check which observation supplied its target."""
+    from PIL import Image
+
+    canvas = dict(
+        id="",
+        name="Two-channel oscilloscope",
+        reachable=True,
+        bounds=[10, 123, 1126, 736],
+        ref="resize",
+    )
+    initial = dict(
+        document="a",
+        view=["Scope", None, False, False],
+        width=1440,
+        height=900,
+        scale=1,
+        fonts="loaded",
+        nodes=[canvas],
+    )
+    for change in (
+        {},
+        dict(document="b"),
+        dict(view=["Settings"]),
+        dict(width=1400),
+        dict(height=880),
+        dict(scale=2),
+        dict(fonts="loading"),
+        dict(nodes=[dict(canvas, bounds=[11, 123, 1126, 736])]),
+        dict(size=(1280, 800)),
+    ):
+        calls = []
+
+        class Client:
+            async def call(self, name, **args):
+                calls.append((name, args.get("ref")))
+                if name == "resize":
+                    self.state = {"ui": initial}
+                elif name == "screenshot":
+                    self.image = Image.new("RGB", change.get("size", (1440, 900)))
+                    ui = dict(initial, nodes=[dict(canvas, ref="frame")])
+                    self.state = {"ui": {**ui, **change}}
+                else:
+                    raise StopAsyncIteration
+
+        scope = Scope(Client())
+        scope.simulator = AsyncMock()
+        try:
+            await scope.gestures()
+        except StopAsyncIteration:
+            assert not change, change
+        except AssertionError:
+            assert change
+        expected = [("resize", None), ("screenshot", None)]
+        if not change:
+            expected.append(("pointer", "frame"))
+        assert calls == expected, calls
 
 
 def exercise(fault):
@@ -81,6 +142,7 @@ def exercise(fault):
 
 
 def controls():
+    asyncio.run(resize_readiness())
     for case in (
         "normal",
         "resize",

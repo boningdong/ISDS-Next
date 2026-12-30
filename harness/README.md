@@ -139,7 +139,10 @@ After a resize at step five it requires capture loss, uncaptured motion and unch
 `DRAG_UNCERTAIN` means delivery or release could not be confirmed; inspect the retained event and refresh state before deciding how to proceed.
 Never automatically resend that action.
 
-`test interaction` checks both the held reading and the rendered cursor stroke.
+After the initial resize, `test interaction` takes one bounded screenshot before the first canvas click.
+It checks the 1440×900 frame, scale, loaded fonts, document, view and canvas bounds, then uses the refreshed target.
+This lets WebKit deliver pending resize events before the ordinary drags.
+The test checks both the held reading and the rendered cursor stroke.
 At scale one, truncate the requested X coordinate to an integer, subtract the canvas origin and 58 px left inset, then divide by the plot width (canvas width minus 80 px).
 The other cursor stays at 65% of the ten-division span; only the displayed 0.1 µs rounding is allowed.
 `test fault` rejects intermediate stops at 615.5, 485.5 and 464.4 µs for the 443.4 µs destination.

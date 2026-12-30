@@ -156,14 +156,30 @@ class Scope:
         spectrum(await self.shot(), self.node("Two-channel oscilloscope"))
         await self.pointer("Scope")
 
+    async def prepare_canvas(self):
+        canvas = "Two-channel oscilloscope"
+        await self.c.call("resize", width=1440, height=900)
+        before = self.ui
+        bounds = self.node(canvas)["bounds"]
+        # WebKit can report the new dimensions before delivering window.resize.
+        # Wait for fonts and three animation frames before the first canvas input.
+        image = await self.shot()
+        assert image.size == (1440, 900)
+        for ui in (before, self.ui):
+            assert (ui["width"], ui["height"], ui["scale"]) == (1440, 900, 1)
+        assert self.ui["fonts"] == "loaded"
+        assert self.ui["document"] == before["document"]
+        assert self.ui["view"] == before["view"]
+        assert self.node(canvas)["bounds"] == bounds
+        return canvas
+
     async def gestures(self):
         from .cursor import check_delta, check_line, destination
         from .visual import region, color_mask
         from PIL import ImageChops
 
         await self.simulator()
-        await self.c.call("resize", width=1440, height=900)
-        canvas = "Two-channel oscilloscope"
+        canvas = await self.prepare_canvas()
         await self.pointer(canvas, x=0.7, y=0.5)
         await self.key("space")
         await self.wait("Paused")
