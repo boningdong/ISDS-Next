@@ -1,6 +1,5 @@
 """Compare composited framebuffer pixels independently of DOM and Canvas drawing calls."""
 
-import asyncio
 import math
 from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter
 
@@ -170,26 +169,75 @@ def negative():
         raise AssertionError("Invalid visual accepted")
 
 
+async def settled(scope, name, pressed=None, **expected):
+    """Observe two consecutive matching states. Never repeat the input."""
+    previous = None
+
+    def ready(ui):
+        nonlocal previous
+        focused = next((n for n in ui["nodes"] if n["focused"]), None)
+        if (
+            not focused
+            or name not in (focused["id"], focused["name"], focused.get("option"))
+            or not focused["reachable"]
+            or focused["disabled"]
+            or focused["pressed"] != pressed
+            or any(ui[k] != v for k, v in expected.items())
+        ):
+            previous = None
+            return False
+        state = (
+            ui["document"],
+            ui["view"],
+            ui["focus"],
+            ui["style"],
+            ui["palette"],
+            [(n["node"], n["bounds"], n["pressed"], n["value"]) for n in ui["nodes"]],
+        )
+        stable = state == previous
+        previous = state
+        return stable
+
+    await scope.until(ready, (name, expected))
+
+
 async def visual(scope):
     negative()
     c = scope.c
     await c.call("start", replay=True)
     await scope.wait("1/4")
     assert (scope.ui["style"], scope.ui["palette"]) == ("space", "orbit")
+
+    async def option(value):
+        target = next(
+            n
+            for n in scope.ui["nodes"]
+            if n.get("option") == value and n["role"] == "button"
+        )
+        assert target["reachable"] and not target["disabled"]
+        await c.call("pointer", action="click", ref=target["ref"])
+        field = "palette" if value in PALETTE else "style"
+        await settled(scope, value, "true", **{field: value})
+
+    async def settings():
+        await scope.wait_control("gear")
+        await scope.pointer("gear")
+        await settled(scope, "Back")
+
+    async def tab(name):
+        await scope.pointer(name)
+        await settled(scope, name, "true")
+
     for style in ("space", "lab", "cyber"):
         await c.call("resize", width=1440, height=900)
         for palette in PALETTE:
-            await scope.pointer("gear")
-            for option in (style, palette):
-                target = next(
-                    n
-                    for n in scope.ui["nodes"]
-                    if n.get("option") == option and n["role"] == "button"
-                )
-                await c.call("pointer", action="click", ref=target["ref"])
+            await settings()
+            await option(style)
+            await option(palette)
             await scope.key("Escape")
-            assert scope.node("gear")["focused"]
-            await asyncio.sleep(0.3)
+            await settled(
+                scope, "gear", "false", style=style, palette=palette, fonts="loaded"
+            )
             first = await scope.shot()
             assert scope.ui["fonts"] == "loaded"
             assert (scope.ui["style"], scope.ui["palette"]) == (style, palette)
@@ -200,29 +248,22 @@ async def visual(scope):
             print(style, palette, "identical paired native frames")
         for w, h in ((760, 480), (390, 844)):
             await c.call("resize", width=w, height=h)
-            await asyncio.sleep(0.2)
+            await scope.wait_control("Hide")
             assert (await scope.shot()).size == (w, h)
             scope.node("gear")
             # The floating measurements can cover the canvas center in compact mode.
             await scope.pointer("hide")
-            await asyncio.sleep(0.2)
+            await settled(scope, "Show")
             clear = await scope.shot()
             traces(
                 region(clear, scope.node("Two-channel oscilloscope")), "orbit", style
             )
             compare(clear, await scope.shot())
             await scope.pointer("hide")
+            await settled(scope, "Hide")
     await c.call("resize", width=1440, height=900)
 
-    async def option(value):
-        target = next(
-            n
-            for n in scope.ui["nodes"]
-            if n.get("option") == value and n["role"] == "button"
-        )
-        await c.call("pointer", action="click", ref=target["ref"])
-
-    await scope.pointer("gear")
+    await settings()
     saved = {}
     for style, palette, x in (
         ("space", "silver", 0.2),
@@ -231,27 +272,31 @@ async def visual(scope):
     ):
         await option(style)
         await option(palette)
-        await scope.pointer("Measurements")
+        await tab("Measurements")
         await scope.pointer("opacity", x=x)
+        await settled(scope, "opacity")
         saved[style] = (palette, scope.node("opacity")["value"])
-        await scope.pointer("Appearance")
+        await tab("Appearance")
     assert len({v for _, v in saved.values()}) == 3
     await scope.key("Escape")
+    await settled(scope, "gear", "false")
     await c.call("restart", replay=True)
     assert (scope.ui["style"], scope.ui["palette"]) == ("cyber", "graphite")
     await c.call("resize", width=1440, height=900)
-    await scope.pointer("gear")
+    await settings()
     for style in ("cyber", "lab", "space"):
         await option(style)
-        await scope.pointer("Measurements")
+        await tab("Measurements")
         assert (scope.ui["palette"], scope.node("opacity")["value"]) == saved[style]
         if style == "cyber":
             await scope.pointer("Reset measurements")
+            await settled(scope, "Reset measurements")
             assert (
                 scope.node("opacity")["value"] == "80"
                 and scope.ui["palette"] == "graphite"
             )
-        await scope.pointer("Appearance")
+        await tab("Appearance")
         if style == "cyber":
             await scope.pointer("Reset design")
+            await settled(scope, "Reset design", palette="arc")
             assert scope.ui["palette"] == "arc"
