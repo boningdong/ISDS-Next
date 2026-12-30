@@ -145,7 +145,52 @@ def identity():
     print("stale window, document, process, geometry, focus, recycled target: no input")
 
 
+async def picker():
+    from .fixture import Local, Runtime, Server
+
+    runtime = Runtime(factory=Local)
+    server = Server(runtime)
+    server.phase = "ready"
+    state = runtime.invoke("start", {})
+    ctl = runtime.connection
+    try:
+        for step in ("cancel", "navigate", "restart"):
+            args = {k: state[k] for k in ("snapshot", "generation", "runId")}
+            args["selection"] = "fixture"
+            if step == "cancel":
+                await server.dispatch(
+                    dict(
+                        jsonrpc="2.0",
+                        id=10,
+                        method="tools/call",
+                        params=dict(name="desktop_prepare_dialog", arguments=args),
+                    )
+                )
+                await server.dispatch(
+                    dict(
+                        jsonrpc="2.0",
+                        method="notifications/cancelled",
+                        params=dict(requestId=10),
+                    )
+                )
+                await server.work
+                assert server.cancelled and ctl.snapshot is None
+            else:
+                runtime.invoke("prepare_dialog", args)
+                assert ctl.app.picker == "fixture"
+                if step == "navigate":
+                    ctl.app.document += 1
+                else:
+                    state = runtime.invoke("restart", args)
+                    args["generation"] = state["generation"]
+            state = runtime.invoke("snapshot", args)
+            assert ctl.app.picker is None
+    finally:
+        runtime.close()
+
+
 def test():
+    asyncio.run(picker())
     identity()
     raw()
     result = subprocess.run(

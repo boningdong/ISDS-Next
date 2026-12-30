@@ -93,8 +93,19 @@ class Server:
             except Exception:
                 self.failed = True
             response = self.rejected(self.runtime.failure)
-        if not self.cancelled:
-            await self.reply(id, response)
+        try:
+            if not self.cancelled:
+                await self.reply(id, response)
+        finally:
+            # Keep the mutation slot until the worker and any revocation finish.
+            if self.cancelled and self.runtime.connection:
+                try:
+                    await asyncio.to_thread(
+                        self.runtime.connection.call, "revoke_dialog", {}
+                    )
+                except Exception:
+                    self.runtime.failure = "REVOCATION_FAILED"
+                    await asyncio.to_thread(self.runtime.close)
 
     async def dispatch(self, packet):
         if (
@@ -112,6 +123,7 @@ class Server:
                 method == "notifications/cancelled"
                 and isinstance(params, dict)
                 and self.work
+                and not self.work.done()
                 and params.get("requestId") == self.request
             ):
                 self.cancelled = True

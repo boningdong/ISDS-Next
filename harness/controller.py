@@ -80,6 +80,10 @@ class Controller:
         return node
 
     def call(self, name, args):
+        if name == "revoke_dialog":
+            self.app.clear()
+            self.snapshot = None
+            return {}
         if name == "start":
             if self.active:
                 raise Rejected("ALREADY_STARTED")
@@ -94,6 +98,7 @@ class Controller:
             # A failed close can leave a native modal pending. Never issue it twice.
             self.active = False
             self.snapshot = None
+            self.app.clear()
             return self.app.stop()
         if not self.active:
             raise Rejected("NOT_RUNNING")
