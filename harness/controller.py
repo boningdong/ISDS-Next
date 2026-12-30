@@ -75,10 +75,12 @@ class Controller:
                 self.observe(self.app.launch(args.get("replay", False)))
             )
         if name == "stop":
-            result = self.app.stop()
+            if not self.active:
+                return {"alreadyExited": True}
+            # A failed close can leave a native modal pending. Never issue it twice.
             self.active = False
             self.snapshot = None
-            return result
+            return self.app.stop()
         if not self.active:
             raise Rejected("NOT_RUNNING")
         state = self.observe()

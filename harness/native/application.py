@@ -176,8 +176,10 @@ class Application:
         return {}
 
     def stop(self):
-        if self.process is None or self.process.poll() is not None:
-            return {"alreadyExited": True}
+        require(
+            self.process is not None and self.process.poll() is None,
+            "Desktop exited before normal shutdown",
+        )
         state = self.observe()["session"]
         image = self.display.close(
             self.window, self.process, state["owner"] or state["recording"]

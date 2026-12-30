@@ -34,7 +34,9 @@ def prepare(home):
 
 def browser():
     # Resolve version-manager shims before switching to the empty fixture home.
-    node = subprocess.check_output(["node", "-p", "process.execPath"], text=True).strip()
+    node = subprocess.check_output(
+        ["node", "-p", "process.execPath"], text=True
+    ).strip()
     evidence = Evidence("browser")
     print("browser", evidence.path, flush=True)
     with fixture() as path:
@@ -47,7 +49,7 @@ def browser():
             timeout=100,
             check=True,
         )
-    for name in ("scope", "settings", "replay"):
+    for name in ("scope", "settings", "replay", "plot-760", "plot-390"):
         file = evidence.path / (name + ".raw")
         evidence.save(name + ".png", file.read_bytes())
         file.unlink()

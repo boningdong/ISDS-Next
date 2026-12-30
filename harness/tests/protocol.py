@@ -81,6 +81,20 @@ def raw(native=False):
 
 
 def identity():
+    from unittest.mock import Mock
+
+    failed = Fixture()
+    failed.stop = Mock(side_effect=TimeoutError("modal"))
+    controller = Controller(failed)
+    controller.call("start", {})
+    try:
+        controller.call("stop", {})
+    except TimeoutError:
+        pass
+    else:
+        raise AssertionError("Shutdown failure was hidden")
+    assert not controller.active
+    failed.stop.assert_called_once()
     for field, code in (
         ("window", "STALE_SNAPSHOT"),
         ("document", "STALE_SNAPSHOT"),

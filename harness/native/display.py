@@ -129,7 +129,12 @@ class Display:
                     continue
             if len(helpers) == 1:
                 title = "End this session?"
-                self.window(helpers[0], title)
+                # A newly spawned helper may not have mapped its X window yet.
+                try:
+                    self.window(helpers[0], title)
+                except RuntimeError:
+                    time.sleep(0.05)
+                    continue
                 return answer(
                     helpers[0],
                     title,

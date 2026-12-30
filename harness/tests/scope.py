@@ -81,12 +81,17 @@ class Scope:
         print("Session, Capture, Received", observations)
         return observations[0][0]
 
-    async def choose(self, name):
+    async def choose(self, name, prefix, expected):
         # Keyboard selection avoids dispatching into an unverified native popup.
         for _ in range(100):
             if self.node(name)["focused"]:
-                await self.key("Down")
-                return
+                await self.key(prefix)
+                for _ in range(30):
+                    if self.node(name)["value"] == expected:
+                        return
+                    await asyncio.sleep(0.1)
+                    await self.c.call("snapshot")
+                raise AssertionError(("Selection not applied", self.node(name)))
             await self.key("Tab")
         raise AssertionError("Control not keyboard reachable")
 
@@ -95,14 +100,25 @@ class Scope:
         await self.progress()
         for rate in (1, 4):
             if rate == 4:
-                await self.choose("rate")
-                await self.wait("4 MSa/s")
+                await self.choose("rate", "4", "4000000")
+                # A select's innerText includes every option. Only the footer
+                # describes the sampling rate of the frame currently displayed.
+                for _ in range(30):
+                    if any(
+                        n["role"] == "summary" and "4 MSa/s" in n["name"]
+                        for n in self.ui["nodes"]
+                    ):
+                        break
+                    await asyncio.sleep(0.1)
+                    await self.c.call("snapshot")
+                else:
+                    raise AssertionError("4 MSa/s never appeared in the live footer")
             for text in ("3.30 V", r"2\.50+ kHz", "2.09 V", "1.32 V"):
                 await self.wait(text)
             await self.shot()
         await self.pointer("Trigger level")
         await self.key("End")
-        await self.choose("Trigger mode")
+        await self.choose("Trigger mode", "n", "1")
         await self.wait("Waiting for trigger")
         await self.pointer("reset")
         await self.pointer("single")

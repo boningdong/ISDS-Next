@@ -94,6 +94,23 @@ try {
     return colored > 500;
   });
   await shot("scope");
+  const rate = page.locator("#rate");
+  await rate.press("4");
+  await page.waitForFunction(() => window.packet.rate === 4000000);
+  assert.equal(await rate.inputValue(), "4000000");
+  await page.locator("#pause").click();
+  await page.waitForFunction(() => window.packet?.frame?.rate === 4000000);
+  await page
+    .getByRole("slider", { name: "Trigger level", exact: true })
+    .press("End");
+  await page.getByLabel("Trigger mode").press("n");
+  await page.waitForFunction(
+    () => window.packet.status === "Waiting for trigger",
+  );
+  await page.locator("#reset").click();
+  await page.waitForFunction(() => window.packet?.frame?.rate === 1000000);
+  await page.locator("#pause").click();
+  await page.getByText(/Simulated · Paused/).waitFor();
   await page.locator("#gear").click();
   await page.locator("#looks button[data-look=cyber]").click();
   await page.locator("#themes button[data-id=graphite]").click();
@@ -112,6 +129,21 @@ try {
   await page.getByRole("button", { name: "Next frame" }).click();
   await page.getByText("2/4", { exact: true }).waitFor();
   await shot("replay");
+  for (const [width, height] of [
+    [760, 480],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.locator("#hide").click();
+    assert(
+      await page.locator("canvas").evaluate((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return document.elementFromPoint(x + width / 2, y + height / 2) === el;
+      }),
+    );
+    await shot(`plot-${width}`);
+    await page.locator("#hide").click();
+  }
   assert.deepEqual(errors, []);
   console.log(
     "browser",
