@@ -1,6 +1,7 @@
 import { type View, editedTrigger, unit, times, volts } from "./state";
 import type { Preferences } from "../settings/preferences";
 import type { Packet } from "../backend/session";
+import { timeWindow, shadeMissing } from "./window";
 export type Geometry = {
   width: number;
   height: number;
@@ -11,6 +12,7 @@ export type Geometry = {
   strip: number;
   bot: number;
   span: number;
+  navigator: ReturnType<typeof timeWindow>;
   ty: number;
   zero: number;
   div: number;
@@ -119,6 +121,16 @@ export function plot(
           x - half >= ticks[i - step].x + ticks[i - step].half + 5,
       );
     const step = w >= 650 && fits(1) ? 1 : fits(2) ? 2 : 5;
+    if (step === 2 && !s.spectrum && !meta?.pan) {
+      const centered = [ticks[0], ticks[2], ticks[5], ticks[8], ticks[10]];
+      if (
+        centered.every(
+          (t, i) =>
+            !i || t.x - t.half >= centered[i - 1].x + centered[i - 1].half + 5,
+        )
+      )
+        return centered;
+    }
     return ticks.filter((_, i) => i % step === 0);
   }
   function draw() {
@@ -163,6 +175,13 @@ export function plot(
       font = `${w < 550 ? 10 : 11}px ${css("mono")}`;
     const light = cyber ? (p.glow / 100) * (mode === "dark" ? 1 : 0.46) : 0;
     const weight = p.weight;
+    const nav = meta && timeWindow(meta);
+    const missing = nav?.missing && !s.spectrum;
+    function clipCapture(coverage: number[]) {
+      ctx.beginPath();
+      ctx.rect(left + coverage[0] * W, 0, (coverage[1] - coverage[0]) * W, h);
+      ctx.clip();
+    }
     const split = !s.overlay && !s.spectrum && s.enabled.every(Boolean);
     const mid = (i: number) => top + H * (split ? 0.25 + i * 0.5 : 0.5);
     const div = H / (split ? 16 : 8),
@@ -254,6 +273,7 @@ export function plot(
       ctx.beginPath();
       ctx.rect(left, mid(i) - (split ? H / 4 : H / 2), W, split ? H / 2 : H);
       ctx.clip();
+      if (missing) clipCapture(nav.plot);
       ctx.strokeStyle = colors[i];
       ctx.lineJoin = "round";
       if (glowing) halo(path, weight, light * (s.spectrum ? 0.65 : 1));
@@ -274,13 +294,25 @@ export function plot(
       if (h >= 320 || (left >= 58 && h >= 150)) {
         const duration = meta ? unit(meta.total) : "—";
         ctx.font = font;
-        if (meta?.unknown && ctx.measureText(duration).width > left - 8) {
+        if (missing && h >= 320) {
+          const rows = [...duration.split(" "), unit(span), "view"];
+          const spacing = Math.min(13, (strip - 4) / 4);
+          for (const [i, row] of rows.entries()) {
+            ctx.fillStyle = i < 2 ? axis : active;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(row, left / 2, center + (i - 1.5) * spacing, left - 5);
+          }
+        } else if (ctx.measureText(duration).width > left - 8) {
           const [value, suffix] = duration.split(" ");
           text(value, left / 2, center - 7);
           text(suffix, left / 2, center + 7);
         } else text(duration, left / 2, center);
       }
+      if (missing)
+        shadeMissing(ctx, axis, left, W, inset, boxHeight, nav.overview);
       ctx.save();
+      if (missing) clipCapture(nav.overview);
       ctx.lineJoin = "round";
       ctx.lineWidth = 1;
       ctx.globalAlpha = 0.62;
@@ -290,8 +322,8 @@ export function plot(
           ctx.stroke(tracePath(i, true));
         }
       ctx.restore();
-      const start = left + W * (meta?.start ?? 0),
-        end = start + (W * span) / (meta?.total ?? span);
+      const start = left + W * (nav?.view[0] ?? 0),
+        end = left + W * (nav?.view[1] ?? 1);
       const frame = look === "lab" ? axis : active;
       ctx.save();
       ctx.beginPath();
@@ -318,6 +350,28 @@ export function plot(
         } else line(x, top * 0.25, x, top * 0.65, axis, 4);
       }
       ctx.restore();
+    }
+    if (missing) {
+      ctx.font = font;
+      const dock = canvas
+        .closest("article")
+        ?.querySelector("#dock.float")
+        ?.getBoundingClientRect();
+      const bounds = canvas.getBoundingClientRect();
+      shadeMissing(ctx, axis, left, W, top, H, nav.plot, (x, half) => {
+        for (let y = top + 46; y < bot - 14; y += 24) {
+          if (Math.abs(y - ty) < 18) continue;
+          if (
+            dock &&
+            x + half + bounds.left > dock.left &&
+            x - half + bounds.left < dock.right &&
+            y + 12 + bounds.top > dock.top &&
+            y - 12 + bounds.top < dock.bottom
+          )
+            continue;
+          return y;
+        }
+      });
     }
     const paths = [tracePath(0, false), tracePath(1, false)];
     if (light) paths.forEach((path, i) => trace(path, i, true));
@@ -418,7 +472,7 @@ export function plot(
           );
         }
       ctx.setLineDash([4, 4]);
-      if (meta?.hit && tx >= left && tx <= right) {
+      if (meta?.hit && tx >= left && tx < right) {
         line(tx, top, tx, bot, guide + "a0");
         if (h >= 150) tag("T", tx, top - 9, guide);
       }
@@ -449,6 +503,7 @@ export function plot(
       });
     if (
       !meta ||
+      !nav ||
       meta.spectrum !== s.spectrum ||
       !s.enabled.some((on, i) => on && (!s.spectrum || meta.spectra[i]))
     )
@@ -463,6 +518,7 @@ export function plot(
       strip,
       bot,
       span,
+      navigator: nav,
       ty,
       zero: zero(s.source),
       div,

@@ -363,11 +363,16 @@ async function standardViews() {
   await page.waitForFunction(() => window.latest.rate === 48000000);
   assert.equal(await page.locator("#time").innerText(), "200 µs/div");
   await click("#pause");
-  await page.waitForFunction(() =>
-    document.querySelector("#time").innerText.includes("33.33"),
+  await page.waitForFunction(() => window.latest.frame.rate === 48000000);
+  assert.equal(await page.locator("#time").innerText(), "200 µs/div");
+  assert.equal(await page.evaluate(() => window.latest.frame.span), 2000);
+  assert(
+    Math.abs(
+      (await page.evaluate(() => window.latest.frame.total)) - 1000 / 3,
+    ) < 1e-8,
   );
   await click("#cursor");
-  assert.equal(await page.locator("#delta").innerText(), "Δ 100 µs");
+  assert.equal(await page.locator("#delta").innerText(), "Δ 600 µs");
   await click("#reset");
   await page.waitForFunction(() => window.latest.frame.rate === 1000000);
   assert.equal(await page.locator("#rate").inputValue(), "1000000");

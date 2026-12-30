@@ -56,13 +56,25 @@ No automatic priming capture or lower-rate substitution occurs.
 Only the 1 MSa/s request has prior bench timing evidence; higher rates, clock accuracy and gap locations need physical validation.
 
 Reset also requests 1 MSa/s when supported and under operator control, except during playback or a pending rate change.
-The timebase readout uses the displayed frame, including during hold.
+Scope keeps the requested time per division across ten divisions, even when the capture is shorter.
+With pan at zero the selected crossing and T marker are centered at zero time.
+Auto can show an untriggered capture about its midpoint; Normal waits for a hit, and Single holds a qualifying frame until released.
+While waiting, any trace and T still on screen belong to the last accepted frame.
+Replay uses the recorded capture midpoint and does not reconstruct a trigger.
+At 48 MSa/s a 16,384-pair capture covers only 341.3 µs, so a 1 kHz signal can have no rising edge in a given capture.
+
+The navigator outlines the view across the combined capture and display interval.
+When the view extends past the capture, the navigator shows the capture duration and, where space permits, the view duration.
+Hatching marks time outside the capture; it says nothing about continuity within it.
+Time cursors measure positions on the displayed scale even over hatched regions.
+Drag the navigator to pan earlier or later and zoom around the chosen center.
+Double-click or double-tap the navigator, or press Home with the plot focused, to recenter without changing acquisition settings.
 Select the live footer rate (or focus it and press Enter or Space) to expand session and capture details.
 The session ID stays visible alongside the changing capture number, received count, samples per channel and trigger result.
 Voltage, timing and continuity qualifications remain visible with the details collapsed.
 Received counts distinct frames accepted for display by this client since connection, including across window reloads.
 It excludes skipped acquisitions and repeated paints of the same frame.
-An asterisk means the available samples or sample spacing limited the request; hover for the requested interval.
+In Spectrum an asterisk on the timebase means the capture limited the overview; hover for the requested interval.
 ADC and voltage channels retain their own scales in replay, and unavailable channel spectra are labeled.
 Reloading the webview reconnects its controls to the retained native state.
 After a lost display reply, Restore retries the retained session without ending it.
@@ -104,6 +116,12 @@ The test creates a private shared session with a scripted transport and saves th
 From `gui/`, run `node tests/rates.mjs PACKET_HOME BUILT_FRONTEND NEW_OUTPUT` with a separate marked browser home, the packet home from the test, a fresh `npm run build` output and an unused private screenshot path.
 This requires provisioned Playwright and Chrome and runs headlessly with local assets only.
 The browser checks layout and submitted actions against the packets; it never opens a native window or a physical session.
+
+For trigger-window checks build `cargo test --offline --locked -p isds-desktop --lib --no-run` and note the absolute test executable path.
+Run that executable with `window_decisions --ignored --nocapture` in an unused marked home.
+In another such home run `node tests/window.mjs TEST_EXECUTABLE BUILT_FRONTEND NEW_OUTPUT` from `gui/`.
+This drives the test-only `window_bridge` over pipes with the real canvas widths and viewport requests, writes synthetic recordings inside the fixture home and saves screenshots in a new directory.
+An optional final `cost` argument runs the timed browser workload instead.
 Use only isolated test programs for verification.
 Never point a device-capable executable at another home to bypass ownership.
 

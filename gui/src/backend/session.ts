@@ -33,27 +33,42 @@ export async function connect(generation: number, simulator = false) {
 }
 
 const finite = z.number().finite();
+export const times = [20, 50, 100, 200, 500, 1000, 1500];
 const values = z.array(finite.nullable()).length(5).nullable();
-const frame = z.object({
-  trigger,
-  number: z.string().regex(/^\d+$/),
-  raw: z.tuple([z.boolean(), z.boolean()]),
-  spectra: z.tuple([z.boolean(), z.boolean()]),
-  estimated: z.boolean(),
-  unknown: z.boolean(),
-  rate: finite.positive(),
-  length: z.int().positive(),
-  span: finite.positive(),
-  total: finite.positive(),
-  start: finite.min(0).max(1),
-  pan: finite,
-  hit: z.boolean(),
-  values: z.array(values).length(2),
-  continuity: z.string(),
-  spectrum: z.boolean(),
-  frequency: finite,
-  peak: finite,
-});
+const frame = z
+  .object({
+    trigger,
+    number: z.string().regex(/^\d+$/),
+    raw: z.tuple([z.boolean(), z.boolean()]),
+    spectra: z.tuple([z.boolean(), z.boolean()]),
+    estimated: z.boolean(),
+    unknown: z.boolean(),
+    rate: finite.positive(),
+    length: z.int().positive(),
+    span: finite.positive(),
+    total: finite.positive(),
+    captureStart: finite.nonpositive(),
+    pan: finite,
+    hit: z.boolean(),
+    values: z.array(values).length(2),
+    continuity: z.string(),
+    spectrum: z.boolean(),
+    frequency: finite,
+    peak: finite,
+  })
+  .refine((f) => {
+    const dt = 1e6 / f.rate,
+      end = f.captureStart + f.total;
+    const tolerance = 1e-9 * Math.max(1, f.total);
+    return (
+      Number.isFinite(dt) &&
+      Math.abs(f.total - dt * f.length) <= tolerance &&
+      end > 0 &&
+      f.pan >= f.captureStart - tolerance &&
+      f.pan <= end - (f.spectrum ? dt / 2 : dt) + tolerance &&
+      (f.spectrum ? f.span <= f.total + tolerance : times.includes(f.span / 10))
+    );
+  }, "Invalid time window");
 const header = z.object({
   v: z.literal(1),
   basis: z.string(),

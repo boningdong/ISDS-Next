@@ -29,21 +29,11 @@ export function Toolbar({
   const s = useView(),
     state = useSession((x) => x.status);
   const requested = times[s.time],
-    effective = state?.frame ? state.frame.span / 10 : requested;
+    effective =
+      s.spectrum && state?.frame?.spectrum ? state.frame.span / 10 : requested;
   const limited = Math.abs(effective - requested) > 1e-6;
   function time(v: number) {
-    const time = clamp(v, 0, 6),
-      frame = state?.frame;
-    const center = frame
-      ? frame.start * frame.total + frame.span / 2 - frame.pan
-      : 0;
-    const half = frame ? Math.min(times[time] * 5, frame.total / 2) : 0;
-    edit({
-      time,
-      pan: frame
-        ? clamp(frame.pan, half - center, frame.total - half - center)
-        : 0,
-    });
+    edit({ time: clamp(v, 0, times.length - 1) });
   }
   return (
     <div className="tools">
@@ -53,7 +43,7 @@ export function Toolbar({
           id="speed"
           type="range"
           min={0}
-          max={6}
+          max={times.length - 1}
           value={s.time}
           onChange={(e) => time(+e.target.value)}
         />
@@ -152,6 +142,12 @@ export function Footer() {
     s = useView(),
     f = status?.frame;
   const held = editedTrigger(status, s);
+  const miss =
+    f && !status.player && !f.hit && status.status === "Running"
+      ? f.raw[s.source]
+        ? " · Trigger unavailable"
+        : " · No trigger"
+      : "";
   const facts = f && (
     <>
       <span>
@@ -194,7 +190,7 @@ export function Footer() {
         {status?.player ? "Recorded" : source || "Disconnected"}
         {!status && recording && " · Recording"}
         {status &&
-          ` · ${status.status}${status.pending ? " · Pending" : ""}${status.recording ? " · Recording" : ""}`}
+          ` · ${status.status}${miss}${status.pending ? " · Pending" : ""}${status.recording ? " · Recording" : ""}`}
         {source && (
           <span className="compact-role"> / {owner ? "Host" : "Attached"}</span>
         )}
