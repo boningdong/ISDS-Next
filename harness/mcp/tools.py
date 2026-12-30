@@ -44,11 +44,11 @@ TOOLS = {
         dict(**CURRENT, width=integer(360, 1550), height=integer(340, 950)),
     ),
     "pointer": (
-        "Target current ref. x,y are fractions of bounds; drag requires toX,toY. up/down scroll.",
+        "Target current ref. x,y are fractions of bounds; drag and resize_drag require toX,toY. resize_drag resizes a 1440x900 canvas window during capture. up/down scroll.",
         {
             **CURRENT,
             "ref": token(24),
-            "action": choice("click", "hover", "drag", "up", "down"),
+            "action": choice("click", "hover", "drag", "resize_drag", "up", "down"),
             **{k + "?": FRACTION for k in ("x", "y", "toX", "toY")},
         },
     ),
@@ -138,6 +138,8 @@ def validate(tool, args):
         if not valid:
             raise Rejected("INVALID_ARGUMENTS")
     if tool["name"] == "desktop_pointer":
-        expected = {"toX", "toY"} if args["action"] == "drag" else set()
+        expected = (
+            {"toX", "toY"} if args["action"] in ("drag", "resize_drag") else set()
+        )
         if args.keys() & {"toX", "toY"} != expected:
             raise Rejected("INVALID_DRAG")

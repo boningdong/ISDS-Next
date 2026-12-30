@@ -197,8 +197,11 @@ class Application:
             self.display.focus(self.window)
             return {"png": png(image)}
         else:
-            self.display.action(self.window, state["ui"], node, args)
+            details = self.display.action(
+                self.window, state["ui"], node, args, self.observe
+            )
             time.sleep(0.12)
+            return details
         return {}
 
     def stop(self):

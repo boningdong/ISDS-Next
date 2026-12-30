@@ -49,7 +49,17 @@ def browser():
             timeout=100,
             check=True,
         )
-    for name in ("scope", "settings", "replay", "plot-760", "plot-390"):
+    from .visual import spectrum
+    from PIL import Image
+
+    bounds = evidence.path / "spectrum.json.raw"
+    spectrum(
+        Image.open(evidence.path / "spectrum.raw").convert("RGB"),
+        dict(bounds=json.loads(bounds.read_bytes())),
+    )
+    evidence.save("spectrum.json", bounds.read_bytes())
+    bounds.unlink()
+    for name in ("scope", "settings", "replay", "plot-760", "plot-390", "spectrum"):
         file = evidence.path / (name + ".raw")
         evidence.save(name + ".png", file.read_bytes())
         file.unlink()

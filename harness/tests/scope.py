@@ -54,7 +54,10 @@ class Scope:
         await self.pointer("Simulator")
         await self.wait("3.30 V")
         assert self.c.state["session"]["owner"] and self.c.state["discovery"] == 1
-        assert "1 MSa/s" in self.ui["text"] and "16 kSa" in self.ui["text"]
+        assert any(
+            n["role"] == "summary" and re.fullmatch(r"1 MSa/s\s+16 kSa", n["name"])
+            for n in self.ui["nodes"]
+        )
 
     async def progress(self):
         await self.pointer(
@@ -138,6 +141,7 @@ class Scope:
 
     async def gestures(self):
         await self.simulator()
+        await self.c.call("resize", width=1440, height=900)
         canvas = "Two-channel oscilloscope"
         await self.pointer(canvas, x=0.7, y=0.5)
         await self.key("space")
@@ -151,9 +155,29 @@ class Scope:
         await self.key("c")
         await self.pointer(canvas, "drag", x=0.35, y=0.4, toX=0.45, toY=0.4)
         await self.wait(r"Δ 4\d\d.*µs")
-        before = await self.shot()
+        from .visual import region, color_mask
+        from PIL import ImageChops
+
+        async def waveform():
+            plot = region(await self.shot(), self.node(canvas))
+            return color_mask(
+                plot.crop((58, 76, plot.width - 22, (plot.height + 43) // 2)), "#a03910"
+            )
+
+        before = await waveform()
         await self.pointer(canvas, "drag", x=0.55, y=0.04, toX=0.65, toY=0.04)
-        assert (await self.shot()).tobytes() != before.tobytes()
+        changed = ImageChops.difference(before, await waveform())
+        assert (
+            sum(changed.getprojection()[0]) > before.width * 0.25
+            and changed.histogram()[255] > 500
+        )
+        initial = self.ui["delta"]
+        result = await self.pointer(
+            canvas, "resize_drag", x=0.45, y=0.4, toX=0.55, toY=0.4
+        )
+        assert (
+            result["heldDelta"] and initial != result["heldDelta"] == self.ui["delta"]
+        )
         await self.key("m")
         assert self.node("overlay")["pressed"] == "true"
         await self.key("d")

@@ -115,6 +115,11 @@ class Controller:
             return result
         node = self.target(state, args)
         if name == "pointer":
+            if args.get("action") == "resize_drag" and (
+                node.get("role") != "canvas"
+                or (state["ui"]["width"], state["ui"]["height"]) != (1440, 900)
+            ):
+                raise Rejected("INVALID_DRAG")
             px = point(
                 node, args.get("x", 0.5), args.get("y", 0.5), state["ui"]["scale"]
             )

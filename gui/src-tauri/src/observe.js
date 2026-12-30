@@ -8,6 +8,16 @@
     if (!ids.nodes.has(el)) ids.nodes.set(el, ++ids.next);
     return ids.nodes.get(el);
   }
+  if (!ids.listening) {
+    ids.listening = true;
+    document.addEventListener(
+      "gotpointercapture",
+      (event) => {
+        ids.pointer = event.pointerId;
+      },
+      true,
+    );
+  }
   const modal = document.querySelector("dialog[open]");
   const scope = modal ?? document;
   const nodes = [];
@@ -45,6 +55,7 @@
           : el.getAttribute("aria-checked"),
       disabled: el.matches(":disabled,[aria-disabled=true]"),
       focused: document.activeElement === el,
+      captured: ids.pointer !== undefined && el.hasPointerCapture(ids.pointer),
       reachable: !!hit && el.contains(hit),
       bounds: [x, y, width, height],
     });
@@ -64,6 +75,7 @@
       view,
       nodes,
       text: document.body.innerText.slice(0, 8192),
+      delta: document.querySelector("#delta")?.innerText,
       focus: identity(document.activeElement),
       bodyFocus: document.activeElement === document.body && !modal,
       hit: actual?.closest(selector)

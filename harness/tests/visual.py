@@ -1,7 +1,7 @@
 """Compare composited framebuffer pixels independently of DOM and Canvas drawing calls."""
 
 import asyncio
-from PIL import Image, ImageChops, ImageColor
+from PIL import Image, ImageChops, ImageColor, ImageDraw
 
 PALETTE = {
     "paper": ("#b32b46", "#075ab9"),
@@ -19,19 +19,38 @@ def region(image, node):
     return image.crop((round(x), round(y), round(x + w), round(y + h)))
 
 
+def color_mask(image, color, tolerance=14):
+    channels = ImageChops.difference(image, Image.new("RGB", image.size, color)).split()
+    return ImageChops.lighter(ImageChops.lighter(*channels[:2]), channels[2]).point(
+        lambda v: 255 if v < tolerance else 0
+    )
+
+
 def traces(plot, palette):
-    for color in PALETTE[palette]:
-        reference = Image.new("RGB", plot.size, ImageColor.getrgb(color))
-        channels = ImageChops.difference(plot, reference).split()
-        mask = ImageChops.lighter(ImageChops.lighter(*channels[:2]), channels[2]).point(
-            lambda v: 255 if v < 14 else 0
+    # Generated replay has two split, periodic sine traces. Ignore axes and overview.
+    w, h = plot.size
+    top = 76 if h >= 320 else 38
+    half = (h - 33 - top) // 2
+    for i, color in enumerate(PALETTE[palette]):
+        band = plot.crop(
+            (40 if w < 550 else 58, top + i * half, w - 22, top + (i + 1) * half)
         )
-        box = mask.getbbox()
-        assert box and box[2] - box[0] > plot.width * 0.45 and box[3] - box[1] > 10, (
+        mask = color_mask(band, color)
+        columns, rows = mask.getprojection()
+        assert sum(columns) > 0.55 * band.width and sum(rows) > 0.13 * half, (
             color,
-            box,
+            sum(columns),
+            sum(rows),
         )
-        assert mask.histogram()[255] > 100
+        assert mask.histogram()[255] < band.width * half * 0.18
+        spans = []
+        for j in range(10):
+            part = mask.crop(
+                (j * band.width // 10, 0, (j + 1) * band.width // 10, half)
+            )
+            x, y = part.getprojection()
+            spans.append(sum(x) > 0.45 * part.width and sum(y) > 0.10 * half)
+        assert sum(spans) >= 6, (color, spans)
 
 
 def spectrum(image, node):
@@ -39,12 +58,26 @@ def spectrum(image, node):
     # 20 kHz full width, 62.5 Hz/bin at 1 MSa/s / 16k. Exclude the DC component.
     expected = 58 + round((plot.width - 80) * 2500 / 20000)
     radius = round((plot.width - 80) / 320) + 1
-    pixels = plot.load()
-    color = ImageColor.getrgb("#a03910")
-    assert any(
-        max(abs(a - b) for a, b in zip(pixels[x, y], color)) < 25
-        for x in range(expected - radius, expected + radius + 1)
-        for y in range(76, plot.height // 2)
+    mask = color_mask(plot, "#a03910", 25)
+    heights = {}
+    for x in range(58 + 2 * radius, plot.width - 22):
+        column = mask.crop((x, 76, x + 1, plot.height - 33))
+        box = column.getbbox()
+        if box and column.histogram()[255] >= 3:
+            heights[x] = column.height - box[1]
+    peak = max(heights, key=heights.get, default=None)
+    assert peak is not None and abs(peak - expected) <= radius, peak
+    assert heights[peak] > 0.6 * (plot.height - 109)
+    assert (
+        sum(
+            abs(x - expected) <= radius and y > heights[peak] * 0.45
+            for x, y in heights.items()
+        )
+        >= 3
+    )
+    assert (
+        max((v for x, v in heights.items() if abs(x - expected) > radius), default=0)
+        < heights[peak] * 0.9
     )
 
 
@@ -55,11 +88,34 @@ def compare(a, b):
 
 
 def negative():
+    swatches = Image.new("RGB", (1000, 500))
+    for j, color in enumerate(PALETTE["orbit"]):
+        for x, y in ((100, 100), (800, 200)):
+            ImageDraw.Draw(swatches).rectangle(
+                (x, y + j * 200, x + 12, y + 12 + j * 200), fill=color
+            )
+    dot = Image.new("RGB", swatches.size)
+    dot.putpixel((173, 100), ImageColor.getrgb("#a03910"))
+    wrong = dot.copy()
+    for x, y in ((173, 170), (500, 90)):
+        ImageDraw.Draw(wrong).rectangle((x - 2, y, x + 2, 455), fill="#a03910")
+    canvas = dict(bounds=[0, 0, *dot.size])
+    one = Image.new("RGB", swatches.size)
+    import math
+
+    ImageDraw.Draw(one).line(
+        [(x, 175 + 25 * math.sin(x / 30)) for x in range(1000)], fill="#a03910", width=2
+    )
     blank = Image.new("RGB", (128, 128))
     shifted = blank.copy()
     shifted.putpixel((10, 10), (255, 0, 0))
     missing = Image.new("RGB", (128, 128), "#a03910")
     for fn, args in (
+        (traces, (swatches, "orbit")),
+        (traces, (one, "orbit")),
+        (traces, (one, "arc")),
+        (spectrum, (dot, canvas)),
+        (spectrum, (wrong, canvas)),
         (traces, (blank, "orbit")),
         (traces, (missing, "orbit")),
         (compare, (blank, shifted)),
@@ -110,16 +166,45 @@ async def visual(scope):
             compare(clear, await scope.shot())
             await scope.pointer("hide")
     await c.call("resize", width=1440, height=900)
+
+    async def option(value):
+        target = next(
+            n
+            for n in scope.ui["nodes"]
+            if n.get("option") == value and n["role"] == "button"
+        )
+        await c.call("pointer", action="click", ref=target["ref"])
+
     await scope.pointer("gear")
-    await scope.pointer("Measurements")
-    await scope.pointer("opacity", x=0.4)
-    saved = scope.node("opacity")["value"]
+    saved = {}
+    for style, palette, x in (
+        ("space", "silver", 0.2),
+        ("lab", "paper", 0.4),
+        ("cyber", "graphite", 0.55),
+    ):
+        await option(style)
+        await option(palette)
+        await scope.pointer("Measurements")
+        await scope.pointer("opacity", x=x)
+        saved[style] = (palette, scope.node("opacity")["value"])
+        await scope.pointer("Appearance")
+    assert len({v for _, v in saved.values()}) == 3
     await scope.key("Escape")
     await c.call("restart", replay=True)
-    assert (scope.ui["style"], scope.ui["palette"]) == ("cyber", "orbit")
+    assert (scope.ui["style"], scope.ui["palette"]) == ("cyber", "graphite")
     await c.call("resize", width=1440, height=900)
     await scope.pointer("gear")
-    await scope.pointer("Measurements")
-    assert scope.node("opacity")["value"] == saved
-    await scope.pointer("Reset measurements")
-    assert scope.node("opacity")["value"] == "80"
+    for style in ("cyber", "lab", "space"):
+        await option(style)
+        await scope.pointer("Measurements")
+        assert (scope.ui["palette"], scope.node("opacity")["value"]) == saved[style]
+        if style == "cyber":
+            await scope.pointer("Reset measurements")
+            assert (
+                scope.node("opacity")["value"] == "80"
+                and scope.ui["palette"] == "graphite"
+            )
+        await scope.pointer("Appearance")
+        if style == "cyber":
+            await scope.pointer("Reset design")
+            assert scope.ui["palette"] == "arc"

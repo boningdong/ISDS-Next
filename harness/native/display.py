@@ -60,11 +60,12 @@ class Display:
         require(image.size == (1600, 1000), "Invalid framebuffer")
         return image.crop((geo.x, geo.y, geo.x + geo.width, geo.y + geo.height))
 
-    def action(self, win, ui, node, args):
+    def action(self, win, ui, node, args, observe):
         from Xlib import XK
         from Xlib.ext.xtest import fake_input
 
         geo = self.check(win)
+        details = {}
         con, x = self.connection, self.x
         if "width" in args:
             win.configure(width=args["width"], height=args["height"], x=0, y=0)
@@ -90,16 +91,40 @@ class Display:
                 button = {"up": 4, "down": 5}.get(args["action"], 1)
                 fake_input(con, x.ButtonPress, button)
                 try:
-                    if args["action"] == "drag":
+                    if args["action"] in ("drag", "resize_drag"):
                         for i in range(1, 11):
                             move(
                                 a + (args["toX"] - a) * i / 10,
                                 b + (args["toY"] - b) * i / 10,
                             )
                             time.sleep(0.015)
+                            if args["action"] == "resize_drag" and i == 5:
+                                time.sleep(0.1)
+                                mid = observe()["ui"]
+                                require(
+                                    any(
+                                        n["node"] == node["node"] and n["captured"]
+                                        for n in mid["nodes"]
+                                    ),
+                                    "Drag never captured",
+                                )
+                                details["heldDelta"] = mid.get("delta")
+                                win.configure(width=1400, height=880)
+                                con.sync()
+                                time.sleep(0.2)
+                                geo = self.check(win)
+                                after = observe()["ui"]
+                                require(
+                                    after["document"] == ui["document"]
+                                    and (after["width"], after["height"]) == (1400, 880)
+                                    and not any(n["captured"] for n in after["nodes"]),
+                                    "Resize did not cancel drag",
+                                )
                 finally:
                     fake_input(con, x.ButtonRelease, button)
+                    con.sync()
         con.sync()
+        return details
 
     def close(self, win, process, hosted, cancel=False):
         from Xlib.protocol.event import ClientMessage

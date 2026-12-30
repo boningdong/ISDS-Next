@@ -106,6 +106,41 @@ try {
     return page.evaluate(() => window.observed);
   }
   const canvas = (await observe()).nodes.find((n) => n.role === "canvas");
+  await page.locator("#cursor").click();
+  const [left, top, w, h] = canvas.bounds;
+  const delta = (await observe()).delta;
+  await page.mouse.move(left + w * 0.35, top + h * 0.4);
+  await page.mouse.down();
+  await page.mouse.move(left + w * 0.45, top + h * 0.4, { steps: 5 });
+  const mid = await observe();
+  assert(
+    mid.nodes.some((n) => n.role === "canvas" && n.captured) &&
+      mid.delta !== delta,
+  );
+  await page.setViewportSize({ width: 1400, height: 880 });
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector("canvas")
+        .hasPointerCapture(window.__isdsObservation.pointer) === false,
+  );
+  await page.mouse.move(left + w * 0.55, top + h * 0.4, { steps: 5 });
+  await page.mouse.up();
+  assert.equal((await observe()).delta, mid.delta);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator("#cursor").click();
+  await page.getByRole("button", { name: "Spectrum", exact: true }).click();
+  await page.waitForFunction(() => window.packet.frame.spectrum);
+  await page.waitForTimeout(250);
+  await shot("spectrum");
+  writeFileSync(
+    resolve(process.argv[2], "spectrum.json.raw"),
+    JSON.stringify(
+      (await observe()).nodes.find((n) => n.role === "canvas").bounds,
+    ),
+  );
+  await page.getByRole("button", { name: "Scope", exact: true }).click();
+  await page.waitForFunction(() => !window.packet.frame.spectrum);
   const hide = await page.locator("#hide").boundingBox();
   const hit = await observe([
     Math.floor(hide.x + hide.width / 2),
@@ -144,6 +179,23 @@ try {
   assert.equal(await checked(), !initial);
   await icons.click();
   await page.getByRole("button", { name: "Appearance", exact: true }).click();
+  for (const [style, color] of [
+    ["lab", "paper"],
+    ["space", "silver"],
+    ["cyber", "graphite"],
+  ]) {
+    await page.locator(`#looks button[data-look=${style}]`).click();
+    await page.locator(`#themes button[data-id=${color}]`).click();
+  }
+  await page.getByRole("button", { name: "Reset design" }).click();
+  for (const [style, color] of [
+    ["cyber", "arc"],
+    ["lab", "paper"],
+    ["space", "silver"],
+  ]) {
+    await page.locator(`#looks button[data-look=${style}]`).click();
+    assert.equal((await observe()).palette, color);
+  }
   await page.locator("#looks button[data-look=cyber]").click();
   await page.locator("#themes button[data-id=graphite]").click();
   await shot("settings");
