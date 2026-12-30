@@ -55,6 +55,16 @@ pub fn start(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                         break;
                     }
                 }
+                request if request.starts_with("hit ") => {
+                    let Ok([x, y]) = serde_json::from_str::<[u32; 2]>(&request[4..]) else {
+                        break;
+                    };
+                    let script =
+                        include_str!("observe.js").replace("/*POINT*/ null", &format!("[{x},{y}]"));
+                    if window.eval(&script).is_err() {
+                        break;
+                    }
+                }
                 "reload" if recovery => {
                     if window.reload().is_err() {
                         break;

@@ -12,7 +12,9 @@ class Fixture:
         self.pid = 0
         self.window = 1
         self.document = 1
-        self.focus = 0
+        self.focus = 1
+        self.disabled = False
+        self.covered = False
         self.width = 800
         self.picker = None
         self.pressed = False
@@ -24,12 +26,13 @@ class Fixture:
         self.pid += 1
         return self.observe()
 
-    def observe(self):
+    def observe(self, point=None):
         control = dict(
             node=self.control,
             name="Grid",
             id="grid",
-            disabled=False,
+            disabled=self.disabled,
+            focused=True,
             reachable=True,
             pressed=self.pressed,
             bounds=[12, 18, 24, 12],
@@ -44,6 +47,7 @@ class Fixture:
                 document=self.document,
                 view="scope",
                 focus=self.focus,
+                hit=self.control if not self.covered else None,
                 width=self.width,
                 height=480,
                 scale=1,

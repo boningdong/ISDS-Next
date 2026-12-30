@@ -83,6 +83,29 @@ def raw(native=False):
 def identity():
     from unittest.mock import Mock
 
+    for key, code in (("disabled", "STALE_FOCUS"), ("covered", "COVERED_TARGET")):
+        app = Fixture()
+        ctl = Controller(app)
+        old = ctl.call("start", {})
+        setattr(app, key, True)
+        try:
+            if key == "disabled":
+                ctl.call("keyboard", dict(snapshot=old["snapshot"], key="Tab"))
+            else:
+                ctl.call(
+                    "pointer",
+                    dict(
+                        snapshot=old["snapshot"],
+                        ref=old["ui"]["nodes"][0]["ref"],
+                        x=0.343,
+                        y=0.684,
+                    ),
+                )
+        except Rejected as exc:
+            assert str(exc) == code and ctl.inputs == app.count == 0
+        else:
+            raise AssertionError(key)
+
     failed = Fixture()
     failed.stop = Mock(side_effect=TimeoutError("modal"))
     controller = Controller(failed)

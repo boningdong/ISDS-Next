@@ -1,6 +1,6 @@
 // Headless browser evidence has no native window or desktop automation access.
 import { createRequire } from "node:module";
-import { realpathSync, writeFileSync } from "node:fs";
+import { realpathSync, writeFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -57,6 +57,10 @@ try {
     window.isTauri = true;
     window.__TAURI_INTERNALS__ = {
       invoke: async (cmd, args) => {
+        if (cmd === "observation") {
+          window.observed = args.snapshot;
+          return;
+        }
         const result = await window.exchange(cmd, args);
         if (result.Err) throw result.Err;
         if (cmd !== "poll") return result.Ok;
@@ -94,6 +98,24 @@ try {
     return colored > 500;
   });
   await shot("scope");
+  const observer = readFileSync("src-tauri/src/observe.js", "utf8");
+  async function observe(point = null) {
+    await page.evaluate(
+      observer.replace("/*POINT*/ null", JSON.stringify(point)),
+    );
+    return page.evaluate(() => window.observed);
+  }
+  const canvas = (await observe()).nodes.find((n) => n.role === "canvas");
+  const hide = await page.locator("#hide").boundingBox();
+  const hit = await observe([
+    Math.floor(hide.x + hide.width / 2),
+    Math.floor(hide.y + hide.height / 2),
+  ]);
+  assert(
+    canvas.reachable &&
+      hit.hit !== canvas.node &&
+      hit.nodes.find((n) => n.id === "hide").node === hit.hit,
+  );
   const rate = page.locator("#rate");
   await rate.press("4");
   await page.waitForFunction(() => window.packet.rate === 4000000);
@@ -112,6 +134,16 @@ try {
   await page.locator("#pause").click();
   await page.getByText(/Simulated · Paused/).waitFor();
   await page.locator("#gear").click();
+  await page.getByRole("button", { name: "Measurements", exact: true }).click();
+  const icons = page.getByLabel("Label icons");
+  const checked = async () =>
+    (await observe()).nodes.find((n) => n.name === "Label icons").checked;
+  const initial = await checked();
+  assert.equal(typeof initial, "boolean");
+  await icons.click();
+  assert.equal(await checked(), !initial);
+  await icons.click();
+  await page.getByRole("button", { name: "Appearance", exact: true }).click();
   await page.locator("#looks button[data-look=cyber]").click();
   await page.locator("#themes button[data-id=graphite]").click();
   await shot("settings");

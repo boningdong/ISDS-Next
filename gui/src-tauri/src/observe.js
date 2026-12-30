@@ -11,9 +11,15 @@
   const modal = document.querySelector("dialog[open]");
   const scope = modal ?? document;
   const nodes = [];
-  for (const el of scope.querySelectorAll(
-    "input,button,select,canvas,summary,[role=slider],output",
-  )) {
+  const point = /*POINT*/ null;
+  const actual =
+    point &&
+    document.elementFromPoint(
+      point[0] / devicePixelRatio,
+      point[1] / devicePixelRatio,
+    );
+  const selector = "input,button,select,canvas,summary,[role=slider],output";
+  for (const el of scope.querySelectorAll(selector)) {
     const { x, y, width, height } = el.getBoundingClientRect();
     if (!width || !height || getComputedStyle(el).visibility !== "visible")
       continue;
@@ -33,7 +39,11 @@
       option: el.dataset.id ?? el.dataset.look,
       value: el.value ?? el.getAttribute("aria-valuenow"),
       pressed: el.getAttribute("aria-pressed"),
-      disabled: !!el.disabled,
+      checked:
+        el.type === "checkbox" || el.type === "radio"
+          ? el.checked
+          : el.getAttribute("aria-checked"),
+      disabled: el.matches(":disabled,[aria-disabled=true]"),
       focused: document.activeElement === el,
       reachable: !!hit && el.contains(hit),
       bounds: [x, y, width, height],
@@ -55,6 +65,10 @@
       nodes,
       text: document.body.innerText.slice(0, 8192),
       focus: identity(document.activeElement),
+      bodyFocus: document.activeElement === document.body && !modal,
+      hit: actual?.closest(selector)
+        ? identity(actual.closest(selector))
+        : null,
       width: innerWidth,
       height: innerHeight,
       scale: devicePixelRatio,

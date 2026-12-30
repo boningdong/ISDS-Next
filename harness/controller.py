@@ -1,6 +1,7 @@
 """One serial application owner. Public UI references never encode selectors."""
 
 import secrets
+from .native.display import point
 
 
 class Rejected(RuntimeError):
@@ -57,6 +58,19 @@ class Controller:
             if state["ui"][key] != old["ui"][key] or state["origin"] != old["origin"]:
                 raise Rejected("LAYOUT_CHANGED")
         if "ref" not in args:
+            if "key" in args:
+                ui = state["ui"]
+                focused = [n for n in ui["nodes"] if n.get("focused")]
+                if not focused and ui.get("bodyFocus") and old["ui"].get("bodyFocus"):
+                    return None
+                if (
+                    len(focused) != 1
+                    or focused[0]["node"] != ui["focus"]
+                    or focused[0] not in old["ui"]["nodes"]
+                    or focused[0]["disabled"]
+                    or not focused[0]["reachable"]
+                ):
+                    raise Rejected("STALE_FOCUS")
             return None
         node = self.refs.get(args["ref"])
         if not node or node not in state["ui"]["nodes"]:
@@ -95,6 +109,16 @@ class Controller:
             ]
             return result
         node = self.target(state, args)
+        if name == "pointer":
+            px = point(
+                node, args.get("x", 0.5), args.get("y", 0.5), state["ui"]["scale"]
+            )
+            if min(px) < 0:
+                raise Rejected("OUTSIDE_VIEWPORT")
+            state = self.observe(self.app.observe(px))
+            node = self.target(state, args)
+            if state["ui"]["hit"] != node["node"]:
+                raise Rejected("COVERED_TARGET")
         self.snapshot = None
         self.inputs += 1
         details = self.app.execute(name, args, state, node)

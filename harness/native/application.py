@@ -91,12 +91,12 @@ class Application:
             time.sleep(0.1)
         raise RuntimeError("Startup state missing")
 
-    def observe(self):
+    def observe(self, point=None):
         require(self.process.poll() is None, "Application exited")
         win = self.display.window(self.process.pid, "ISDS Next")
         require(win == self.window, "Window replaced")
         geo = self.display.check(win)
-        self.send("observe")
+        self.send("observe" if point is None else "hit " + json.dumps(point))
         result = json.loads(self.line(3))
         ui = result["ui"]
         require(
