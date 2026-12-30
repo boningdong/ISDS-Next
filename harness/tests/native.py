@@ -8,6 +8,25 @@ from .scope import Scope
 from ..evidence import output
 
 
+async def isolation(scope):
+    await scope.simulator()
+    c = scope.c
+    live = await c.call("diagnostics")
+    assert live["source"] == "linux-native"
+    assert live["session"]["source"] == "Simulated"
+    assert live["webkit"]["pid"] == live["process"]
+    assert live["webkit"]["child"] == live["webProcess"]
+    assert live["webkit"]["source"] == "application"
+    assert live["webkit"]["sandbox"] in ("enabled", "disabled", "unknown")
+    assert live["factory"] == 3 and live["discovery"] == 1
+    await scope.progress()
+    replay = await c.call("restart", replay=True)
+    assert replay["painted"] and replay["process"] != live["process"]
+    assert replay["session"]["player"] and not replay["session"]["owner"]
+    assert replay["factory"] == replay["discovery"] == 0
+    await scope.shot()
+
+
 async def lifecycle():
     from .pipe import interruptions
 
@@ -34,10 +53,33 @@ async def lifecycle():
 async def identity(scope):
     await scope.simulator()
     c = scope.c
+    await c.call("resize", width=1440, height=900)
+    if scope.node("float")["name"] == "Float":
+        await scope.pointer("float")
+    plot = scope.node("Two-channel oscilloscope")
+    x, y, w, h = plot["bounds"]
+    a, b, u, v = scope.node("hide")["bounds"]
+    count = c.state["inputs"]
+    await c.call(
+        "pointer",
+        action="click",
+        ref=plot["ref"],
+        x=(a + u / 2 - x) / w,
+        y=(b + v / 2 - y) / h,
+        error="COVERED_TARGET",
+    )
+    assert (await c.call("diagnostics"))["inputs"] == count + 1
+    assert scope.node("hide")["name"] == "Hide"
+    await scope.pointer("float")
     old = scope.node("grid")["ref"]
     token = c.state["snapshot"]
     await scope.pointer("gear")
     await c.call("keyboard", key="Escape", snapshot=token, error="STALE_SNAPSHOT")
+    await scope.pointer("Measurements")
+    checked = scope.node("Label icons")["checked"]
+    assert type(checked) is bool
+    await scope.pointer("Label icons")
+    assert scope.node("Label icons")["checked"] is not checked
     await scope.key("Escape")
     await c.call("pointer", action="click", ref=old, error="STALE_TARGET")
     assert scope.node("grid")["pressed"] == "true"
@@ -47,10 +89,17 @@ async def identity(scope):
     await c.call(
         "pointer", action="click", ref=old, runId="0" * 32, error="STALE_GENERATION"
     )
+    await scope.pointer("library")
+    await c.call("prepare_dialog", selection="fixture")
     before = c.state["ui"]["document"]
     await c.call("recover", action="reload")
     assert c.state["ui"]["document"] != before
     await c.call("pointer", action="click", ref=old, error="STALE_TARGET")
+    await scope.wait("3.30 V")
+    await scope.pointer("library")
+    await scope.pointer("Open .isds file")
+    await asyncio.sleep(0.3)
+    assert not (await c.call("snapshot"))["session"]["player"]
 
 
 async def recovery(scope):
@@ -119,6 +168,7 @@ async def scenario(suite):
             await visual(scope)
         else:
             await {
+                "isolation": isolation,
                 "simulator": Scope.signals,
                 "interaction": Scope.gestures,
                 "identity": identity,

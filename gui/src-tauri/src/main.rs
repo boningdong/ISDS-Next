@@ -52,6 +52,13 @@ fn main() {
         });
     #[cfg(feature = "desktop-harness")]
     let builder = builder
+        .on_page_load(|_, event| {
+            if event.event() == tauri::webview::PageLoadEvent::Finished
+                && harness::bundled(event.url())
+            {
+                println!("bundled:ready");
+            }
+        })
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("offline-navigation")
                 .on_navigation(|_, url| harness::bundled(url))

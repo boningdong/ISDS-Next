@@ -3,6 +3,7 @@
 import sys
 
 NATIVE = (
+    "isolation",
     "mcp",
     "identity",
     "simulator",
@@ -32,7 +33,7 @@ def main(args):
 
         results = {}
         for suite in (*PORTABLE, "preflight", *NATIVE):
-            if suite in NATIVE and results["preflight"]:
+            if suite in NATIVE and (results["preflight"] or results.get("isolation")):
                 results[suite] = "BLOCKED"
             else:
                 results[suite] = subprocess.run(

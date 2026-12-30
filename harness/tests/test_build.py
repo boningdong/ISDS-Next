@@ -4,6 +4,21 @@ from ..container.build import allowed, image_record
 
 
 class Inputs(unittest.TestCase):
+    def test_adjacent_startup_reports(self):
+        import os
+        from types import SimpleNamespace
+        from ..native.application import Application
+
+        app = Application.__new__(Application)
+        app.buffer = bytearray()
+        read, write = os.pipe()
+        with os.fdopen(read, "rb") as reader, os.fdopen(write, "wb") as writer:
+            app.process = SimpleNamespace(stdout=reader)
+            writer.write(b"sandbox:disabled\nbundled:ready\n")
+            writer.flush()
+            self.assertEqual(app.line(1), b"sandbox:disabled")
+            self.assertEqual(app.line(1), b"bundled:ready")
+
     def test_archive_inventory(self):
         import io
         import tarfile
@@ -46,6 +61,15 @@ class Inputs(unittest.TestCase):
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
             self.assertEqual(tar.getnames(), expected)
         self.assertEqual(list(metadata["files"]), expected)
+        from ..evidence import digest
+
+        self.assertEqual(metadata["files"], dict.fromkeys(expected, digest(b"x")))
+        tree += b"120000 blob 999\tgui/public/OFL.txt\0"
+        with (
+            patch("harness.container.build.run", side_effect=git),
+            self.assertRaises(ValueError),
+        ):
+            snapshot()
 
     def test_verified_build_reuses_exact_commit_and_refuses_drift(self):
         import json

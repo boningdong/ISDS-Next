@@ -112,7 +112,8 @@ A failed prerequisite produces a nonzero result; native tests stay blocked.
 
 | Native suite  | What the host client checks                                    |
 | ------------- | -------------------------------------------------------------- |
-| `mcp`         | SDK discovery and input, native PNG, restart, stale input, EOF |
+| `isolation`   | Refusal, retry, simulator and generated replay on private Xvfb |
+| `mcp`         | SDK input, native PNGs, pause/resume, restart, stale input, EOF |
 | `identity`    | Navigation, resize, reload, cross-run input                    |
 | `simulator`   | Session progress, rates, readings, trigger, hold and spectrum  |
 | `interaction` | Keyboard, overview, trigger and cursor drags, compact controls |
@@ -120,7 +121,11 @@ A failed prerequisite produces a nonzero result; native tests stay blocked.
 | `visual`      | Paired screenshots for 18 combinations and Settings persistence |
 | `lifecycle`   | Concurrent desktops, native close cancellation and reopen      |
 | `recovery`    | Interrupted recording, simulated crash and failed finalization |
-| `limits`      | Two 30-second trials per sampling cadence; app RSS and CPU    |
+| `limits`      | Two 30-second trials each with responsive and blocked readers |
+
+`test limits` records application RSS and CPU, server peak memory and CPU, progress, latency and shutdown.
+Each stalled trial leaves stdin open and stdout unread during a final request burst and requires a writer timeout and a usable new session.
+Run `python -m harness.tests.load` after building the offline example for a separate transport check with a Rust simulator and no desktop.
 
 Use a separate private output root per builder.
 Each run produces a random subdirectory with numbered events, PNGs, an inventory and a final disposition.

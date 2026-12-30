@@ -91,7 +91,9 @@ class Runtime:
                 raise Rejected("NOT_RUNNING")
         if name == "stop":
             return self.close()
-        if not self.evidence.room(2, 11 << 20):
+        # Restart can retain both a close confirmation and a fresh launch PNG.
+        files, mib = (3, 21) if name == "restart" else (2, 11)
+        if not self.evidence.room(files, mib << 20):
             raise Rejected("EVIDENCE_FULL")
         if name == "restart":
             self.stage = "restarting"

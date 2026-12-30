@@ -61,11 +61,23 @@ class Application:
         self.process.stdin.flush()
 
     def line(self, timeout):
-        require(
-            select.select([self.process.stdout], [], [], timeout)[0], "Desktop timeout"
-        )
-        line = self.process.stdout.readline(262146)
-        require(line.endswith(b"\n"), "Desktop disconnected")
+        # The context and load notifications may arrive in a single pipe read.
+        end = time.monotonic() + timeout
+        stream = self.process.stdout
+        while b"\n" not in self.buffer:
+            remaining = end - time.monotonic()
+            require(
+                remaining > 0 and select.select([stream], [], [], remaining)[0],
+                "Desktop timeout",
+            )
+            chunk = os.read(stream.fileno(), 65536)
+            require(
+                chunk and len(self.buffer) <= 262144,
+                "Desktop disconnected or oversized reply",
+            )
+            self.buffer.extend(chunk)
+        line, _, self.buffer = self.buffer.partition(b"\n")
+        require(len(line) <= 262144, "Oversized desktop reply")
         return line.strip()
 
     def launch(self, replay):
@@ -89,10 +101,15 @@ class Application:
         if replay:
             args.append("--offline")
             self.prepare("fixture")
+        self.buffer = bytearray()
         self.process = subprocess.Popen(
             args, cwd=self.home, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE
         )
         line = self.line(10)
+        if line == b"bundled:ready":
+            line = self.line(10)
+        else:
+            require(self.line(10) == b"bundled:ready", "Bundled page did not load")
         require(
             line in (b"sandbox:enabled", b"sandbox:disabled", b"sandbox:unknown"),
             "Missing application WebKit report",
@@ -231,6 +248,10 @@ class Application:
                 destination.mkdir()
                 try:
                     image = self.display.close(self.window, self.process, True)
+                    require(
+                        self.line(6) == b"bundled:ready",
+                        "Missing shutdown recovery reload",
+                    )
                     self.send("verify_failure")
                     require(
                         self.line(3) == b"publication failed",
@@ -242,7 +263,7 @@ class Application:
                 self.display.focus(self.window)
                 return {"png": png(image)}
             self.send(action)
-            time.sleep(0.6)
+            require(self.line(8) == b"bundled:ready", "Reload did not finish")
         elif name == "cancel_close":
             require(state["session"]["owner"], "No owner prompt")
             image = self.display.close(self.window, self.process, True, True)
