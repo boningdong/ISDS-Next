@@ -31,7 +31,15 @@ def pairs(run):
             (run / result["image"]["artifact"]["name"], ui)
         )
     assert len(frames) == 24
-    return frames
+    measured = {}
+    for key, captures in frames.items():
+        # Fixed roles, never select frames based on their pixel differences.
+        transition, ready, confirmation, first, second = captures
+        assert all(
+            ui == first[1] for _, ui in (transition, ready, confirmation, second)
+        ), key
+        measured[key] = first, second
+    return measured
 
 
 def maximum(rgb):

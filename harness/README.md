@@ -129,20 +129,39 @@ A failed prerequisite produces a nonzero result; native tests stay blocked.
 | `recovery`    | Interrupted recording, simulated crash and failed finalization |
 | `limits`      | Two 30-second trials each with responsive and blocked readers |
 
+### Drag evidence
+
+The harness-only observer keeps the last 32 pointer, capture, resize and blur events per document.
+Drag evidence associates DOM event timestamps and pointer IDs with X11 window coordinates, origin, monotonic dispatch times and observed cursor separation.
+The controller waits for captured motion at the first step and at the destination with the primary button still held.
+It uses a four-second observation deadline and always attempts release.
+After a resize at step five it requires capture loss, uncaptured motion and unchanged separation through release.
+`DRAG_UNCERTAIN` means delivery or release could not be confirmed; inspect the retained event and refresh state before deciding how to proceed.
+Never automatically resend that action.
+
+`test interaction` checks both the held reading and the rendered cursor stroke.
+At scale one, truncate the requested X coordinate to an integer, subtract the canvas origin and 58 px left inset, then divide by the plot width (canvas width minus 80 px).
+The other cursor stays at 65% of the ten-division span; only the displayed 0.1 µs rounding is allowed.
+`test fault` rejects intermediate stops at 615.5, 485.5 and 464.4 µs for the 443.4 µs destination.
+
 ### Visual comparisons
 
 `test visual` runs two sequential disposable desktops and records a separate comparison directory with run IDs, PNG differences and per-case counts.
 Each input is sent once; the client waits up to six seconds for the expected selection and matching focus and layout across consecutive observations.
-Within a desktop both RGB images of each pair must match exactly.
+After keyboard return the client verifies visible Settings focus, hovers Settings once, then parks on the plot at 65% width and 55% height.
+It verifies actual X11 position, canvas hover, absence of Settings hover, layout, fonts and paused replay frame 1/4.
+Compact layouts park after hiding the floating readings.
+Each case retains three fixed warm-up screenshots followed by exactly two measured frames.
+The first permits a presentation transition; warm-ups two and three and both measured frames must be identical in full RGB.
+An unstable warm-up or measured pair fails immediately, without searching subsequent frames.
 For each channel the generated 1 V sine must follow the phase of samples 7000–8999 at 1 MSa/s, with periods of 400 and 200 samples and eight vertical divisions per channel.
 The two-pixel radius accounts for stroke width and rounding; at least 65% of columns must match independently per channel because the floating readout can obscure part of a trace.
 The least visible channel in the reference captures still matched 71%.
 
 Across desktops the controls, bounds, focus, text, scale and both canvas trace color masks must match exactly.
 The full RGB comparison permits a difference only within the local 3×3 contrast in both images, so flat pixels must match.
-The observed text and control edge variation reached 0.761% of pixels, 77 levels peak and 0.033 levels averaged over the frame, using the largest absolute RGB component per pixel.
-The limits are 1%, 80 and 0.05 respectively; no region is skipped.
-The underlying rasterization cause is unconfirmed.
+The limits are 1% of pixels, 80 levels peak and 0.05 levels averaged over the frame, using the largest absolute RGB component per pixel; no region is skipped.
+Different hover histories can change the rounded focus outline even with identical bounds and focus.
 
 ### Resource checks
 

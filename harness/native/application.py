@@ -168,6 +168,8 @@ class Application:
             "Unexpected instrument source",
         )
         ui = result["ui"]
+        pointer = win.query_pointer()
+        ui["pointerPosition"] = [pointer.win_x, pointer.win_y]
         require(
             (ui["width"] * ui["scale"], ui["height"] * ui["scale"])
             == (geo.width, geo.height),

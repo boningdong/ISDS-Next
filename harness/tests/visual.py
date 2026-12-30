@@ -201,6 +201,76 @@ async def settled(scope, name, pressed=None, **expected):
     await scope.until(ready, (name, expected))
 
 
+async def replay_pair(scope, style, palette, size):
+    """Use the same repaint history and a fixed number of frames on every run."""
+    canvas = "Two-channel oscilloscope"
+    full = size == (1440, 900)
+    gear = scope.node("gear")
+    plot = scope.node(canvas)
+    document = scope.ui["document"]
+    generation = scope.c.state["session"]["generation"]
+
+    def position(node, x, y):
+        left, top, width, height = node["bounds"]
+        return [int(left + x * width), int(top + y * height)]
+
+    if full:
+        assert gear["focused"] and scope.ui["focusVisible"]
+        await scope.pointer("gear", "hover")
+        await scope.until(
+            lambda ui: ui["gearHovered"]
+            and ui["pointerPosition"] == position(gear, 0.5, 0.5),
+            "Settings hover",
+        )
+        assert scope.node("gear")["focused"] and scope.ui["focusVisible"]
+
+    # The controller checks the actual element at this offset before dispatch.
+    park = position(plot, 0.65, 0.55)
+    await scope.pointer(canvas, "hover", x=0.65, y=0.55)
+    await scope.until(
+        lambda ui: ui["pointerPosition"] == park
+        and ui["canvasHovered"]
+        and not ui["gearHovered"],
+        "pointer parked on plot",
+    )
+
+    def verify():
+        ui = scope.ui
+        assert ui["document"] == document and ui["scale"] == 1
+        assert scope.c.state["session"]["generation"] == generation
+        assert scope.c.state["session"]["player"] and "1/4" in ui["text"]
+        assert "Recorded · Paused" in ui["text"]
+        assert (ui["width"], ui["height"]) == size and ui["fonts"] == "loaded"
+        assert (ui["style"], ui["palette"]) == (style, palette)
+        assert (
+            ui["pointerPosition"] == park
+            and ui["canvasHovered"]
+            and not ui["gearHovered"]
+        )
+        assert scope.node(canvas)["bounds"] == plot["bounds"]
+        assert scope.node("gear")["bounds"] == gear["bounds"]
+        if full:
+            assert scope.node("gear")["focused"] and ui["focusVisible"]
+
+    async def frame():
+        image = await scope.shot()
+        verify()
+        assert image.size == size
+        return image
+
+    verify()
+    # Three retained warm-up captures: allow the first presentation to change,
+    # require the next two to agree before measuring a separate, single pair.
+    await frame()
+    ready = await frame()
+    compare(ready, await frame())
+    first = await frame()
+    compare(ready, first)
+    traces(region(first, plot), palette, style)
+    compare(first, await frame())
+    print(style, palette, size, "identical paired native frames")
+
+
 async def visual(scope):
     negative()
     c = scope.c
@@ -238,14 +308,7 @@ async def visual(scope):
             await settled(
                 scope, "gear", "false", style=style, palette=palette, fonts="loaded"
             )
-            first = await scope.shot()
-            assert scope.ui["fonts"] == "loaded"
-            assert (scope.ui["style"], scope.ui["palette"]) == (style, palette)
-            traces(
-                region(first, scope.node("Two-channel oscilloscope")), palette, style
-            )
-            compare(first, await scope.shot())
-            print(style, palette, "identical paired native frames")
+            await replay_pair(scope, style, palette, (1440, 900))
         for w, h in ((760, 480), (390, 844)):
             await c.call("resize", width=w, height=h)
             await scope.wait_control("Hide")
@@ -254,11 +317,7 @@ async def visual(scope):
             # The floating measurements can cover the canvas center in compact mode.
             await scope.pointer("hide")
             await settled(scope, "Show")
-            clear = await scope.shot()
-            traces(
-                region(clear, scope.node("Two-channel oscilloscope")), "orbit", style
-            )
-            compare(clear, await scope.shot())
+            await replay_pair(scope, style, "orbit", (w, h))
             await scope.pointer("hide")
             await settled(scope, "Hide")
     await c.call("resize", width=1440, height=900)

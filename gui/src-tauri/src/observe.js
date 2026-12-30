@@ -101,6 +101,9 @@
       text: document.body.innerText.slice(0, 8192),
       delta: document.querySelector("#delta")?.innerText,
       focus: identity(document.activeElement),
+      focusVisible: document.activeElement.matches(":focus-visible"),
+      gearHovered: !!document.querySelector("#gear:hover"),
+      canvasHovered: !!document.querySelector("canvas:hover"),
       bodyFocus: document.activeElement === document.body && !modal,
       hit: actual?.closest(selector)
         ? identity(actual.closest(selector))
