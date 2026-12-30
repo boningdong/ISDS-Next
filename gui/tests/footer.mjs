@@ -101,6 +101,7 @@ export async function checkFooter(page, output) {
       const h = structuredClone(window.latest);
       Object.assign(h.frame, {
         length: 16384,
+        total: 16384e6 / h.frame.rate,
         estimated: true,
         unknown: true,
         continuity: "Unknown",
