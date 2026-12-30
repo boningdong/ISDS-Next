@@ -1,4 +1,4 @@
-import type { Frame } from "../backend/session";
+import { type Frame, scopePanMax } from "../backend/session";
 
 // The packet already places trace points in these two coordinate systems.
 export function timeWindow(f: Frame) {
@@ -12,7 +12,7 @@ export function timeWindow(f: Frame) {
     duration,
     pan: f.pan,
     min: start,
-    max: end - 1e6 / f.rate,
+    max: scopePanMax(end, 1e6 / f.rate, f.length),
     view: [(left - first) / duration, (right - first) / duration],
     overview: [(start - first) / duration, (end - first) / duration],
     plot: [

@@ -31,7 +31,10 @@ impl Window {
         let origin = event.map_or(count / 2., |k| k as f64);
         let dt = 1e6 / rate;
         let capture = -origin * dt..(count - origin) * dt;
-        let pan = v.pan.clamp(capture.start, (count - 1. - origin) * dt);
+        // A singleton's only sample precedes its midpoint by half a period.
+        // Keep both that sample and the zero-pan reference reachable.
+        let last = (count - 1. - origin) * dt;
+        let pan = v.pan.clamp(capture.start, last.max(0.));
         let span = 10. * f64::from(v.time_us);
         let periods = span * rate / 1e6;
         let left = origin + pan / dt - periods / 2.;
@@ -180,6 +183,24 @@ mod tests {
         data.clear();
         reduce(&mut data, &long, 4096, 0, &[], Some(w.plot));
         points(&data);
+    }
+
+    #[test]
+    fn singleton_replay_can_recenter_between_samples() {
+        let window = |time, pan| Window::new(1, 1000., None, &view(time, pan));
+        let wide = window(200, 0.);
+        assert_eq!(wide.capture, -500.0..500.);
+        assert_eq!(wide.pan, 0.);
+        assert_eq!(wide.plot.position(0), 0.25);
+        let first = window(20, -1000.);
+        assert_eq!(first.pan, -500.);
+        assert_eq!(first.visible, 0..1);
+        for pan in [0., 1000.] {
+            let centered = window(20, pan);
+            assert_eq!(centered.pan, 0.);
+            assert!(centered.visible.is_empty());
+            assert_eq!(centered.overview.position(0), 0.);
+        }
     }
 
     #[test]

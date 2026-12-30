@@ -35,6 +35,11 @@ export async function connect(generation: number, simulator = false) {
 const finite = z.number().finite();
 export const times = [20, 50, 100, 200, 500, 1000, 1500];
 const values = z.array(finite.nullable()).length(5).nullable();
+// Zero pan is the midpoint, even when the only sample is before it.
+export function scopePanMax(end: number, period: number, length: number) {
+  return length === 1 ? 0 : end - period;
+}
+
 const frame = z
   .object({
     trigger,
@@ -65,7 +70,9 @@ const frame = z
       Math.abs(f.total - dt * f.length) <= tolerance &&
       end > 0 &&
       f.pan >= f.captureStart - tolerance &&
-      f.pan <= end - (f.spectrum ? dt / 2 : dt) + tolerance &&
+      f.pan <=
+        (f.spectrum ? end - dt / 2 : scopePanMax(end, dt, f.length)) +
+          tolerance &&
       (f.spectrum ? f.span <= f.total + tolerance : times.includes(f.span / 10))
     );
   }, "Invalid time window");

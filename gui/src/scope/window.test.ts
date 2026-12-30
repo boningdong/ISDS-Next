@@ -2,7 +2,7 @@ import { test, expect } from "vitest";
 import { decode } from "../backend/session";
 import { timeWindow } from "./window";
 
-function packet(fields = {}, point = 0.5) {
+function packet(fields = {}, point: number | null = 0.5) {
   const frame = {
     trigger: { source: 1, level: 0.5, mode: 0, falling: false },
     number: "2",
@@ -43,12 +43,13 @@ function packet(fields = {}, point = 0.5) {
       player: null,
     }),
   );
-  const data = new ArrayBuffer(4 + header.length + 4 * 12),
+  const stride = point === null ? 4 : 12;
+  const data = new ArrayBuffer(4 + header.length + 4 * stride),
     v = new DataView(data);
   v.setUint32(0, header.length, true);
   new Uint8Array(data, 4, header.length).set(header);
-  for (let i = 0; i < 4; i++) {
-    const pos = 4 + header.length + i * 12;
+  for (let i = 0; point !== null && i < 4; i++) {
+    const pos = 4 + header.length + i * stride;
     v.setUint32(pos, 1, true);
     v.setFloat32(pos + 4, point, true);
   }
@@ -65,6 +66,25 @@ test("navigator and capture share one time axis across partial overlap", () => {
   expect(p.view).toEqual([0, 200 / 1086.5]);
   expect(p.overview).toEqual([62.5 / 1086.5, 1]);
   expect(p.plot).toEqual([62.5 / 200, 1]);
+});
+test("singleton replay allows the sample and the midpoint after zoom", () => {
+  const fields = {
+    rate: 1000,
+    length: 1,
+    total: 1000,
+    captureStart: -500,
+    hit: false,
+  };
+  const centered = timeWindow(decode(packet(fields, 0.25)).status.frame!);
+  expect([centered.min, centered.max]).toEqual([-500, 0]);
+  const zoom = timeWindow(
+    decode(packet({ ...fields, span: 200 }, null)).status.frame!,
+  );
+  expect(zoom.view).toEqual([0.4, 0.6]);
+  expect(zoom.missing).toBe(false);
+  expect(decode(packet({ ...fields, pan: -500 })).status.frame?.pan).toBe(-500);
+  for (const pan of [-501, 1])
+    expect(() => decode(packet({ ...fields, pan }))).toThrow();
 });
 test("invalid clocks, offsets, trace data and lengths fail closed", () => {
   for (const fields of [
