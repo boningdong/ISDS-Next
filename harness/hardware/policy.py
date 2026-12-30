@@ -109,17 +109,26 @@ class Slot:
         self.last_time = value
         return value
 
-    def vacancy(self, side):
-        check = self.host.vacancy(side)
+    def checked(self, operation, *args, deadline=300):
+        require(self.now() + self.margin < deadline, "insufficient time")
+        result = operation(*args)
+        require(self.now() < deadline, "operation exceeded deadline")
+        return result
+
+    def vacancy(self, side, deadline=300):
+        prior = self.phase
+        self.phase = "ownership unverified"
+        check = self.checked(self.host.vacancy, side, deadline=deadline)
         require(
             all(v is True for k, v in vars(check).items() if k != "lock_identity")
             and check.lock_identity
             and self.locks.setdefault(side, check.lock_identity) == check.lock_identity,
             "uncertain " + side + " ownership",
         )
+        self.phase = prior
 
     def transfer(self):
-        self.setup = self.host.clearance()
+        self.setup = self.checked(self.host.clearance, deadline=120)
         self.margin = self.setup.margin_seconds
         require(
             0 < self.margin < 15
@@ -128,13 +137,13 @@ class Slot:
             ),
             "missing clearance",
         )
-        self.vacancy("host")
-        identities = self.host.identify()
+        self.vacancy("host", 120)
+        identities = self.checked(self.host.identify, deadline=120)
         require(len(identities) == 1 and identities[0], "ambiguous instrument")
         self.token = identities[0]
         require(self.now() + self.margin < 120, "setup deadline")
         self.phase = "uncertain transfer"
-        route = self.host.attach(self.token)
+        route = self.checked(self.host.attach, self.token, deadline=120)
         require(
             route.correlation == self.token
             and route.logic
@@ -145,30 +154,39 @@ class Slot:
             and route.no_claimant,
             "uncertain routing",
         )
+        require(
+            self.checked(self.host.prepare, route, deadline=120), "runtime unavailable"
+        )
         self.phase = "attached"
-        require(self.host.prepare(route), "runtime unavailable")
 
     def close(self):
         # Never repeat an outstanding close or infer release from a missing window.
         self.phase = "close pending"
         require(
-            self.now() <= self.close_deadline and self.host.safe_prompt(),
+            self.checked(self.host.safe_prompt, deadline=self.close_deadline),
             "unsafe close",
         )
         request = self.now()
         require(
-            request <= self.close_deadline and self.host.close_confirmed(),
+            request <= self.close_deadline
+            and self.checked(self.host.close_confirmed, deadline=request + 15),
             "close failed",
         )
-        require(self.host.released(), "release uncertain")
-        self.vacancy("guest")
+        require(
+            self.checked(self.host.released, deadline=request + 15) is True,
+            "release uncertain",
+        )
+        self.vacancy("guest", request + 15)
         require(self.now() <= request + 15, "close timed out")
         self.phase = "attached"
 
     def run(self, index, previous, deadline):
-        self.vacancy("host")
-        self.vacancy("guest")
-        require(self.host.clearance() == self.setup, "changed clearance")
+        self.vacancy("host", deadline)
+        self.vacancy("guest", deadline)
+        require(
+            self.checked(self.host.clearance, deadline=deadline) == self.setup,
+            "changed clearance",
+        )
         start = self.now()
         require(
             start + self.margin < deadline and start + 45 + self.margin < 240,
@@ -176,11 +194,14 @@ class Slot:
         )
         self.close_deadline = start + 30
         self.phase = "uncertain launch"
-        require(self.host.launch(index), "launch failed")
+        require(
+            self.checked(self.host.launch, index, deadline=self.close_deadline),
+            "launch failed",
+        )
         self.phase = "active"
         last = None
         for _ in range(3):
-            item = self.host.observe()
+            item = self.checked(self.host.observe, deadline=self.close_deadline)
             self.close_deadline = min(self.close_deadline, item.first_frame + 10)
             require(
                 start <= item.first_frame <= item.elapsed <= self.now()
@@ -222,14 +243,15 @@ class Slot:
             self.close()
         if self.phase != "attached":
             return
-        self.now()
-        require(self.host.released(), "guest release uncertain")
+        self.phase = "verifying release"
+        require(self.checked(self.host.released) is True, "guest release uncertain")
+        self.vacancy("guest")
         self.vacancy("host")
-        require(self.host.retire(), "remaining consumer")
-        self.now()
+        require(self.checked(self.host.retire) is True, "remaining consumer")
         self.phase = "uncertain return"
         require(
-            self.host.detach(self.token) and self.host.returned(self.token),
+            self.checked(self.host.detach, self.token) is True
+            and self.checked(self.host.returned, self.token) is True,
             "return failed",
         )
         self.vacancy("host")

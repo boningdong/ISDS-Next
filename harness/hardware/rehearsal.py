@@ -14,6 +14,12 @@ class Fake:
         self.count = 0
 
     def event(self, name, cost=1):
+        if self.fault == "slow_" + name and (
+            name != "release"
+            or self.run == 2
+            and sum(n == "release" for _, n in self.events) == 2
+        ):
+            cost = 300
         self.clock += cost
         self.events.append([self.clock, name])
         return self.fault != name
@@ -32,6 +38,14 @@ class Fake:
         self.event(side)
         key = side if self.fault != "copy_up" or not self.run else "changed"
         value = Vacancy(*([True] * 9), lock_identity=key)
+        if side == "guest" and (
+            self.fault == "guest_conflict"
+            or self.fault == "late_conflict"
+            and self.events[-2][1] == "release"
+            and self.run == 2
+            and sum(n == "release" for _, n in self.events) == 3
+        ):
+            return replace(value, no_claimant=False, lock_test_released=False)
         if self.fault in vars(value):
             return replace(value, **{self.fault: False})
         return value
@@ -123,7 +137,7 @@ def dry_run():
     uncertain = (
         "correlation logic matching_count exclusively_transferred unique_character_node "
         "existing_access no_claimant_route launch prompt close release retire timeout "
-        "close_timeout copy_up"
+        "close_timeout copy_up guest_conflict late_conflict slow_attach slow_release slow_retire"
     ).split()
     invalid = (
         "source role channels rate samples readable_traces qualifications_visible "
@@ -134,6 +148,7 @@ def dry_run():
         *inputs,
         *uncertain,
         *invalid,
+        "slow_detach",
         "prepare",
         "detach",
         "return",
@@ -156,6 +171,10 @@ def dry_run():
             assert "attach" not in log
         if case in uncertain:
             assert "detach" not in log and log[-1] == "unavailable", case
+        if case in ("guest_conflict", "late_conflict", "slow_release"):
+            assert "retire" not in log and log[-2] in ("guest", "release")
+        if case.startswith("slow_"):
+            assert log[-2:] == [case[5:], "unavailable"] and adapter.clock >= 300
         if case in invalid and case != "same_session":
             assert (
                 log.count("launch") == 1
