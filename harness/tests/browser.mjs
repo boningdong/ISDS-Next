@@ -234,6 +234,7 @@ try {
     await shot(`plot-${width}`);
     await page.locator("#hide").click();
   }
+  await replayTicks(page);
   assert.deepEqual(errors, []);
   console.log(
     "browser",
@@ -244,4 +245,69 @@ try {
   rust.stdin.end();
   await browser.close();
   assert.equal((await exited)[0], 0);
+}
+
+// The generated replay has an applied clock. Its negative endpoint labels
+// can be wider than the space between the last grid line and the canvas edge.
+async function replayTicks(page) {
+  await page.evaluate(() => {
+    const ctx = CanvasRenderingContext2D.prototype;
+    const clear = ctx.clearRect,
+      text = ctx.fillText;
+    ctx.clearRect = function (...args) {
+      if (this.canvas.isConnected)
+        window.axis = { frame: window.packet.frame, ticks: [] };
+      return clear.apply(this, args);
+    };
+    ctx.fillText = function (label, x, y, ...args) {
+      if (this.canvas.isConnected && y > this.canvas.clientHeight - 32) {
+        const m = this.measureText(label);
+        window.axis.ticks.push({
+          label,
+          left: x - m.actualBoundingBoxLeft,
+          right: x + m.actualBoundingBoxRight,
+        });
+      }
+      return text.call(this, label, x, y, ...args);
+    };
+  });
+  const canvas = page.locator("canvas");
+  for (const look of ["space", "lab", "cyber"]) {
+    await page.locator("#gear").click();
+    await page.locator(`#looks button[data-look=${look}]`).click();
+    await page.keyboard.press("Escape");
+    const box = await canvas.boundingBox();
+    for (const sign of [-1, 1]) {
+      const dx = sign * (look === "lab" ? 122 : 123);
+      const pan = (dx * 16000) / (box.width - 62);
+      await page.mouse.move(box.x + 180, box.y + 20);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 180 + dx, box.y + 20, { steps: 4 });
+      await page.mouse.up();
+      for (const span of [2000, 5000]) {
+        if (span === 5000) await page.locator("#plus").click();
+        await page.waitForFunction(
+          ([pan, span]) =>
+            window.axis?.frame.span === span &&
+            Math.abs(window.axis.frame.pan - pan) < 1e-6,
+          [pan, span],
+        );
+        const { frame, ticks } = await page.evaluate(() => window.axis);
+        assert.equal(frame.unknown, false);
+        assert(ticks.length >= 3);
+        for (const [i, tick] of ticks.entries()) {
+          assert(
+            tick.left >= 0 && tick.right <= box.width,
+            JSON.stringify(tick),
+          );
+          if (i) assert(tick.left - ticks[i - 1].right >= 5);
+        }
+      }
+      await canvas.press("Home");
+      await page.locator("#minus").click();
+      await page.waitForFunction(
+        () => window.axis.frame.span === 2000 && window.axis.frame.pan === 0,
+      );
+    }
+  }
 }

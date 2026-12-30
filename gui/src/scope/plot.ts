@@ -93,9 +93,9 @@ export function plot(
     W: number,
     span: number,
     font: string,
-    fitLabels: boolean,
   ) {
     ctx.font = font;
+    ctx.textAlign = "center";
     const ticks = Array.from({ length: 11 }, (_, j) => {
       const label =
         s.spectrum && !meta?.frequency
@@ -103,7 +103,12 @@ export function plot(
           : s.spectrum
             ? +(((meta?.frequency ?? 0) * j) / 10000).toFixed(2) + " kHz"
             : unit(((j - 5) * span) / 10 + (meta?.pan ?? s.pan));
-      const half = fitLabels ? ctx.measureText(label).width / 2 : 0;
+      const metrics = ctx.measureText(label);
+      const half = Math.max(
+        metrics.width / 2,
+        metrics.actualBoundingBoxLeft,
+        metrics.actualBoundingBoxRight,
+      );
       const rim = canvas.clientHeight < 150 ? 14 : 6;
       const x = Math.max(
         half + rim,
@@ -430,14 +435,7 @@ export function plot(
       ctx.globalAlpha = 1;
     }
     if (h >= 48)
-      for (const { label, x } of horizontalTicks(
-        w,
-        left,
-        W,
-        span,
-        font,
-        cyber || h < 320 || s.spectrum || !!meta?.unknown,
-      ))
+      for (const { label, x } of horizontalTicks(w, left, W, span, font))
         text(label, x, bot + (h < 150 ? 10 : 17));
     if (!s.spectrum) {
       for (let i = 0; i < 2; i++)
