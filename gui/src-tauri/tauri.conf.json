@@ -15,6 +15,6 @@
   "bundle": {
     "active": true,
     "targets": ["app","deb","nsis"],
-    "linux": {"deb": {"depends": ["libusb-1.0-0"]}}
+    "linux": {"deb": {"depends": ["libusb-1.0-0", "zenity"]}}
   }
 }

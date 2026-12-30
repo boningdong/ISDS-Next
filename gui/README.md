@@ -15,7 +15,11 @@ Use the workspace Rust toolchain, Node 22.12+ and npm.
 Install native Tauri 2 prerequisites for your host beforehand: Xcode command-line tools and libusb on macOS, WebKitGTK 4.1, GTK 3, build tools and libusb development packages on Linux, or MSVC build tools, Windows SDK and WebView2 on Windows.
 Check the native USB library and driver availability on the deployment host.
 macOS builds linked to Homebrew libusb require its matching dynamic library at runtime.
-The Debian package requires GTK 3, WebKitGTK 4.1 and `libusb-1.0-0`.
+The Debian package requires GTK 3, WebKitGTK 4.1, `libusb-1.0-0` and `zenity`.
+For unpackaged Linux builds, install Zenity and ensure `zenity --version` works on the desktop user's PATH.
+The Linux dialog backend runs Zenity for host and recording exit confirmation even when a desktop portal is available.
+Without it, closing can be vetoed without showing the prompt.
+Open and standalone playback also use Zenity when the file picker cannot send its portal request.
 Distribution needs separate dependency, license and signing review.
 
 From `gui/`, `npm ci` installs local tools from the locked registry dependencies and `npm run build` checks strict TypeScript and builds `dist/`.
@@ -26,6 +30,8 @@ Avoid concurrent Vite and Cargo builds since Vite replaces the asset directory.
 
 From `gui/`, run `npm run tauri -- build --ci -b app -- --locked` on macOS, substituting `deb` on Linux or `nsis` on Windows.
 Package tooling may download prerequisites; check authorization first.
+On Debian, preserve the production `.deb` before repeating the build with `-f offline-test` before `--`, since the output names coincide.
+Run `python3 tests/deb.py PRODUCTION.deb OFFLINE.deb` to verify mandatory dependencies on both generated packages without launching them.
 The frontend needs no remote fonts or scripts.
 The Figtree and IBM Plex Mono licenses ship in `public/`.
 
@@ -98,7 +104,8 @@ The offline factory denies device requests before election, permits simulator el
    On macOS verify the build provenance and use `python3 tests/macos.py FIXTURE_HOME "$CARGO_TARGET_DIR/debug/bundle/macos/ISDS Next.app/Contents/MacOS/isds-desktop"` from `gui/`.
    The harness checks fixture markers, creates separate private homes, logs binary identity and enables `ISDS_TEST_WINDOW=1` only for those processes.
    It runs the packaged WebKit window, resizes it, cancels then accepts native close requests and starts a second isolated process with `--offline` to reopen the new recording.
-   The native event handlers use injected confirmation answers and a fixed fixture picker in this build.
+   In `offline-test`, setting `ISDS_TEST_WINDOW` injects confirmation answers; leave it unset to exercise the real confirmation dialog.
+   The offline picker always substitutes `fixture.isds`, including when that variable is absent.
    The stage log distinguishes hidden windows from visible ones; a hidden WebKit window can suspend animation callbacks.
    Test builds allow background timers, and the application polls at reduced frequency when hidden and scheduled by the OS.
    The WebKit probe reports Canvas drawing activity and packet bytes; the process RSS measurement excludes separate WebKit services.
@@ -106,6 +113,11 @@ The offline factory denies device requests before election, permits simulator el
    On Linux use the same script only in an isolated disposable environment with `dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" env ISDS_PRIVATE_XVFB=1 python3 tests/macos.py FIXTURE_HOME VERIFIED_OFFLINE_EXECUTABLE`.
    This uses `xdotool` to drive a primary drag on the private virtual screen and tests cancellation before mouse release.
    Never set `ISDS_PRIVATE_XVFB` on a shared or physical display.
+   For a real Linux dialog check, use a device-free private display with an active WebKit sandbox, the verified offline build, a marked fixture home and both diagnostic variables unset.
+   Host Simulator, cancel close and check that the same Session continues advancing.
+   Confirm close, verify exit and reservation release, then reopen and check for a new Session.
+   Repeat for application quit and the recording guard using private simulated data.
+   Test picker cancellation and exact selection of a generated `.isds` separately through the locked `rfd` filtered picker on a private bus without a portal.
    Add `ISDS_TEST_MEASURE=1` to the fixture environment for a 30-second packet and Canvas probe at 1440×900.
    The visible window uses a 35 ms fallback timer if WebKit stops delivering animation callbacks.
    Leave the WebKit sandbox enabled and report a blocked native check if the host cannot provide it.
