@@ -91,7 +91,10 @@ pub(super) fn compete(sim: bool) {
         } else {
             assert_eq!(state.capabilities.min_samples, 16384);
             assert_eq!(state.capabilities.max_samples, 16384);
-            assert_eq!(state.capabilities.rates_hz, [1_000_000]);
+            assert_eq!(
+                state.capabilities.rates_hz,
+                [1_000_000, 4_000_000, 8_000_000, 16_000_000, 48_000_000]
+            );
             assert_eq!(
                 client.configure(
                     &state,

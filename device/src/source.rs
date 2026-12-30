@@ -43,11 +43,12 @@ impl<C: FnMut(CaptureSettings) -> Result<RawCapture, Error>> DeviceSource<C> {
         }
     }
 
-    fn validate(&self, settings: Settings) -> Result<(), SourceError> {
+    fn select(&mut self, settings: Settings) -> Result<(), SourceError> {
         self.capabilities().validate(settings)?;
-        if settings != self.settings() {
+        if settings.samples_per_channel != self.preset.samples_per_channel {
             return Err(SourceError::InvalidCount);
         }
+        self.preset.rate_hz = settings.rate_hz;
         Ok(())
     }
 }
@@ -56,7 +57,7 @@ impl<C: FnMut(CaptureSettings) -> Result<RawCapture, Error>> Source for DeviceSo
     fn capabilities(&self) -> Capabilities<'_> {
         Capabilities {
             channels: &self.preset.channels,
-            rates_hz: std::slice::from_ref(&self.preset.rate_hz),
+            rates_hz: &crate::profile::RATES,
             max_samples_per_channel: self.preset.samples_per_channel,
         }
     }
@@ -68,7 +69,7 @@ impl<C: FnMut(CaptureSettings) -> Result<RawCapture, Error>> Source for DeviceSo
         if self.failure.is_none() {
             return Err(SourceError::Stopped);
         }
-        self.validate(settings)?;
+        self.select(settings)?;
         self.running = true;
         Ok(())
     }
@@ -77,7 +78,7 @@ impl<C: FnMut(CaptureSettings) -> Result<RawCapture, Error>> Source for DeviceSo
         if !self.running {
             return Err(SourceError::Stopped);
         }
-        self.validate(settings)
+        self.select(settings)
     }
 
     fn pull(&mut self) -> Result<Frame, SourceError> {
@@ -93,6 +94,11 @@ impl<C: FnMut(CaptureSettings) -> Result<RawCapture, Error>> Source for DeviceSo
         (self.capture)(self.preset.clone())
             .map_err(CaptureFailure::Device)
             .and_then(|raw| {
+                if raw.settings != self.preset {
+                    return Err(CaptureFailure::Invalid(
+                        ConversionError::UnsupportedSettings,
+                    ));
+                }
                 raw.into_frame(self.session, number)
                     .map_err(CaptureFailure::Invalid)
             })

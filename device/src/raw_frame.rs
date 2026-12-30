@@ -39,15 +39,15 @@ pub fn bind_display_scales(
     frame: Frame,
     scales: Option<[isds_acquisition::VoltageScale; 2]>,
 ) -> Frame {
-    let preset = CaptureSettings::default();
     let meta = frame.metadata();
-    let valid = meta.requested.rate_hz == preset.rate_hz
-        && meta.requested.samples_per_channel == preset.samples_per_channel
-        && frame.channels().iter().all(|c| {
-            c.requested
-                .as_ref()
-                .is_some_and(|s| s.gain == "wide" && s.coupling == "DC")
-        });
+    let valid =
+        crate::profile::supports(meta.requested.rate_hz, meta.requested.samples_per_channel)
+            && frame.channels().iter().map(|c| c.id).eq([1, 2])
+            && frame.channels().iter().all(|c| {
+                c.requested
+                    .as_ref()
+                    .is_some_and(|s| s.gain == "wide" && s.coupling == "DC")
+            });
     frame.with_scales(scales.filter(|_| valid))
 }
 
@@ -61,7 +61,7 @@ pub(crate) fn assemble(
     let width = settings.channels.len();
     let count = settings.samples_per_channel;
     let expected = count.checked_mul(width).ok_or(ConversionError::Overflow)?;
-    if settings != CaptureSettings::default() {
+    if crate::profile::validate(&settings).is_err() {
         return Err(ConversionError::UnsupportedSettings);
     }
     if adc_codes.len() != expected {

@@ -45,14 +45,12 @@ impl<'a, T: SampleTransport> Qualified<'a, T> {
     }
 
     pub(crate) fn open(port: &'a mut T, settings: CaptureSettings) -> Result<Self, Error> {
+        profile::validate(&settings)?;
         let (scope, preset, scales) = handshake_with(port, deadline(), |bytes| {
             let (scope, preset) = profile::decode(bytes)?;
             Ok((scope, preset, profile::wide_scales(bytes)))
         })?;
         scope.validate(&settings.channels, settings.rate_hz)?;
-        if settings != profile::raw_settings() {
-            return Err(Error::UnsupportedCapture);
-        }
 
         port.diagnostic(format_args!("gain qualification={}", preset.is_some()));
         preset.ok_or(Error::GainLayout)?;

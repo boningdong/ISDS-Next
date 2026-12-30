@@ -5,11 +5,31 @@ pub(crate) use offline::wide_scales;
 #[cfg(test)]
 pub(crate) use offline::{Invalid, transition};
 
+pub(crate) const RATES: [u32; 5] = [1_000_000, 4_000_000, 8_000_000, 16_000_000, 48_000_000];
+pub(crate) const PAIRS: usize = 16_384;
+
+pub(crate) fn supports(rate: u32, count: usize) -> bool {
+    RATES.contains(&rate) && count == PAIRS
+}
+
+pub(crate) fn validate(settings: &CaptureSettings) -> Result<(), Error> {
+    if settings.channels != [1, 2] {
+        return Err(Error::Channels);
+    }
+    if !RATES.contains(&settings.rate_hz) {
+        return Err(Error::Rate);
+    }
+    if settings.samples_per_channel != PAIRS {
+        return Err(Error::UnsupportedCapture);
+    }
+    Ok(())
+}
+
 pub(crate) fn raw_settings() -> CaptureSettings {
     CaptureSettings {
         channels: vec![1, 2],
-        rate_hz: 1_000_000,
-        samples_per_channel: 16_384,
+        rate_hz: RATES[0],
+        samples_per_channel: PAIRS,
     }
 }
 
@@ -67,7 +87,7 @@ pub(crate) fn decode(bytes: &[u8; LENGTH]) -> Result<(Capabilities, Option<WideP
         .iter()
         .map(|rate| u32::from_be_bytes(*rate))
         .collect();
-    if advertised_hz != [1_000_000, 4_000_000, 8_000_000, 16_000_000, 48_000_000] {
+    if advertised_hz != RATES {
         return Err(Error::Layout);
     }
     Ok((

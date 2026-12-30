@@ -251,7 +251,8 @@ Once finish starts, check the actual destination: even a staging cleanup error c
 Run `./target/release/isds scope --device` to start or join a device session.
 Use the same software version on the host and attached terminals.
 The shared host holds one exclusive reservation across pulls, including while frozen or replaying a saved clip.
-Each pull opens the port, requests both channels at 1 MSa/s with 16,384 retained samples each, then attempts shutdown and release.
+Each pull opens the port, requests both channels at the shared session rate (default 1 MSa/s) with 16,384 retained samples each, then attempts shutdown and release.
+The [desktop selector](gui/README.md) and shared session support 1, 4, 8, 16 and 48 MSa/s requests; the terminal device view follows the session and standalone capture stays at 1 MSa/s.
 The first failure ends the session without retry or fallback.
 Exit waits for any synchronous transfer and cleanup, which can delay terminal restoration.
 On failure preserve the diagnostic and pause for an operator to check device state before further use.

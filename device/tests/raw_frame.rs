@@ -112,7 +112,7 @@ fn malformed_captures_fail_before_splitting_and_next_conversion_succeeds() {
         assert_eq!(raw.into_frame(1, 1), Err(UnsupportedSettings));
     }
     let mut raw = fixture();
-    raw.settings.rate_hz = 4_000_000;
+    raw.settings.rate_hz = 2_000_000;
     assert_eq!(raw.into_frame(1, 1), Err(UnsupportedSettings));
     let mut raw = fixture();
     raw.settings.samples_per_channel = usize::MAX;
