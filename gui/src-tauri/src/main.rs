@@ -1,8 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use isds_desktop::{State, commands};
 use tauri::Manager;
-#[cfg(feature = "offline-test")]
+#[cfg(all(feature = "offline-test", not(feature = "desktop-harness")))]
 mod diagnostic;
+#[cfg(feature = "desktop-harness")]
+mod harness;
 
 fn main() {
     let context = tauri::generate_context!();
@@ -12,11 +14,13 @@ fn main() {
             .expect("private offline home required");
         let mut private = context;
         private.config_mut().identifier.push_str(".fixture");
-        private.config_mut().app.windows[0].incognito = true;
+        private.config_mut().app.windows[0].incognito = !cfg!(feature = "desktop-harness");
+        #[cfg(not(feature = "desktop-harness"))]
         if diagnostic::enabled() {
             private.config_mut().app.windows[0].background_throttling =
                 Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
         }
+        #[cfg(not(feature = "desktop-harness"))]
         diagnostic::start();
         private
     };
@@ -25,6 +29,8 @@ fn main() {
     let builder = tauri::Builder::default()
         .manage(State::new(desktop))
         .setup(|app| {
+            #[cfg(feature = "desktop-harness")]
+            harness::start(app)?;
             #[cfg(feature = "offline-test")]
             eprintln!("stage: setup");
             #[cfg(feature = "offline-test")]
@@ -40,7 +46,16 @@ fn main() {
                 .directory = Some(path);
             Ok(())
         });
-    #[cfg(feature = "offline-test")]
+    #[cfg(feature = "desktop-harness")]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        commands::bootstrap,
+        commands::connect,
+        commands::open_file,
+        commands::poll,
+        commands::action,
+        harness::observation
+    ]);
+    #[cfg(all(feature = "offline-test", not(feature = "desktop-harness")))]
     let builder = builder
         .on_page_load(|webview, event| {
             eprintln!("stage: navigation {:?}", event.event());
@@ -95,7 +110,7 @@ fn main() {
 
 fn confirmed() -> bool {
     use rfd::{MessageButtons, MessageDialog, MessageDialogResult};
-    #[cfg(feature = "offline-test")]
+    #[cfg(all(feature = "offline-test", not(feature = "desktop-harness")))]
     if diagnostic::enabled() {
         return diagnostic::confirm();
     }
@@ -124,7 +139,7 @@ fn close(app: &tauri::AppHandle) -> bool {
         let reload = app
             .get_webview_window("main")
             .is_some_and(|w| w.reload().is_ok());
-        #[cfg(feature = "offline-test")]
+        #[cfg(all(feature = "offline-test", not(feature = "desktop-harness")))]
         if diagnostic::enabled() {
             eprintln!("stage: shutdown failed reload={reload}: {}", e.message);
             return false;

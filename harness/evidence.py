@@ -1,4 +1,5 @@
 """Private, exclusive output for trusted local checkouts."""
+
 import hashlib
 import json
 import os
@@ -44,8 +45,13 @@ class Evidence:
         with (self.path / name).open("xb") as stream:
             stream.write(data)
         self.total += len(data)
-        entry = dict(name=name, size=len(data), sha256=digest(data),
-                     timestamp=time.time(), monotonic=time.monotonic())
+        entry = dict(
+            name=name,
+            size=len(data),
+            sha256=digest(data),
+            timestamp=time.time(),
+            monotonic=time.monotonic(),
+        )
         self.files.append(entry)
         return entry
 
@@ -53,4 +59,7 @@ class Evidence:
         return self.save(name + ".json", json.dumps(data, sort_keys=True).encode())
 
     def finish(self, result):
-        self.report("manifest", dict(run=self.run, kind=self.kind, result=result, files=self.files))
+        self.report(
+            "manifest",
+            dict(run=self.run, kind=self.kind, result=result, files=self.files),
+        )

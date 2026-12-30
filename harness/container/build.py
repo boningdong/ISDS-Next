@@ -1,4 +1,5 @@
 """Only reviewed Git blobs enter the build context, never working directory files."""
+
 import io
 import json
 import os
@@ -17,15 +18,25 @@ SOURCE = re.compile(
 
 
 def allowed(name, mode):
-    return (mode in ("100644", "100755") and SOURCE.fullmatch(name) is not None
-            and not any(p.startswith(".") or p in ("target", "node_modules", "dist")
-                        for p in name.split("/")))
+    return (
+        mode in ("100644", "100755")
+        and SOURCE.fullmatch(name) is not None
+        and not any(
+            p.startswith(".") or p in ("target", "node_modules", "dist")
+            for p in name.split("/")
+        )
+    )
 
 
 def run(*args, data=None, timeout=60):
-    result = subprocess.run(args, input=data, capture_output=True, cwd=ROOT, timeout=timeout)
+    result = subprocess.run(
+        args, input=data, capture_output=True, cwd=ROOT, timeout=timeout
+    )
     if result.returncode:
-        raise RuntimeError(f"{args[0]} {args[1]} failed: " + result.stderr.decode(errors="replace")[-1500:])
+        raise RuntimeError(
+            f"{args[0]} {args[1]} failed: "
+            + result.stderr.decode(errors="replace")[-1500:]
+        )
     return result.stdout
 
 
@@ -42,8 +53,14 @@ def snapshot():
             raise ValueError("Unsupported Git entry")
         if allowed(name, mode):
             files[name] = oid
-    blobs = io.BytesIO(run("git", "cat-file", "--batch", data="".join(
-        oid + "\n" for oid in files.values()).encode()))
+    blobs = io.BytesIO(
+        run(
+            "git",
+            "cat-file",
+            "--batch",
+            data="".join(oid + "\n" for oid in files.values()).encode(),
+        )
+    )
     buf = io.BytesIO()
     hashes = {}
     with tarfile.open(fileobj=buf, mode="w") as archive:
@@ -67,10 +84,14 @@ def image_record(image, source):
         raise ValueError("Invalid image ID")
     info = json.loads(run("docker", "image", "inspect", image))[0]
     config = info["Config"]
-    if (info["Id"] != image or info["Os"] != "linux" or
-            info["Architecture"] not in ("arm64", "amd64") or
-            config["User"] != "10001:10001" or config.get("Volumes") or
-            config["Labels"].get("isds.snapshot") != source["archive"]):
+    if (
+        info["Id"] != image
+        or info["Os"] != "linux"
+        or info["Architecture"] not in ("arm64", "amd64")
+        or config["User"] != "10001:10001"
+        or config.get("Volumes")
+        or config["Labels"].get("isds.snapshot") != source["archive"]
+    ):
         raise RuntimeError("Incompatible image or source")
     return dict(source=source, image=image, architecture=info["Architecture"])
 
@@ -95,9 +116,23 @@ def build():
     context, source = snapshot()
     iid = evidence.path / "image"
     print("Building", evidence.run, source["archive"], flush=True)
-    subprocess.run(["docker", "build", "--iidfile", str(iid), "--label",
-                    "isds.snapshot=" + source["archive"], "--label", "isds.build=" + evidence.run,
-                    "-f", "harness/container/Dockerfile", "-"], input=context, check=True)
+    subprocess.run(
+        [
+            "docker",
+            "build",
+            "--iidfile",
+            str(iid),
+            "--label",
+            "isds.snapshot=" + source["archive"],
+            "--label",
+            "isds.build=" + evidence.run,
+            "-f",
+            "harness/container/Dockerfile",
+            "-",
+        ],
+        input=context,
+        check=True,
+    )
     record = image_record(iid.read_text().strip(), source)
     evidence.report("build", record)
     evidence.finish("built")

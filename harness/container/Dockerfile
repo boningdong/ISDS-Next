@@ -11,13 +11,13 @@ ENV CARGO_BUILD_JOBS=3
 RUN cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')" && \
     cd gui && npm ci --include=optional --ignore-scripts --no-audit --no-fund
 RUN --network=none cd gui && npm ci --offline --include=optional --no-audit --no-fund && \
-    npm run tauri -- build --ci --no-sign --no-binary-patching -f offline-test -b deb -- --locked --offline
+    npm run tauri -- build --ci --no-sign --no-binary-patching -f desktop-harness -b deb -- --locked --offline
 RUN --network=none set -eu; \
     mkdir /proof; set -- target/release/bundle/deb/*.deb; test "$#" = 1; \
     dpkg-deb -x "$1" /payload; cmp target/release/isds-desktop /payload/usr/bin/isds-desktop; \
     grep -aq 'Device disabled in offline test build' /payload/usr/bin/isds-desktop; \
     sha256sum "$1" Cargo.lock gui/package-lock.json gui/dist/assets/* > /proof/build.sha256; \
-    cargo tree --locked --offline -p isds-desktop -F offline-test -e features > /proof/features; \
+    cargo tree --locked --offline -p isds-desktop -F desktop-harness -e features > /proof/features; \
     (rustc -V; cargo -V; node -v; npm -v; file /payload/usr/bin/isds-desktop; dpkg-query -W) > /proof/builder; \
     cd /payload; find usr -type f -exec sha256sum '{}' + > /proof/payload.sha256
 
