@@ -44,5 +44,5 @@ RUN dpkg-query -W > /proof/runtime && sha256sum -c /proof/payload.sha256 && \
 WORKDIR /opt
 COPY harness /opt/harness
 USER 10001:10001
-ENV LANG=C.UTF-8 HOME=/home/runner WEBKIT_FORCE_SANDBOX=1 GDK_BACKEND=x11 GDK_SCALE=1
+ENV LANG=C.UTF-8 HOME=/home/runner GDK_BACKEND=x11 GDK_SCALE=1
 ENTRYPOINT ["sh","harness/container/session.sh"]

@@ -56,6 +56,22 @@ class Display:
         from PIL import ImageGrab
 
         geo = self.check(win)
+        windows = self.root.query_tree().children
+        for other in windows[windows.index(win) + 1 :]:
+            attrs = other.get_attributes()
+            if (
+                attrs.map_state != self.x.IsViewable
+                or attrs.win_class == self.x.InputOnly
+            ):
+                continue
+            rect = other.get_geometry()
+            require(
+                rect.x + rect.width <= geo.x
+                or rect.y + rect.height <= geo.y
+                or rect.x >= geo.x + geo.width
+                or rect.y >= geo.y + geo.height,
+                "Covered framebuffer",
+            )
         image = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
         require(image.size == (1600, 1000), "Invalid framebuffer")
         return image.crop((geo.x, geo.y, geo.x + geo.width, geo.y + geo.height))

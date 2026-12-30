@@ -6,6 +6,30 @@ use std::sync::atomic::Ordering;
 #[cfg(target_os = "linux")]
 use tauri::Manager;
 
+pub fn bundled(url: &tauri::Url) -> bool {
+    matches!(
+        url.as_str(),
+        "tauri://localhost" | "tauri://localhost/" | "tauri://localhost/index.html"
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn only_bundled_navigation() {
+    for url in ["tauri://localhost/", "tauri://localhost/index.html"] {
+        assert!(bundled(&url.parse().unwrap()));
+    }
+    for url in [
+        "file:///tmp/input",
+        "https://localhost/",
+        "tauri://localhost.other/",
+        "tauri://localhost/index.html?path=x",
+        "data:text/html,example",
+    ] {
+        assert!(!bundled(&url.parse().unwrap()));
+    }
+}
+
 #[tauri::command]
 pub fn observation(snapshot: serde_json::Value, state: tauri::State<'_, State>) -> Result<(), ()> {
     let data = serde_json::json!({
@@ -30,21 +54,20 @@ pub fn start(_: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(target_os = "linux")]
 pub fn start(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     use webkit2gtk::{WebContextExt, WebViewExt};
-    if std::env::var("WEBKIT_FORCE_SANDBOX").as_deref() != Ok("1")
+    if std::env::vars_os().any(|(key, _)| key.to_string_lossy().contains("SANDBOX"))
         || std::env::var_os("ISDS_TEST_WINDOW").is_some()
+        || std::env::var_os("ISDS_TEST_MEASURE").is_some()
     {
-        return Err("private sandbox required".into());
+        return Err("unexpected WebKit or test override".into());
     }
     let window = app.get_webview_window("main").ok_or("missing main")?;
     window.with_webview(|view| {
-        if !view
-            .inner()
-            .context()
-            .is_some_and(|ctx| ctx.is_sandbox_enabled())
-        {
-            std::process::exit(78);
-        }
-        println!("sandbox:enabled");
+        let status = match view.inner().context() {
+            Some(ctx) if ctx.is_sandbox_enabled() => "enabled",
+            Some(_) => "disabled",
+            None => "unknown",
+        };
+        println!("sandbox:{status}");
     })?;
     let recovery = std::env::var("ISDS_HARNESS_RECOVERY").as_deref() == Ok("1");
     std::thread::spawn(move || {

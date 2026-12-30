@@ -7,6 +7,7 @@ import re
 import subprocess
 import tarfile
 from ..evidence import ROOT, Evidence, digest, output
+from .preflight import defaults
 
 SOURCE = re.compile(
     r"Cargo\.(toml|lock)|"
@@ -94,6 +95,18 @@ def owner_label():
     return ["--label", f"{OWNER_KEY}={value}"] if value else []
 
 
+def trusted_config(config):
+    return (
+        config.get("User") == "10001:10001"
+        and config.get("Entrypoint") == ["sh", "harness/container/session.sh"]
+        and config.get("WorkingDir") == "/opt"
+        and not config.get("Cmd")
+        and not config.get("Volumes")
+        and not config.get("ExposedPorts")
+        and defaults(item.split("=", 1)[0] for item in config["Env"])
+    )
+
+
 def image_record(image, source):
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
         raise ValueError("Invalid image ID")
@@ -103,8 +116,7 @@ def image_record(image, source):
         info["Id"] != image
         or info["Os"] != "linux"
         or info["Architecture"] not in ("arm64", "amd64")
-        or config["User"] != "10001:10001"
-        or config.get("Volumes")
+        or not trusted_config(config)
         or config["Labels"].get(OWNER_KEY) != owner()
         or config["Labels"].get("isds.snapshot") != source["archive"]
         or config["Labels"].get("isds.commit") != source["head"]

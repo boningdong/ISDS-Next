@@ -105,14 +105,41 @@ class Inputs(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             point(node, 1, 0, 1)
 
-    def test_sandbox_requires_every_probe(self):
-        from ..container.preflight import ready
+    def test_defaults_require_render_and_docker_boundary(self):
+        from ..container.preflight import ready, defaults
+        from ..evidence import ROOT
 
-        results = dict.fromkeys(
-            "payload namespace bubblewrap proxy fonts accessibility webkit".split(),
-            "ok",
+        results = dict.fromkeys("payload boundary fonts accessibility".split(), "ok")
+        results.update(
+            namespaces=dict.fromkeys(("pid", "ipc", "net", "mnt"), "private"),
+            webkit=dict(
+                source="probe",
+                version="2.50",
+                pid=2,
+                child=4,
+                rendered=True,
+                sandbox="enabled",
+            ),
         )
-        self.assertTrue(ready(results))
+        for status in ("enabled", "disabled", "unknown"):
+            report = dict(
+                results["webkit"],
+                sandbox=status,
+                reason="API unavailable" if status == "unknown" else None,
+            )
+            self.assertTrue(ready(dict(results, webkit=report, namespace="EPERM")))
+            for bad in (
+                dict(rendered=False),
+                dict(child=None),
+                dict(source="application"),
+            ):
+                self.assertFalse(ready(dict(results, webkit={**report, **bad})))
+        self.assertFalse(defaults(["WEBKIT_FORCE_SANDBOX"]))
+        self.assertFalse(defaults(["WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"]))
+        self.assertNotIn("SANDBOX", (ROOT / "harness/container/Dockerfile").read_text())
+        self.assertNotIn(
+            "set_sandbox_enabled", (ROOT / "gui/src-tauri/src/harness.rs").read_text()
+        )
         for name in results:
             for failure in ["EPERM", "timeout", "sandbox flag only"]:
                 self.assertFalse(ready({**results, name: failure}))

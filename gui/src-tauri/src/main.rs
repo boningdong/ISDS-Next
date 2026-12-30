@@ -15,6 +15,10 @@ fn main() {
         let mut private = context;
         private.config_mut().identifier.push_str(".fixture");
         private.config_mut().app.windows[0].incognito = !cfg!(feature = "desktop-harness");
+        #[cfg(feature = "desktop-harness")]
+        {
+            private.config_mut().app.windows[0].drag_drop_enabled = false;
+        }
         #[cfg(not(feature = "desktop-harness"))]
         if diagnostic::enabled() {
             private.config_mut().app.windows[0].background_throttling =
@@ -47,14 +51,20 @@ fn main() {
             Ok(())
         });
     #[cfg(feature = "desktop-harness")]
-    let builder = builder.invoke_handler(tauri::generate_handler![
-        commands::bootstrap,
-        commands::connect,
-        commands::open_file,
-        commands::poll,
-        commands::action,
-        harness::observation
-    ]);
+    let builder = builder
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("offline-navigation")
+                .on_navigation(|_, url| harness::bundled(url))
+                .build(),
+        )
+        .invoke_handler(tauri::generate_handler![
+            commands::bootstrap,
+            commands::connect,
+            commands::open_file,
+            commands::poll,
+            commands::action,
+            harness::observation
+        ]);
     #[cfg(all(feature = "offline-test", not(feature = "desktop-harness")))]
     let builder = builder
         .on_page_load(|webview, event| {

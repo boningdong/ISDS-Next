@@ -11,7 +11,7 @@ import select
 import subprocess
 import tempfile
 import time
-from ..container.preflight import require, isolated_web_process
+from ..container.preflight import require, web_process
 from ..recordings import generated, verify_simulator
 from .display import Display
 
@@ -20,6 +20,28 @@ def png(image):
     data = io.BytesIO()
     image.save(data, format="PNG")
     return base64.b64encode(data.getvalue()).decode()
+
+
+def painted(image, ui, replay):
+    # Match the expected visible control to an actual non-uniform Xvfb region.
+    scale = ui["scale"]
+    for node in ui["nodes"]:
+        if not node["reachable"] or not (
+            node["role"] == "canvas" if replay else node["name"] == "Simulator"
+        ):
+            continue
+        x, y, w, h = node["bounds"]
+        box = tuple(round(n * scale) for n in (x, y, x + w, y + h))
+        if min(box) < 0 or box[2] > image.width or box[3] > image.height:
+            continue
+        crop = image.crop(box).convert("L")
+        hist = crop.histogram()
+        if (
+            sum(hist) - max(hist) > 100
+            and max(crop.getextrema()) - min(crop.getextrema()) > 32
+        ):
+            return True
+    return False
 
 
 class Application:
@@ -55,7 +77,13 @@ class Application:
         subprocess.run(
             ["sha256sum", "--quiet", "-c", "/proof/payload.sha256"], cwd="/", check=True
         )
-        env = dict(os.environ, HOME=str(self.home))
+        env = dict(
+            os.environ,
+            HOME=str(self.home),
+            XDG_CONFIG_HOME=str(self.home / ".config"),
+            XDG_CACHE_HOME=str(self.home / ".cache"),
+            XDG_DATA_HOME=str(self.home / ".local/share"),
+        )
         if self.recovery:
             env["ISDS_HARNESS_RECOVERY"] = "1"
         if replay:
@@ -64,47 +92,72 @@ class Application:
         self.process = subprocess.Popen(
             args, cwd=self.home, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE
         )
-        require(self.line(10) == b"sandbox:enabled", "Unverified WebKit context")
+        line = self.line(10)
+        require(
+            line in (b"sandbox:enabled", b"sandbox:disabled", b"sandbox:unknown"),
+            "Missing application WebKit report",
+        )
+        self.webkit = dict(
+            source="application",
+            pid=self.process.pid,
+            sandbox=line.decode().split(":")[1],
+        )
+        if self.webkit["sandbox"] == "unknown":
+            self.webkit["reason"] = "Application context unavailable"
         end = time.monotonic() + 12
         while time.monotonic() < end:
             try:
                 self.window = self.display.window(self.process.pid, "ISDS Next")
-                isolated_web_process(self.process.pid)
+                self.webkit["child"] = web_process(self.process.pid)
                 break
             except RuntimeError:
                 time.sleep(0.1)
         else:
-            raise RuntimeError("Missing window or isolated web process")
+            raise RuntimeError("Missing window or owned WebKit process")
         self.display.focus(self.window)
         while time.monotonic() < end:
             data = self.observe()
             if (
-                data["session"]["player"]
+                data["session"]["player"] and "1/4" in data["ui"]["text"]
                 if replay
                 else "Device disabled" in data["ui"]["text"]
             ):
                 require(
-                    data["discovery"] == 0 and not (self.home / ".isds.lock").exists(),
+                    data["discovery"] == 0
+                    and data["factory"] == int(not replay)
+                    and not data["session"]["owner"],
                     "Unexpected election",
                 )
-                return data
+                image = self.display.capture(self.window)
+                if painted(image, data["ui"], replay):
+                    return dict(data, painted=True, png=png(image))
             time.sleep(0.1)
-        raise RuntimeError("Startup state missing")
+        raise RuntimeError("Expected startup UI or private framebuffer paint missing")
 
     def observe(self, point=None):
         require(self.process.poll() is None, "Application exited")
+        require(not (self.home / ".isds.lock").exists(), "Unexpected device lock")
         win = self.display.window(self.process.pid, "ISDS Next")
         require(win == self.window, "Window replaced")
         geo = self.display.check(win)
         self.send("observe" if point is None else "hit " + json.dumps(point))
         result = json.loads(self.line(3))
+        require(
+            result["session"]["source"] in ("", "Simulated"),
+            "Unexpected instrument source",
+        )
         ui = result["ui"]
         require(
             (ui["width"] * ui["scale"], ui["height"] * ui["scale"])
             == (geo.width, geo.height),
             "Viewport mismatch",
         )
-        result.update(window=win.id, process=self.process.pid, origin=[geo.x, geo.y])
+        result.update(
+            window=win.id,
+            process=self.process.pid,
+            origin=[geo.x, geo.y],
+            webkit=self.webkit,
+        )
         return result
 
     def prepare(self, selection):
@@ -146,7 +199,7 @@ class Application:
             )
             return {
                 "recordings": self.recordings(),
-                "sandboxProcess": isolated_web_process(self.process.pid),
+                "webProcess": web_process(self.process.pid),
                 "rssBytes": int(fields[21]) * os.sysconf("SC_PAGE_SIZE"),
                 "cpuSeconds": (int(fields[11]) + int(fields[12]))
                 / os.sysconf("SC_CLK_TCK"),

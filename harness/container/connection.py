@@ -7,7 +7,14 @@ import select
 import subprocess
 import time
 from ..controller import Rejected
-from .build import OWNER_KEY, owner as configured_owner, owner_label, run, verified
+from .build import (
+    OWNER_KEY,
+    owner as configured_owner,
+    owner_label,
+    run,
+    verified,
+    trusted_config,
+)
 from .preflight import ready, require
 
 # The AT-SPI service activated by D-Bus inherits the container's stdout.
@@ -22,7 +29,7 @@ def inspect_policy(info, image, owner):
         info["Image"] == image
         and config["Labels"]["isds.run"] == owner
         and config["Labels"].get(OWNER_KEY) == configured_owner()
-        and config["User"] == "10001:10001"
+        and trusted_config(config)
         and not info["Mounts"]
         and host["NetworkMode"] == "none"
         and not host["Privileged"]
@@ -36,6 +43,12 @@ def inspect_policy(info, image, owner):
                 "CapAdd",
                 "Binds",
                 "PidMode",
+                "UTSMode",
+                "UsernsMode",
+                "PublishAllPorts",
+                "VolumesFrom",
+                "Links",
+                "Sysctls",
             )
         )
         and host["IpcMode"] == "private"
@@ -105,6 +118,16 @@ class Connection:
         self.cid = cid
         info = self.inspect()
         inspect_policy(info, image, owner)
+        labels = info["Config"]["Labels"]
+        require(
+            (
+                labels.get("isds.commit"),
+                labels.get("isds.snapshot"),
+                labels.get("isds.build"),
+            )
+            == (build["source"]["head"], build["source"]["archive"], build["build"]),
+            "Container build mismatch",
+        )
         self.evidence.report(
             "container",
             {
@@ -115,6 +138,20 @@ class Connection:
                 "labels": info["Config"]["Labels"],
                 "context": os.environ.get("DOCKER_CONTEXT", "current"),
                 "security": info["HostConfig"]["SecurityOpt"],
+                "policy": {
+                    k: info["HostConfig"].get(k)
+                    for k in (
+                        "NetworkMode",
+                        "IpcMode",
+                        "PidMode",
+                        "CapDrop",
+                        "Privileged",
+                        "Devices",
+                        "PortBindings",
+                    )
+                },
+                "user": info["Config"]["User"],
+                "mountCount": len(info["Mounts"]),
             },
         )
         self.pipe = subprocess.Popen(

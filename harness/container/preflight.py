@@ -1,6 +1,8 @@
 """Run destructive capability probes in children: failed WebKit startup may abort."""
 
 import os
+import json
+import re
 import subprocess
 import sys
 import time
@@ -12,20 +14,55 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def isolated_web_process(pid):
-    # A sandbox flag is insufficient: the process must exist in nested namespaces.
+def defaults(env):
+    return not any(
+        "SANDBOX" in key or key.startswith(("ISDS_", "LD_PRELOAD", "WEBKIT_INSPECTOR"))
+        for key in env
+    )
+
+
+def boundary():
+    require(
+        os.geteuid() == os.getegid() == 10001 and defaults(os.environ),
+        "Unexpected guest identity or overrides",
+    )
+    status = dict(
+        line.split(":", 1)
+        for line in Path("/proc/self/status").read_text().splitlines()
+    )
+    require(
+        int(status["NoNewPrivs"]) == 1
+        and int(status["Seccomp"]) == 2
+        and all(
+            int(status[k], 16) == 0 for k in ("CapEff", "CapPrm", "CapBnd", "CapAmb")
+        ),
+        "Guest privilege check failed",
+    )
+    require(
+        not Path("/dev/bus/usb").exists() and not Path("/var/run/docker.sock").exists(),
+        "Unexpected guest device or socket",
+    )
+    require(
+        re.fullmatch(r":[0-9]+", os.environ["DISPLAY"])
+        and Path(os.environ["XAUTHORITY"]).is_file()
+        and os.environ["DBUS_SESSION_BUS_ADDRESS"].startswith("unix:"),
+        "Private display or bus missing",
+    )
+    return {
+        name: os.readlink("/proc/self/ns/" + name)
+        for name in ("pid", "ipc", "net", "mnt")
+    }
+
+
+def web_process(pid):
+    # Require an owned WebKit child under Docker's restrictions, regardless of
+    # whether the default WebContext also uses a nested sandbox.
     for proc in Path("/proc").glob("[0-9]*"):
         try:
             if not (proc / "comm").read_text().startswith("WebKitWeb"):
                 continue
             status = (proc / "status").read_text().splitlines()
             if not {"NoNewPrivs:\t1", "Seccomp:\t2"}.issubset(status):
-                continue
-            if not all(
-                (proc / "ns" / ns).stat().st_ino
-                != Path(f"/proc/{pid}/ns/{ns}").stat().st_ino
-                for ns in ("mnt", "pid")
-            ):
                 continue
             parent = proc
             while parent.name != "1":
@@ -38,7 +75,7 @@ def isolated_web_process(pid):
                 )
         except (OSError, StopIteration):
             continue
-    raise RuntimeError("No verified isolated WebKit child")
+    raise RuntimeError("No verified WebKit child of the expected process")
 
 
 def webkit():
@@ -49,9 +86,26 @@ def webkit():
     from gi.repository import WebKit2, Gtk, GLib
 
     context = WebKit2.WebContext.get_default()
-    require(context.get_sandbox_enabled(), "Sandbox disabled")
+    report = dict(
+        source="probe",
+        pid=os.getpid(),
+        version=".".join(
+            str(v())
+            for v in (
+                WebKit2.get_major_version,
+                WebKit2.get_minor_version,
+                WebKit2.get_micro_version,
+            )
+        ),
+    )
+    try:
+        report["sandbox"] = "enabled" if context.get_sandbox_enabled() else "disabled"
+    except (AttributeError, GLib.Error) as exc:
+        report.update(sandbox="unknown", reason=type(exc).__name__)
     view = WebKit2.WebView.new_with_context(context)
     window = Gtk.Window()
+    window.set_default_size(320, 240)
+    window.move(0, 0)
     window.add(view)
     window.show_all()
     view.load_html(
@@ -66,10 +120,11 @@ def webkit():
             if ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).getpixel((100, 100))[
                 :3
             ] == (24, 186, 113):
-                print(isolated_web_process(os.getpid()))
+                report.update(child=web_process(os.getpid()), rendered=True)
+                print(json.dumps(report))
                 return
         time.sleep(0.005)
-    raise RuntimeError("No sandboxed render")
+    raise RuntimeError("No local WebKit render: " + json.dumps(report))
 
 
 def dialog():
@@ -96,21 +151,17 @@ def dialog():
 
 
 def probe():
-    require(
-        os.getuid() != 0 and os.environ.get("WEBKIT_FORCE_SANDBOX") == "1",
-        "Untrusted profile",
-    )
-    require(not any("DISABLE_SANDBOX" in key for key in os.environ), "Sandbox override")
+    try:
+        namespaces = boundary()
+    except (RuntimeError, OSError, KeyError, ValueError) as exc:
+        return {"boundary": str(exc)}
     checks = {
         "payload": ["sha256sum", "--quiet", "-c", "/proof/payload.sha256"],
-        "namespace": ["unshare", "-Ur", "true"],
-        "bubblewrap": ["bwrap", "--unshare-user", "--ro-bind", "/", "/", "true"],
-        "proxy": ["xdg-dbus-proxy", "--version"],
         "fonts": ["fc-match", "sans"],
         "accessibility": [sys.executable, "-B", "-m", __spec__.name, "dialog"],
         "webkit": [sys.executable, "-B", "-m", __spec__.name, "webkit"],
     }
-    results = {}
+    results = {"boundary": "ok", "namespaces": namespaces}
     for name, cmd in checks.items():
         try:
             result = subprocess.run(
@@ -120,6 +171,9 @@ def probe():
                 cwd="/" if name == "payload" else None,
                 timeout=10,
             )
+            if name == "webkit" and not result.returncode:
+                results[name] = json.loads(result.stdout)
+                continue
             results[name] = (
                 "ok"
                 if not result.returncode
@@ -128,21 +182,30 @@ def probe():
                     + result.stderr.decode(errors="replace")[-384:]
                 )
             )
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
             results[name] = type(exc).__name__
     return results
 
 
 def ready(results):
-    return set(results) == {
-        "payload",
-        "namespace",
-        "bubblewrap",
-        "proxy",
-        "fonts",
-        "accessibility",
-        "webkit",
-    } and set(results.values()) == {"ok"}
+    report = results.get("webkit")
+    ns = results.get("namespaces")
+    return (
+        all(
+            results.get(key) == "ok"
+            for key in ("boundary", "payload", "fonts", "accessibility")
+        )
+        and isinstance(ns, dict)
+        and all(ns.get(k) for k in ("pid", "ipc", "net", "mnt"))
+        and isinstance(report, dict)
+        and report.get("source") == "probe"
+        and report.get("rendered") is True
+        and bool(report.get("child") and report.get("version") and report.get("pid"))
+        and (
+            report.get("sandbox") in ("enabled", "disabled")
+            or (report.get("sandbox") == "unknown" and bool(report.get("reason")))
+        )
+    )
 
 
 if __name__ == "__main__":

@@ -37,7 +37,13 @@ def test():
     info = dict(
         Image="image",
         Mounts=[],
-        Config=dict(User="10001:10001", Labels={"isds.run": "run", OWNER_KEY: owner()}),
+        Config=dict(
+            User="10001:10001",
+            Labels={"isds.run": "run", OWNER_KEY: owner()},
+            Entrypoint=["sh", "harness/container/session.sh"],
+            WorkingDir="/opt",
+            Env=["LANG=C.UTF-8"],
+        ),
         HostConfig=dict(
             NetworkMode="none",
             Privileged=False,
@@ -47,6 +53,38 @@ def test():
         ),
     )
     inspect_policy(info, "image", "run")
+    for changed in (
+        dict(User="0"),
+        dict(Entrypoint=["sh"]),
+        dict(Cmd=["extra"]),
+        dict(Env=["WEBKIT_FORCE_SANDBOX=1"]),
+        dict(Env=["WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1"]),
+        dict(Labels={"isds.run": "other"}),
+        dict(ExposedPorts={"1234/tcp": {}}),
+    ):
+        rejects(
+            inspect_policy,
+            dict(info, Config={**info["Config"], **changed}),
+            "image",
+            "run",
+        )
+    rejects(inspect_policy, dict(info, Mounts=["host"]), "image", "run")
+    from PIL import Image
+    from ..native.application import painted
+
+    ui = dict(
+        scale=1,
+        nodes=[
+            dict(
+                role="button", name="Simulator", reachable=True, bounds=[20, 20, 50, 50]
+            )
+        ],
+    )
+    image = Image.new("RGB", (100, 100))
+    image.paste("white", (0, 0, 15, 15))
+    assert not painted(image, ui, False)
+    image.paste("white", (30, 30, 55, 55))
+    assert painted(image, ui, False) and not painted(image, ui, True)
     for k, v in dict(
         Devices=["usb"],
         NetworkMode="bridge",
@@ -54,6 +92,11 @@ def test():
         SecurityOpt=["seccomp=unconfined"],
         CapAdd=["ALL"],
         IpcMode="host",
+        PidMode="host",
+        UTSMode="host",
+        PublishAllPorts=True,
+        PortBindings={"1234/tcp": [{}]},
+        Binds=["host"],
     ).items():
         rejects(
             inspect_policy,

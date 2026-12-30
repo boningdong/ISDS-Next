@@ -42,11 +42,18 @@ Shared layers can reduce actual savings.
 Ask which extras to remove and wait for explicit approval before deleting any leftovers.
 Keep active, shared, unrelated or uncertain resources and retain their records if cleanup is deferred.
 
-Run `sh harness/container/docker-harness.sh test preflight` to check the private display, Zenity, accessibility, package and sandbox.
-Read `preflight.json` for the individual results.
-If namespace creation is denied, use a host supporting unprivileged Bubblewrap with normal Docker profiles.
-An enabled WebKit flag alone cannot demonstrate process isolation.
-Keep seccomp, no-new-privileges and WebKit sandboxing enabled.
+## Trusted offline Docker boundary
+
+Run `sh harness/container/docker-harness.sh test preflight` to check the Docker restrictions, private display, Zenity, accessibility, package and local WebKit rendering.
+Read `container.json` and `preflight.json` for the configuration, actual WebKit version and probe context status.
+Startup and subsequent UI observations report the application's own WebKit context separately.
+Both use WebKitGTK defaults, which may leave the web process without a second sandbox.
+The status is diagnostic and does not establish nested process isolation.
+Denied nested namespace creation alone does not prevent testing when default rendering succeeds.
+Only verified bundled content, simulated data and generated fixtures are allowed.
+Never use this environment for untrusted input, production, USB or physical rehearsal.
+Keep normal Docker profiles, private namespaces, no network, no host mounts or devices, the unprivileged account, all capabilities dropped and no-new-privileges.
+Stop on missing Docker protections, a failed render or an unverified window and retain the error; never override sandbox settings.
 
 ## Testing MCP
 
