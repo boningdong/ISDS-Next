@@ -4,6 +4,49 @@ from ..container.build import allowed, image_record
 
 
 class Inputs(unittest.TestCase):
+    def test_archive_inventory(self):
+        import io
+        import tarfile
+        from ..container.build import snapshot
+
+        expected = [
+            "Cargo.lock",
+            "gui/src-tauri/icons/128x128@2x.png",
+            "gui/public/OFL.txt",
+        ]
+        names = expected + [
+            folder + "/" + name
+            for folder in (
+                "gui/src-tauri/icons",
+                "gui/public",
+                "gui/src",
+                "harness/tests",
+            )
+            for name in (
+                "private.isds",
+                "private.pem",
+                "user.log",
+                "id_rsa",
+                "private.txt",
+                "other.png",
+            )
+        ]
+        tree = b"".join(
+            f"100644 blob {i}\t{name}\0".encode() for i, name in enumerate(names)
+        )
+
+        def git(_, cmd, *args, data=None):
+            if cmd == "cat-file":
+                self.assertEqual(data, b"0\n1\n2\n")
+                return b"".join(i + b" blob 1\nx\n" for i in data.splitlines())
+            return {"status": b"", "rev-parse": b"ref", "ls-tree": tree}[cmd]
+
+        with patch("harness.container.build.run", side_effect=git):
+            archive, metadata = snapshot()
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            self.assertEqual(tar.getnames(), expected)
+        self.assertEqual(list(metadata["files"]), expected)
+
     def test_verified_build_reuses_exact_commit_and_refuses_drift(self):
         import json
         import tempfile

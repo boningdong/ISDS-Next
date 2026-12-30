@@ -10,9 +10,9 @@ from ..evidence import ROOT, Evidence, digest, output
 
 SOURCE = re.compile(
     r"Cargo\.(toml|lock)|"
-    r"(acquisition|analysis|cli|device|instrument|recording|session|gui/src-tauri)/(Cargo.toml|[\w/-]+\.rs)|"
-    r"gui/(src/[\w./-]+\.(tsx?|css)|src-tauri/(icons/[\w@.-]+|tauri\.conf\.json|tests/window\.js|src/observe\.js)|"
-    r"package(-lock)?\.json|tsconfig\.json|index\.html|vite\.config\.ts|public/[\w-]+\.(ttf|txt))|"
+    r"(acquisition|analysis|cli|device|instrument|recording|session|gui/src-tauri)/(Cargo\.toml|[\w/-]+\.rs)|"
+    r"gui/(src/[\w./-]+\.(tsx?|css)|src-tauri/(icons/((32x32|128x128(@2x)?)\.png|icon\.(png|ico|icns))|tauri\.conf\.json|tests/window\.js|src/observe\.js)|"
+    r"package(-lock)?\.json|tsconfig\.json|index\.html|vite\.config\.ts|public/((Figtree|IBMPlexMono-Medium)\.ttf|(IBMPlexMono-)?OFL\.txt))|"
     r"harness/([\w/-]+\.(py|sh|mjs)|container/Dockerfile)"
 )
 
