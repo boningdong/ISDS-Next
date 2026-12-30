@@ -15,11 +15,13 @@ const browser = await chromium.launch({
   chromiumSandbox: true,
 });
 console.log(browser.version());
+const overlaps = [];
 try {
   for (const width of [1280, 390])
     for (const look of ["space", "lab", "cyber"]) {
       await run(width, look);
     }
+  assert.deepEqual(overlaps, [], "Measurements obscures time labels");
 } finally {
   await browser.close();
 }
@@ -219,11 +221,20 @@ async function run(width, look) {
       animations: "disabled",
     });
     if (axis) {
-      const ticks = await page.evaluate(() => window.ticks);
+      // A partially covered glyph can still pass the screenshot contrast check.
+      const { ticks, dock } = await page.evaluate(() => ({
+        ticks: window.ticks,
+        dock: document
+          .querySelector("#dock.float")
+          .getBoundingClientRect()
+          .toJSON(),
+      }));
+      assert(dock.width > 0 && dock.height > 0);
+      console.log("axis", width, look, name, JSON.stringify(dock));
       const half =
         Math.min(
           16384e6 / current.frame.rate,
-          10 * Number(name.split("-").at(-1)),
+          10 * (name.startsWith("held") ? 200 : Number(name.split("-").at(-1))),
         ) / 2;
       assert(ticks.length >= 3);
       ticks.forEach(([label, x, y, w, h], i) => {
@@ -236,6 +247,23 @@ async function run(width, look) {
             x + w <= width &&
             (!i || ticks[i - 1][1] + ticks[i - 1][3] < x),
         );
+        if (
+          x < dock.right &&
+          x + w > dock.left &&
+          y < dock.bottom &&
+          y + h > dock.top
+        )
+          overlaps.push({
+            width,
+            look,
+            name,
+            label,
+            x,
+            y,
+            w,
+            h,
+            bottom: dock.bottom,
+          });
         boxes.push([label, x, y, w, h]);
       });
     }
@@ -293,7 +321,7 @@ async function run(width, look) {
     await load(`old${i}`);
     if (i >= 5) {
       await load(`held${i}`);
-      await shot(`held${i}`);
+      await shot(`held${i}`, false, true);
       await act(`resume${i}`, () => click("#pause"));
     }
     await load(`shown${i}`);

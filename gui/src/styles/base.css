@@ -150,6 +150,8 @@ dialog::backdrop{background:#09131e66}
 }
 @media(max-height:840px) and (min-width:621px){aside{padding-bottom:84px}}
 #dock.float{
+  /* Keep plot offsets relative to the display, above the replay transport. */
+  grid-row:1 / 2;
   position:absolute;left:calc(var(--plot-left) + var(--inset));bottom:calc(var(--plot-bottom) + var(--inset));
   max-height:calc(100% - var(--plot-top) - var(--plot-bottom) - var(--inset));
   width:min(var(--width),100% - var(--plot-left) - var(--plot-right) - var(--inset));padding:0;
