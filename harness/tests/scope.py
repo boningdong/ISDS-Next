@@ -157,6 +157,10 @@ class Scope:
         await self.pointer("Scope")
 
     async def gestures(self):
+        from .cursor import check_delta, check_line, destination
+        from .visual import region, color_mask
+        from PIL import ImageChops
+
         await self.simulator()
         await self.c.call("resize", width=1440, height=900)
         canvas = "Two-channel oscilloscope"
@@ -170,10 +174,17 @@ class Scope:
         )
         await self.wait("Next:")
         await self.key("c")
+        await self.wait("Δ 600 µs")
+        assert self.ui["scale"] == 1 and "200 µs/div" in self.ui["text"]
+        bounds = self.node(canvas)["bounds"]
+        x, expected = destination(bounds, 0.45, 200)
         await self.pointer(canvas, "drag", x=0.35, y=0.4, toX=0.45, toY=0.4)
-        await self.wait(r"Δ 4\d\d.*µs")
-        from .visual import region, color_mask
-        from PIL import ImageChops
+        await self.c.call("snapshot")
+        check_delta(self.ui["delta"], expected)
+        image = await self.shot()
+        assert self.node(canvas)["bounds"] == bounds
+        check_delta(self.ui["delta"], expected)
+        check_line(region(image, self.node(canvas)), x)
 
         async def waveform():
             plot = region(await self.shot(), self.node(canvas))
@@ -195,6 +206,7 @@ class Scope:
         assert (
             result["heldDelta"] and initial != result["heldDelta"] == self.ui["delta"]
         )
+        check_delta(result["heldDelta"], destination(bounds, 0.5, 200)[1])
         await self.key("m")
         assert self.node("overlay")["pressed"] == "true"
         await self.key("d")

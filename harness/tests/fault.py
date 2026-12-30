@@ -21,8 +21,10 @@ def rejects(fn, *args):
 
 
 def test():
+    from .cursor import controls
     from .pipe import interruptions
 
+    controls()
     interruptions(False)
     quota()
     negative()
