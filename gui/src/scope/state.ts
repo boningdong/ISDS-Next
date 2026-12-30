@@ -6,13 +6,14 @@ import {
   connect,
   message,
   poll,
+  times,
   openFile,
   type Packet,
   type Status,
   type Action,
 } from "../backend/session";
-export const times = [20, 50, 100, 200, 500, 1000, 1500],
-  volts = [0.2, 0.5, 1, 2, 5];
+export { times };
+export const volts = [0.2, 0.5, 1, 2, 5];
 export const unit = (n: number) =>
   Math.abs(n) >= 1000
     ? +(n / 1000).toFixed(3) + " ms"
@@ -271,7 +272,7 @@ export function subscribe(canvas: HTMLCanvasElement, paint: () => void) {
               k === "number" ||
               k === "received" ||
               k === "values" ||
-              k === "start" ||
+              k === "captureStart" ||
               k === "peak"
                 ? undefined
                 : v,

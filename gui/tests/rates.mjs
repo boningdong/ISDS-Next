@@ -232,13 +232,14 @@ async function run(width, look) {
       assert(dock.width > 0 && dock.height > 0);
       console.log("axis", width, look, name, JSON.stringify(dock));
       const half =
-        Math.min(
-          16384e6 / current.frame.rate,
-          10 * (name.startsWith("held") ? 200 : Number(name.split("-").at(-1))),
-        ) / 2;
+        5 * (name.startsWith("held") ? 200 : Number(name.split("-").at(-1)));
       assert(ticks.length >= 3);
       ticks.forEach(([label, x, y, w, h], i) => {
-        const expected = half * ((2 * i) / (ticks.length - 1) - 1);
+        const expected =
+          half *
+          (ticks.length === 5
+            ? [-1, -0.6, 0, 0.6, 1][i]
+            : (2 * i) / (ticks.length - 1) - 1);
         const n = parseFloat(label) * (label.endsWith("ms") ? 1000 : 1);
         assert(Math.abs(n - expected) <= 0.51, `${label} expected ${expected}`);
         assert(
@@ -331,7 +332,7 @@ async function run(width, look) {
     await shot(`shown${i}`);
     await click("#cursor");
     const delta = await page.locator("#delta").innerText();
-    const expected = 0.3 * Math.min(2000, 16384 / mhz);
+    const expected = 600;
     assert(Math.abs(parseFloat(delta.slice(2)) - expected) < 0.051, delta);
     console.log("cursor", mhz, delta);
     await click("#cursor");

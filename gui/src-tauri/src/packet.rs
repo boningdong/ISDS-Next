@@ -6,6 +6,8 @@ use isds_acquisition::{
 use isds_instrument::{failure::Failure, snapshot::Snapshot};
 use serde::Deserialize;
 use serde_json::json;
+mod window;
+use window::{Axis, Window};
 
 pub(crate) fn trigger(c: Config) -> serde_json::Value {
     let mode = match c.mode {
@@ -60,10 +62,28 @@ impl Viewport {
 
 // Emit first, ordered extrema and last, without duplicating sample indices.
 fn trace(bytes: &mut Vec<u8>, samples: &[f64], width: usize, offset: usize, breaks: &[usize]) {
+    reduce(bytes, samples, width, offset, breaks, None)
+}
+
+fn reduce(
+    bytes: &mut Vec<u8>,
+    samples: &[f64],
+    width: usize,
+    offset: usize,
+    breaks: &[usize],
+    axis: Option<Axis>,
+) {
     let mut next_break = breaks.partition_point(|&n| n <= offset);
     let start = bytes.len();
     bytes.extend_from_slice(&0u32.to_le_bytes());
-    let step = samples.len().div_ceil(width).max(1);
+    let event = axis.and_then(|a| a.event);
+    // Reserve room for the crossing pair even at the 16,384 point limit.
+    let buckets = if event.is_some() {
+        width.min(4095)
+    } else {
+        width
+    };
+    let step = samples.len().div_ceil(buckets).max(1);
     for (bucket, block) in samples.chunks(step).enumerate() {
         let (mut lo, mut hi) = (0, 0);
         for (i, y) in block.iter().enumerate() {
@@ -74,14 +94,31 @@ fn trace(bytes: &mut Vec<u8>, samples: &[f64], width: usize, offset: usize, brea
                 hi = i
             }
         }
+        let mut indices = [0, lo.min(hi), lo.max(hi), block.len() - 1, 0, 0];
+        let mut len = 4;
+        if let Some(k) = event {
+            let first = offset + bucket * step;
+            for index in [k.saturating_sub(1), k] {
+                if (first..first + block.len()).contains(&index) {
+                    indices[len] = index - first;
+                    len += 1;
+                }
+            }
+            if len > 4 {
+                indices[..len].sort_unstable();
+            }
+        }
         let mut last = None;
-        for i in [0, lo.min(hi), lo.max(hi), block.len() - 1] {
+        for &i in &indices[..len] {
             if last == Some(i) {
                 continue;
             }
             last = Some(i);
             let index = bucket * step + i;
-            let mut x = index as f32 / (samples.len() - 1).max(1) as f32;
+            let mut x = match axis {
+                Some(a) => a.position(offset + index),
+                None => index as f32 / (samples.len() - 1).max(1) as f32,
+            };
             // The sign marks the start of a new subpath even when reduction
             // skipped the samples immediately to either side of the gap.
             while breaks.get(next_break).is_some_and(|&n| n <= offset + index) {
@@ -100,10 +137,18 @@ fn signals(s: &Snapshot, v: &Viewport, bytes: &mut Vec<u8>) -> serde_json::Value
     let n = s.settings.samples_per_channel;
     let rate = f64::from(s.settings.rate_hz);
     let total = n as f64 * 1e6 / rate;
-    let len = ((10. * f64::from(v.time_us) * rate / 1e6).round() as usize).clamp(1, n);
-    let center = s.event.map_or(n / 2, |e| e.index);
-    let start =
-        ((center as f64 + v.pan * rate / 1e6 - len as f64 / 2.).round() as usize).min(n - len);
+    let window = Window::new(n, rate, s.event.map(|e| e.index), v);
+    let (span, pan) = if v.spectrum {
+        // Spectrum retains its capture-bounded overview and full-frame FFT.
+        let len = (window.span * rate / 1e6).round().clamp(1., n as f64);
+        let center = -window.capture.start * rate / 1e6;
+        let left = (center + v.pan * rate / 1e6 - len / 2.)
+            .round()
+            .clamp(0., n as f64 - len);
+        (len * 1e6 / rate, (left + len / 2. - center) * 1e6 / rate)
+    } else {
+        (window.span, window.pan)
+    };
     let mut values = Vec::new();
     let mut frequency = 0.;
     let mut peak = 0.0f64;
@@ -123,8 +168,8 @@ fn signals(s: &Snapshot, v: &Viewport, bytes: &mut Vec<u8>) -> serde_json::Value
             }
             Samples::Volts(volts) => volts,
         };
-        trace(bytes, samples, v.width, 0, breaks);
         if v.spectrum {
+            trace(bytes, samples, v.width, 0, breaks);
             let transform = if s.estimated() {
                 isds_analysis::nominal_spectrum
             } else {
@@ -155,7 +200,15 @@ fn signals(s: &Snapshot, v: &Viewport, bytes: &mut Vec<u8>) -> serde_json::Value
             }
             trace(bytes, &bins, v.width, 0, &[]);
         } else {
-            trace(bytes, &samples[start..start + len], v.width, start, breaks)
+            reduce(bytes, samples, v.width, 0, breaks, Some(window.overview));
+            reduce(
+                bytes,
+                &samples[window.visible.clone()],
+                v.width,
+                window.visible.start,
+                breaks,
+                Some(window.plot),
+            );
         }
         values.push(s.readings[i].as_ref().map(|m| {
             let pulse = m.pulse.ok();
@@ -170,8 +223,8 @@ fn signals(s: &Snapshot, v: &Viewport, bytes: &mut Vec<u8>) -> serde_json::Value
     }
     let meta = s.frame.metadata();
     json!({"number":meta.id.number.to_string(),"trigger":trigger(s.config),"raw":raw,"spectra":spectra,"estimated":s.estimated(),"unknown":meta.applied.is_none(),
-        "rate":rate,"length":n,"span":len as f64*1e6/rate,"total":total,"start":start as f64/n as f64,
-        "pan":(start as f64+len as f64/2.-center as f64)*1e6/rate,"hit":s.event.is_some(),"values":values,
+        "rate":rate,"length":n,"span":span,"total":total,"captureStart":window.capture.start,
+        "pan":pan,"hit":s.event.is_some(),"values":values,
         "continuity":continuity,"spectrum":v.spectrum,"frequency":frequency,"peak":peak*1.1})
 }
 
@@ -400,8 +453,29 @@ fn estimated_square_preserves_raw_codes_and_labels_uncertainty() {
     assert_eq!(result["values"][0][0], 2.);
     assert_eq!(result["values"][0][1], 1000.);
     assert_eq!(s.event.unwrap().index, 9000);
-    let raw = Snapshot::recorded(s.frame.with_scales(None));
+    let mut reference = Vec::new();
+    let mut spectrum = Viewport {
+        spectrum: true,
+        ..v
+    };
+    let fft = signals(&s, &spectrum, &mut reference);
+    spectrum.pan = 5000.;
+    spectrum.time_us = 20;
+    let mut moved = Vec::new();
+    let shifted = signals(&s, &spectrum, &mut moved);
+    assert_eq!(shifted["values"], result["values"]);
+    assert_eq!(shifted["frequency"], fft["frequency"]);
+    assert_eq!(reference, moved);
+    let raw = Snapshot::device(
+        s.frame.with_scales(None),
+        config,
+        [1, 1],
+        &Trigger::new(config).unwrap(),
+    )
+    .unwrap()
+    .unwrap();
     let result = signals(&raw, &v, &mut vec![]);
+    assert_eq!(result["hit"], false);
     assert_eq!(result["raw"], json!([true, true]));
     assert_eq!(result["estimated"], false);
     assert_eq!(result["values"][0][0], 40.);
@@ -477,7 +551,19 @@ fn replay_units_and_clock_are_independent() {
             writer.append(&frame).unwrap();
             let (bytes, _) = writer.finish().unwrap();
             let s = Snapshot::recorded(isds_recording::single_frame(&bytes).unwrap());
+            let scope = signals(
+                &s,
+                &Viewport {
+                    spectrum: false,
+                    ..view
+                },
+                &mut vec![],
+            );
+            assert_eq!(scope["hit"], false);
+            assert_eq!(scope["captureStart"], -500.);
+            assert_eq!(scope["span"], 2000.);
             let h = signals(&s, &view, &mut vec![]);
+            assert_eq!(scope["values"], h["values"]);
             assert_eq!(h["span"], 1000.);
             assert_eq!(h["raw"], json!(raw));
             assert_eq!(h["spectra"], json!(raw.map(|code| usable && !code)));

@@ -18,6 +18,7 @@ import {
 
 export function Canvas() {
   const ref = useRef<HTMLCanvasElement>(null),
+    tap = useRef<{ x: number; y: number; time: number } | null>(null),
     geometry = useRef<Geometry | undefined>(undefined),
     pointer = useRef<number | null>(null),
     drag = useRef<((x: number, y: number) => void) | null>(null);
@@ -77,6 +78,27 @@ export function Canvas() {
     <canvas
       ref={ref}
       aria-label="Two-channel oscilloscope"
+      tabIndex={0}
+      aria-keyshortcuts="Home"
+      onKeyDown={(e) => {
+        if (e.key === "Home" && !useView.getState().spectrum) {
+          e.preventDefault();
+          edit({ pan: 0 });
+        }
+      }}
+      onDoubleClick={(e) => {
+        const g = geometry.current;
+        const { offsetX: x, offsetY: y } = e.nativeEvent;
+        if (
+          g &&
+          !g.spectrum &&
+          valid(e.currentTarget, g) &&
+          y < g.strip &&
+          x >= g.left &&
+          x <= g.left + g.W
+        )
+          edit({ pan: 0 });
+      }}
       onPointerDown={(e) => {
         if (e.button !== 0 || !e.isPrimary) return;
         const g = geometry.current;
@@ -87,13 +109,26 @@ export function Canvas() {
         const p = (x - g.left) / g.W;
         if (p < 0 || p > 1 || y > g.bot) return;
         if (y < g.strip && meta) {
-          const origin = meta.pan;
+          const nav = g.navigator;
+          if (e.pointerType === "touch" && !s.spectrum) {
+            const prev = tap.current;
+            tap.current = { x, y, time: e.timeStamp };
+            if (
+              prev &&
+              e.timeStamp - prev.time < 350 &&
+              Math.hypot(x - prev.x, y - prev.y) < 12
+            ) {
+              tap.current = null;
+              edit({ pan: 0 });
+              return;
+            }
+          }
           drag.current = (next) =>
             edit({
               pan: clamp(
-                origin + ((next - x) * meta.total) / g.W,
-                -meta.total,
-                meta.total,
+                nav.pan + ((next - x) * nav.duration) / g.W,
+                nav.min,
+                nav.max,
               ),
             });
         } else if (y < g.top) return;
@@ -128,6 +163,11 @@ export function Canvas() {
       }}
       onPointerMove={(e) => {
         const { offsetX, offsetY } = e.nativeEvent;
+        if (
+          tap.current &&
+          Math.hypot(offsetX - tap.current.x, offsetY - tap.current.y) > 12
+        )
+          tap.current = null;
         e.currentTarget.classList.toggle(
           "overview",
           offsetY < (geometry.current?.strip ?? 0),

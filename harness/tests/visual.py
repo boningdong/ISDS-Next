@@ -58,7 +58,8 @@ def traces(plot, palette, style="space"):
         nearby = mask.filter(ImageFilter.MaxFilter(5))
         matches = 0
         for x in range(band.width):
-            sample = 7000 + 1999 * (x + 0.5) / band.width
+            # Sample 8999 is one period before the exclusive right edge.
+            sample = 7000 + 2000 * (x + 0.5) / band.width
             volts = math.sin(math.tau * sample / period)
             y = round(half * (0.5 - volts / 8) - 0.5)
             matches += bool(nearby.getpixel((x, y)))

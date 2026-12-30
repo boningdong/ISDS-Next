@@ -9,7 +9,10 @@ use isds_session::{attach_shared, fixture};
 use serde_json::{Value, json};
 use std::{fs, sync::mpsc, time::Duration};
 
+mod window;
+
 struct Wire {
+    step: Option<usize>,
     reply: Vec<u8>,
     hz: u32,
     rate_sent: bool,
@@ -81,7 +84,9 @@ impl SampleTransport for Wire {
         self.captured = true;
         for (i, p) in b[..36864].as_chunks_mut::<2>().0.iter_mut().enumerate() {
             // Four cycles, rising at the centre of the retained frame.
-            let high = (i + 4096 - 1028) % 4096 < 2048;
+            let high = self
+                .step
+                .map_or_else(|| (i + 4096 - 1028) % 4096 < 2048, |k| i >= 1028 + k);
             p.copy_from_slice(if high { &[150, 65] } else { &[60, 130] });
         }
         Ok(36864)
@@ -138,6 +143,7 @@ fn physical_rate_packets() {
             return Err(Error::Timeout);
         }
         let mut wire = Wire {
+            step: None,
             reply: vec![],
             hz: s.rate_hz,
             rate_sent: false,
@@ -246,12 +252,7 @@ fn physical_rate_packets() {
         );
         for time in [20, 50, 100, 500, 1000, 1500] {
             let frame = &poll(&mut d, &format!("shown{i}-{time}"), time, false)["frame"];
-            assert!(
-                (frame["span"].as_f64().unwrap()
-                    - (f64::from(time) * 10.).min(16384e6 / f64::from(hz)))
-                .abs()
-                    < 1e-8
-            );
+            assert!((frame["span"].as_f64().unwrap() - f64::from(time) * 10.).abs() < 1e-8);
         }
     }
     assert_eq!(h["skipped"], "2");
