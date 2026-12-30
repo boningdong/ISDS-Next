@@ -135,9 +135,18 @@ class Application:
         if name == "prepare_dialog":
             self.prepare(args["selection"])
         elif name == "diagnostics":
+            fields = (
+                Path(f"/proc/{self.process.pid}/stat")
+                .read_text()
+                .rsplit(")", 1)[-1]
+                .split()
+            )
             return {
                 "recordings": self.recordings(),
                 "sandboxProcess": isolated_web_process(self.process.pid),
+                "rssBytes": int(fields[21]) * os.sysconf("SC_PAGE_SIZE"),
+                "cpuSeconds": (int(fields[11]) + int(fields[12]))
+                / os.sysconf("SC_CLK_TCK"),
             }
         elif name == "recover":
             require(self.recovery, "Recovery disabled")
@@ -146,6 +155,13 @@ class Application:
                 self.process.kill()
                 self.process.wait(timeout=3)
                 return {"failed": True}
+            if action == "finalization":
+                self.send(action)
+                time.sleep(0.1)
+                image = self.display.close(self.window, self.process, True)
+                time.sleep(0.7)
+                self.display.focus(self.window)
+                return {"png": png(image)}
             self.send(action)
             time.sleep(0.6)
         elif name == "cancel_close":

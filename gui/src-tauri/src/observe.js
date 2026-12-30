@@ -1,9 +1,9 @@
 (() => {
-  const ids = window.__isdsObservation ??= {
+  const ids = (window.__isdsObservation ??= {
     document: crypto.getRandomValues(new Uint32Array(4)).join("-"),
     nodes: new WeakMap(),
     next: 0,
-  };
+  });
   function identity(el) {
     if (!ids.nodes.has(el)) ids.nodes.set(el, ++ids.next);
     return ids.nodes.get(el);
@@ -11,30 +11,56 @@
   const modal = document.querySelector("dialog[open]");
   const scope = modal ?? document;
   const nodes = [];
-  for (const el of scope.querySelectorAll("input,button,select,canvas,summary,[role=slider],output")) {
-    const {x, y, width, height} = el.getBoundingClientRect();
-    if (!width || !height || getComputedStyle(el).visibility !== "visible") continue;
+  for (const el of scope.querySelectorAll(
+    "input,button,select,canvas,summary,[role=slider],output",
+  )) {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    if (!width || !height || getComputedStyle(el).visibility !== "visible")
+      continue;
     const hit = document.elementFromPoint(x + width / 2, y + height / 2);
     nodes.push({
-      node: identity(el), id: el.id, role: el.getAttribute("role") ?? el.localName,
-      name: (el.getAttribute("aria-label") ?? el.labels?.[0]?.innerText ?? el.innerText ?? "").trim().slice(0,160),
+      node: identity(el),
+      id: el.id,
+      role: el.getAttribute("role") ?? el.localName,
+      name: (
+        el.getAttribute("aria-label") ??
+        el.labels?.[0]?.innerText ??
+        el.innerText ??
+        ""
+      )
+        .trim()
+        .slice(0, 160),
       option: el.dataset.id ?? el.dataset.look,
       value: el.value ?? el.getAttribute("aria-valuenow"),
-      pressed: el.getAttribute("aria-pressed"), disabled: !!el.disabled,
-      focused: document.activeElement === el, reachable: !!hit && el.contains(hit),
-      bounds: [x,y,width,height],
+      pressed: el.getAttribute("aria-pressed"),
+      disabled: !!el.disabled,
+      focused: document.activeElement === el,
+      reachable: !!hit && el.contains(hit),
+      bounds: [x, y, width, height],
     });
     if (nodes.length === 256) break;
   }
   const view = [
-    document.querySelector("#lab") ? "settings" : document.querySelector("nav [aria-pressed=true]")?.innerText,
-    modal ? identity(modal) : null, !!document.querySelector(".transport"),
+    document.querySelector("#lab")
+      ? "settings"
+      : document.querySelector("nav [aria-pressed=true]")?.innerText,
+    modal ? identity(modal) : null,
+    !!document.querySelector(".transport"),
     !!document.querySelector("#measureOptions"),
   ];
-  window.__TAURI_INTERNALS__.invoke("observation", {snapshot: {
-    document: ids.document, view, nodes, text: document.body.innerText.slice(0,8192),
-    focus: identity(document.activeElement), width: innerWidth, height: innerHeight,
-    scale: devicePixelRatio, style: document.body.dataset.look, palette: document.body.dataset.theme,
-    fonts: document.fonts.status,
-  }});
+  window.__TAURI_INTERNALS__.invoke("observation", {
+    snapshot: {
+      document: ids.document,
+      view,
+      nodes,
+      text: document.body.innerText.slice(0, 8192),
+      focus: identity(document.activeElement),
+      width: innerWidth,
+      height: innerHeight,
+      scale: devicePixelRatio,
+      style: document.body.dataset.look,
+      palette: document.body.dataset.theme,
+      fonts: document.fonts.status,
+    },
+  });
 })();

@@ -43,3 +43,53 @@ Cancellation suppresses the response; dispatched input can take effect.
 The optional `mcp --recovery` mode enables `desktop_recover` for disposable crash, reload and finalization tests only.
 Use `test protocol` for an in-memory controller with the same server and independent SDK and raw clients.
 Its tiny PNG is a protocol fixture and provides no native rendering evidence.
+
+## Verification
+
+Use Python 3.11+ with `mcp==1.26.0` and `pillow==11.3.0` for the independent SDK client and image assertions.
+For example, with `uv` and an already provisioned cache:
+
+```sh
+uv run --offline --with mcp==1.26.0 --with pillow==11.3.0 sh harness/container/docker-harness.sh test protocol
+```
+
+For the separate host CLI and browser suites, follow [GUI build prerequisites](../gui/README.md), use a sandbox-capable installed Chrome, and run these commands in order from the repository root:
+
+```sh
+npm --prefix gui ci --offline --include=optional --no-audit --no-fund
+npm --prefix gui run build
+cargo build --offline --locked -p isds
+cargo build --offline --locked -p isds-desktop --features offline-test --example offline
+sh harness/container/docker-harness.sh test cli
+sh harness/container/docker-harness.sh test browser
+```
+
+Set `ISDS_FIXTURE_ROOT` to a short, trusted, canonical temporary directory if Unix socket paths are too long.
+Each suite creates and removes its own marked subdirectory.
+The headless browser uses local bundled assets and the offline Rust example over pipes.
+These captures represent Chromium only.
+
+Run `test fault` for injected prerequisite, startup and shutdown failures, a blocked output pipe, unsafe output paths and negative image controls.
+Run `test all` to collect the independent suites and, after preflight, the native suites below.
+A failed prerequisite produces a nonzero result; native tests stay blocked.
+
+| Native suite  | What the host client checks                                    |
+| ------------- | -------------------------------------------------------------- |
+| `mcp`         | SDK discovery and input, native PNG, restart, stale input, EOF |
+| `identity`    | Navigation, resize, reload, cross-run input                    |
+| `simulator`   | Session progress, rates, readings, trigger, hold and spectrum  |
+| `interaction` | Keyboard, overview, trigger and cursor drags, compact controls |
+| `replay`      | Explicit recording, v1 bytes, library and standalone playback  |
+| `visual`      | Paired screenshots for 18 combinations and Settings persistence |
+| `lifecycle`   | Concurrent desktops, native close cancellation and reopen      |
+| `recovery`    | Interrupted recording, simulated crash and failed finalization |
+| `limits`      | Two 30-second trials per sampling cadence; app RSS and CPU    |
+
+Use a separate private output root per builder.
+Each run produces a random subdirectory with numbered events, PNGs, an inventory and a final disposition.
+The 256 MiB / 2048 artifact per-run limits exclude temporary guest recordings.
+Do not publish these outputs.
+The runtime removes its own verified disposable container on exit.
+If Docker becomes unavailable, check the exact ID and `isds.run` label in `container.json` before arranging targeted cleanup.
+Never prune unrelated resources.
+Linux virtual display results cannot qualify physical hardware or native macOS and Windows behavior.

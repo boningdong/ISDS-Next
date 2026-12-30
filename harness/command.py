@@ -2,8 +2,50 @@
 
 import sys
 
+NATIVE = (
+    "mcp",
+    "identity",
+    "simulator",
+    "interaction",
+    "replay",
+    "visual",
+    "lifecycle",
+    "recovery",
+    "limits",
+)
+PORTABLE = ("provenance", "protocol", "cli", "browser", "fault")
+
 
 def main(args):
+    if not __debug__:
+        raise RuntimeError("Run with Python assertions enabled")
+    if args == ["test", "all"]:
+        import subprocess
+
+        results = {}
+        for suite in (*PORTABLE, "preflight", *NATIVE):
+            if suite in NATIVE and results["preflight"]:
+                results[suite] = "BLOCKED"
+            else:
+                results[suite] = subprocess.run(
+                    [sys.executable, "-B", "-m", "harness.command", "test", suite]
+                ).returncode
+        print(results)
+        sys.exit(int(any(results.values())))
+    if len(args) == 2 and args[0] == "test":
+        if args[1] in NATIVE:
+            import asyncio
+            from .tests.native import scenario
+
+            return asyncio.run(scenario(args[1]))
+        if args[1] in ("browser", "cli"):
+            from .tests import portable
+
+            return getattr(portable, args[1])()
+        if args[1] == "fault":
+            from .tests.fault import test
+
+            return test()
     if args in (["mcp"], ["mcp", "--recovery"]):
         from .mcp.server import serve
 

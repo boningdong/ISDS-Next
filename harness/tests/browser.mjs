@@ -1,0 +1,125 @@
+// Headless browser evidence has no native window or desktop automation access.
+import { createRequire } from "node:module";
+import { realpathSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { once } from "node:events";
+import assert from "node:assert/strict";
+
+const { chromium } = createRequire(resolve("package.json"))("playwright");
+const dist = realpathSync("dist");
+const browser = await chromium.launch({
+  channel: "chrome",
+  chromiumSandbox: true,
+  headless: true,
+});
+const rust = spawn(
+  resolve(process.env.CARGO_TARGET_DIR, "debug/examples/offline"),
+  [],
+  { cwd: process.env.HOME, stdio: ["pipe", "pipe", "inherit"] },
+);
+const exited = once(rust, "exit");
+const requests = [];
+createInterface({ input: rust.stdout }).on("line", (line) =>
+  requests.shift()(JSON.parse(line)),
+);
+try {
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+    serviceWorkers: "block",
+  });
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (
+      url.origin !== "http://localhost" ||
+      !/^\/(?:assets\/[\w.-]+\.(js|css)|[\w-]+\.ttf)?$/.test(url.pathname)
+    )
+      return route.abort();
+    const path = realpathSync(
+      resolve(dist, url.pathname === "/" ? "index.html" : "." + url.pathname),
+    );
+    if (!path.startsWith(dist + "/")) return route.abort();
+    return route.fulfill({ path });
+  });
+  await page.exposeFunction(
+    "exchange",
+    (cmd, args) =>
+      new Promise((done) => {
+        requests.push(done);
+        rust.stdin.write(JSON.stringify({ cmd, ...args }) + "\n");
+      }),
+  );
+  await page.addInitScript(() => {
+    window.isTauri = true;
+    window.__TAURI_INTERNALS__ = {
+      invoke: async (cmd, args) => {
+        const result = await window.exchange(cmd, args);
+        if (result.Err) throw result.Err;
+        if (cmd !== "poll") return result.Ok;
+        const data = Uint8Array.from(result.Ok);
+        const size = new DataView(data.buffer).getUint32(0, true);
+        window.packet = JSON.parse(
+          new TextDecoder().decode(data.slice(4, 4 + size)),
+        );
+        return data.buffer;
+      },
+    };
+  });
+  async function shot(name) {
+    const png = await page.screenshot();
+    writeFileSync(resolve(process.argv[2], name + ".raw"), png, { flag: "wx" });
+  }
+  await page.goto("http://localhost/");
+  await page.getByText("Simulator", { exact: true }).click();
+  await page.waitForFunction(() => Number(window.packet?.received) > 2);
+  await page.locator("#pause").click();
+  await page.getByText(/Simulated · Paused/).waitFor();
+  assert.equal(
+    await page.evaluate(() => window.packet.frame.values[0][1]),
+    2500,
+  );
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector("canvas");
+    const pixels = canvas
+      .getContext("2d")
+      .getImageData(0, 0, canvas.width, canvas.height).data;
+    let colored = 0;
+    for (let i = 0; i < pixels.length; i += 4)
+      if (Math.abs(pixels[i] - pixels[i + 2]) > 70 && pixels[i + 3] > 100)
+        colored++;
+    return colored > 500;
+  });
+  await shot("scope");
+  await page.locator("#gear").click();
+  await page.locator("#looks button[data-look=cyber]").click();
+  await page.locator("#themes button[data-id=graphite]").click();
+  await shot("settings");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(
+    await page.evaluate(() => [
+      document.activeElement.id,
+      document.body.dataset.theme,
+    ]),
+    ["gear", "graphite"],
+  );
+  await page.locator("#library").click();
+  await page.locator("#clips button").first().click();
+  await page.getByText(/Recorded ·/).waitFor();
+  await page.getByRole("button", { name: "Next frame" }).click();
+  await page.getByText("2/4", { exact: true }).waitFor();
+  await shot("replay");
+  assert.deepEqual(errors, []);
+  console.log(
+    "browser",
+    await browser.version(),
+    "simulated hold, settings, keyboard, replay 2/4",
+  );
+} finally {
+  rust.stdin.end();
+  await browser.close();
+  assert.equal((await exited)[0], 0);
+}
