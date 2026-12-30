@@ -19,6 +19,14 @@ PORTABLE = ("provenance", "protocol", "cli", "browser", "fault")
 def main(args):
     if not __debug__:
         raise RuntimeError("Run with Python assertions enabled")
+    if args[:2] == ["test", "hardware"]:
+        if args != ["test", "hardware", "--dry-run"]:
+            raise SystemExit(
+                "Hardware refused: no qualified adapter or live clearance. Only --dry-run is supported."
+            )
+        from .hardware.rehearsal import dry_run
+
+        return dry_run()
     if args == ["test", "all"]:
         import subprocess
 
@@ -77,7 +85,11 @@ def main(args):
             module="harness.tests.test_build", argv=["provenance"], verbosity=2
         )
     else:
-        raise SystemExit("usage: docker-harness.sh build | test provenance")
+        raise SystemExit(
+            "usage: docker-harness.sh build | mcp [--recovery] | test {all,preflight,"
+            + ",".join((*PORTABLE, *NATIVE))
+            + "} | test hardware --dry-run"
+        )
 
 
 if __name__ == "__main__":

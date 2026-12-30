@@ -93,3 +93,25 @@ The runtime removes its own verified disposable container on exit.
 If Docker becomes unavailable, check the exact ID and `isds.run` label in `container.json` before arranging targeted cleanup.
 Never prune unrelated resources.
 Linux virtual display results cannot qualify physical hardware or native macOS and Windows behavior.
+
+## Hardware boundary
+
+`sh harness/container/docker-harness.sh test hardware --dry-run` exercises synthetic host routing, observations and cleanup.
+Every other hardware invocation refuses before any preflight.
+There is no live adapter, USB mapping, device tool, operator override, or production launch in this harness.
+The dry run is separate from `test all`, the testing MCP and its recovery mode.
+
+[`hardware/policy.py`](hardware/policy.py) defines the future host adapter boundary.
+Only a separately authorized operator can establish exclusive ownership; a guest lock cannot exclude another host.
+Any future implementation requires independent review of the production package and executable, runtime, controller, successful device-free sandbox and real-dialog rehearsal, wiring and identity, permissions, stop conditions and return procedure.
+Require one recorded role-specific slot and current approval for every live attempt.
+Check real-account paths, ownership, lock identity and vacancy without repair or forced access.
+Transfer a single correlated Logic device once and require one matching guest node with existing permissions.
+Stop on competing users, missing evidence, ambiguous routing, bad observations or any timeout.
+
+The synthetic clock allows five minutes including setup (120 seconds), up to two launches (45 seconds each), between-run checks (30 seconds) and at least 60 seconds reserved for return.
+The controller needs three advancing observations of the same session and a fresh session after a normal confirmed shutdown.
+Close by the earlier of ten seconds from first frame or thirty seconds from launch and allow up to fifteen seconds for close and release.
+After proven release, retire the guest, detach once and verify return of the same instrument.
+If release or return is uncertain, reserve the slot for operator resolution.
+Never force close, reset, blindly detach or try another route.

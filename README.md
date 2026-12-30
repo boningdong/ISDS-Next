@@ -6,6 +6,7 @@ It also replays and measures recorded frames offline.
 The [local session library](docs/local-sessions.md) shares full-resolution captures, settings and revocable control among local desktop clients.
 The CLI can attach to a running local session or perform a guarded standalone operation.
 The [local MCP server](docs/mcp.md) exposes the same session to automation clients over stdio.
+The separate [desktop test harness](harness/README.md) drives a packaged, device-disabled [Tauri desktop](gui/README.md) in a private Linux display.
 
 The ISDS205C is the only initial hardware target.
 Each model will have a profile describing its capabilities, and related models can share a protocol driver.

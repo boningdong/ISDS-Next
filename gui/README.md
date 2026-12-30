@@ -69,6 +69,10 @@ Spectrum uses the Rust rectangular-window analysis up to 20 kHz or Nyquist.
 
 ## Offline verification
 
+For reproducible private Linux runs and interactive testing MCP, see the [desktop harness](../harness/README.md).
+The dedicated `desktop-harness` feature includes `offline-test`, requires active WebKit sandboxing and retains preferences only within a disposable guest profile.
+It is excluded from ordinary packages.
+
 Run `npm run lint`, `npm test` and `npm run build` from `gui/`.
 Run `cargo fmt --all --check`, `cargo clippy --offline --locked --workspace --all-targets -- -D warnings` and `cargo test --offline --locked --workspace -- --test-threads=1` at the workspace root.
 Use only isolated test programs for verification.
