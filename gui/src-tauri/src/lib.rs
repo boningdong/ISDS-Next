@@ -1,4 +1,5 @@
 //! Desktop command boundary for shared Rust instrument operations.
+mod history;
 pub mod live;
 pub mod packet;
 

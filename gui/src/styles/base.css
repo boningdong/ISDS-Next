@@ -160,6 +160,7 @@ dialog::backdrop{background:#09131e66}
   -webkit-backdrop-filter:blur(var(--blur));backdrop-filter:blur(var(--blur));
   box-shadow:0 4px 14px #0003
 }
+#dock.float:has(#readings[hidden]){width:fit-content;max-width:calc(100% - var(--plot-left) - var(--plot-right) - var(--inset))}
 #dock.float.right{left:auto;right:calc(var(--plot-right) + var(--inset))}
 #dock.float.top{bottom:auto;top:calc(var(--plot-top) + var(--inset))}
 #dock.float .title{height:auto;min-height:29px;flex-wrap:wrap;padding:2px 9px;gap:2px;font-size:11px;letter-spacing:0;background:#a6c3db18;color:inherit;border:0}

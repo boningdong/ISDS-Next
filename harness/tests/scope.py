@@ -118,6 +118,17 @@ class Scope:
     async def signals(self):
         await self.simulator()
         await self.progress()
+        await self.pointer("speed")
+        await self.key("End")
+        await self.wait("1 s/div")
+        await self.wait("Rolling · Sample time")
+        await self.shot()
+        number = int(re.search(r"Received (\d+)", self.ui["text"])[1])
+        await self.until(lambda ui: int(re.search(r"Received (\d+)", ui["text"])[1]) > number + 15, "rolling progress")
+        await self.shot()
+        assert not (await self.c.call("diagnostics"))["recordings"]
+        await self.pointer("reset")
+        await self.wait("200 µs/div")
         for rate in (1, 4):
             if rate == 4:
                 await self.choose("rate", "4", "4000000")

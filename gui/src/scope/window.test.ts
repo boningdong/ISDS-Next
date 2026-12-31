@@ -103,3 +103,22 @@ test("invalid clocks, offsets, trace data and lengths fail closed", () => {
   ])
     expect(() => decode(data)).toThrow();
 });
+
+test("rolling pan uses the newest capture end and validates its bounds", () => {
+  const history = { duration: 50000, offset: -10000, receipt: true };
+  const fields = { span: 20000, pan: 586.5 - 20000, history };
+  const nav = timeWindow(decode(packet(fields, -0)).status.frame!);
+  expect(nav.view).toEqual([0.4, 0.8]);
+  expect([nav.min, nav.pan, nav.max]).toEqual([-30000, -10000, 0]);
+  for (const change of [
+    { duration: 10000001 },
+    { duration: 1000 },
+    { offset: 10 },
+    { offset: -30001 },
+    { receipt: 1 },
+  ])
+    expect(() =>
+      decode(packet({ ...fields, history: { ...history, ...change } })),
+    ).toThrow();
+  expect(() => decode(packet({ ...fields, pan: 0 }))).toThrow();
+});

@@ -2,6 +2,22 @@ import { type Frame, scopePanMax } from "../backend/session";
 
 // The packet already places trace points in these two coordinate systems.
 export function timeWindow(f: Frame) {
+  if (f.history) {
+    const { duration: available, offset } = f.history;
+    const duration = Math.max(available, f.span);
+    const end = 1 + offset / duration;
+    const coverage = [1 - available / duration, 1];
+    return {
+      duration,
+      pan: offset,
+      min: f.span - duration,
+      max: 0,
+      view: [end - f.span / duration, end],
+      overview: coverage,
+      plot: coverage,
+      missing: available < f.span,
+    };
+  }
   const left = f.pan - f.span / 2,
     right = left + f.span;
   const start = f.captureStart,

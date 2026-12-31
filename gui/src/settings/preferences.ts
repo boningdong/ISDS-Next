@@ -18,21 +18,10 @@ const fields = {
   color0: color,
   color1: color,
   glass: z.boolean(),
-  weight: z.number().min(0.8).max(4),
   glow: int(100),
   panelGlow: int(100),
-  intensity: int(60),
-  pattern: int(2),
-  style: int(3),
-  spacing: int(1),
-  type: int(1),
   corner: int(3),
   columns: int(3, 1),
-  inset: int(48),
-  textSize: int(15, 10),
-  rowGap: int(12, 1),
-  opacity: int(100, 25),
-  blur: int(24),
   labelIcons: z.boolean(),
   visible: z
     .array(z.boolean())
@@ -41,15 +30,10 @@ const fields = {
 };
 const schema = z.object(fields);
 export type Preferences = z.infer<typeof schema>;
-export function measurements(look: Look) {
+export function measurements() {
   return {
     corner: 0,
     columns: 2,
-    inset: 16,
-    textSize: 14,
-    rowGap: 6,
-    opacity: look === "cyber" ? 80 : 85,
-    blur: 4,
     labelIcons: true,
     visible: [true, true, true, true, false],
   };
@@ -61,14 +45,8 @@ export function appearance(look: Look) {
   return {
     ...palette(matched[look]),
     glass: look === "cyber",
-    weight: 2,
     glow: 25,
     panelGlow: 35,
-    intensity: 18,
-    pattern: 0,
-    style: 1,
-    spacing: 0,
-    type: 0,
   };
 }
 export function restore(input: unknown) {
@@ -90,7 +68,7 @@ export function restore(input: unknown) {
     );
     return schema.parse({
       ...appearance(look),
-      ...measurements(look),
+      ...measurements(),
       ...valid,
     });
   }
@@ -140,17 +118,16 @@ export function apply(look: Look, p: Preferences) {
     mode,
     theme: p.palette,
     finish: p.glass ? "glass" : "flat",
-    control: ["inline", "paired", "rail", "step"][p.style],
+    control: "paired",
   });
-  body.classList.toggle("paired", p.style === 1);
-  body.classList.toggle("tight", !!p.spacing);
+  body.classList.add("paired");
   body.style.colorScheme = mode;
   body.setAttribute("data-palette-name", name);
   for (const [k, v] of Object.entries({
     ...tokens,
     a: p.color0,
     b: p.color1,
-    mono: p.type ? "Figtree,sans-serif" : "Plex,monospace",
+    mono: "Plex,monospace",
     "panel-glow": String(p.panelGlow / 100),
   }))
     body.style.setProperty("--" + k, v);

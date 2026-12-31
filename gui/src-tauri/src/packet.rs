@@ -37,7 +37,11 @@ impl Viewport {
             || !(1..=2).contains(&self.source)
             || !(-10.0..=10.0).contains(&self.level)
             || !self.pan.is_finite()
-            || ![20, 50, 100, 200, 500, 1000, 1500].contains(&self.time_us)
+            || ![
+                20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000,
+                500000, 1000000,
+            ]
+            .contains(&self.time_us)
         {
             return Err(Failure::unsupported());
         }
@@ -133,11 +137,24 @@ fn reduce(
     bytes[start..start + 4].copy_from_slice(&count.to_le_bytes())
 }
 
+#[cfg(test)]
 fn signals(s: &Snapshot, v: &Viewport, bytes: &mut Vec<u8>) -> serde_json::Value {
+    display(s, v, bytes, None)
+}
+
+fn display(
+    s: &Snapshot,
+    v: &Viewport,
+    bytes: &mut Vec<u8>,
+    history: Option<&crate::history::History>,
+) -> serde_json::Value {
     let n = s.settings.samples_per_channel;
     let rate = f64::from(s.settings.rate_hz);
     let total = n as f64 * 1e6 / rate;
     let window = Window::new(n, rate, s.event.map(|e| e.index), v);
+    let rolling = history
+        .filter(|_| !v.spectrum && v.time_us >= 2000 && window.span > total)
+        .and_then(|h| h.view(window.span, v.pan));
     let (span, pan) = if v.spectrum {
         // Spectrum retains its capture-bounded overview and full-frame FFT.
         let len = (window.span * rate / 1e6).round().clamp(1., n as f64);
@@ -146,6 +163,11 @@ fn signals(s: &Snapshot, v: &Viewport, bytes: &mut Vec<u8>) -> serde_json::Value
             .round()
             .clamp(0., n as f64 - len);
         (len * 1e6 / rate, (left + len / 2. - center) * 1e6 / rate)
+    } else if let Some(r) = &rolling {
+        (
+            window.span,
+            window.capture.end - window.span / 2. + r.offset,
+        )
     } else {
         (window.span, window.pan)
     };
@@ -160,6 +182,27 @@ fn signals(s: &Snapshot, v: &Viewport, bytes: &mut Vec<u8>) -> serde_json::Value
         Continuity::Breaks(indices) => ("Breaks", indices),
     };
     for (i, available) in spectra.iter_mut().enumerate() {
+        values.push(s.readings[i].as_ref().map(|m| {
+            let pulse = m.pulse.ok();
+            [
+                Some(m.statistics.peak_to_peak),
+                pulse.map(|p| p.frequency_hz),
+                Some(m.statistics.rms),
+                Some(m.statistics.mean),
+                pulse.map(|p| p.period_seconds),
+            ]
+        }));
+        if let Some(r) = &rolling {
+            let overview_start = bytes.len();
+            r.trace(bytes, i, v.width, true);
+            if r.duration <= span {
+                // Both axes show the entire retained interval at the same scale.
+                bytes.extend_from_within(overview_start..);
+            } else {
+                r.trace(bytes, i, v.width, false);
+            }
+            continue;
+        }
         let codes;
         let samples = match s.samples(i) {
             Samples::AdcCodes(raw) => {
@@ -210,20 +253,11 @@ fn signals(s: &Snapshot, v: &Viewport, bytes: &mut Vec<u8>) -> serde_json::Value
                 Some(window.plot),
             );
         }
-        values.push(s.readings[i].as_ref().map(|m| {
-            let pulse = m.pulse.ok();
-            [
-                Some(m.statistics.peak_to_peak),
-                pulse.map(|p| p.frequency_hz),
-                Some(m.statistics.rms),
-                Some(m.statistics.mean),
-                pulse.map(|p| p.period_seconds),
-            ]
-        }));
     }
     let meta = s.frame.metadata();
     json!({"number":meta.id.number.to_string(),"trigger":trigger(s.config),"raw":raw,"spectra":spectra,"estimated":s.estimated(),"unknown":meta.applied.is_none(),
         "rate":rate,"length":n,"span":span,"total":total,"captureStart":window.capture.start,
+        "history":rolling.map(|r|json!({"duration":r.duration,"offset":r.offset,"receipt":r.receipt})),
         "pan":pan,"hit":s.event.is_some(),"values":values,
         "continuity":continuity,"spectrum":v.spectrum,"frequency":frequency,"peak":peak*1.1})
 }
@@ -295,7 +329,8 @@ impl Desktop {
         } else {
             self.live.as_ref().and_then(|l| l.frame.as_ref())
         };
-        header["frame"] = json!(frame.map(|s| signals(s, &view, &mut data)));
+        let history = self.live.as_ref().filter(|_| !replay).map(|l| &l.history);
+        header["frame"] = json!(frame.map(|s| display(s, &view, &mut data, history)));
         let encoded = header.to_string();
         let mut packet = Vec::with_capacity(4 + encoded.len() + data.len());
         packet.extend_from_slice(&(encoded.len() as u32).to_le_bytes());

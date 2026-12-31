@@ -42,6 +42,9 @@ Use the gear or Escape to return.
 Drag the overview to pan, drag the nearest cursor with cursors enabled, or drag the trigger level on Scope.
 Adjust dials vertically or use arrow, Home and End keys.
 Settings are stored per instrument style in local webview storage.
+Measurements float over the plot; use Hide or Show in their title bar.
+Settings retains placement, columns, icons and reading selection.
+Older trace width, grid styling, control layout, spacing, readout font and measurement styling overrides are ignored.
 Changing the sample rate uses shared control; scale, position, grids, visibility, triggers and hold are local.
 For a revision 08 ISDS205C, select 1 (default), 4, 8, 16 or 48 MSa/s under Acquisition.
 Both channels retain 16,384 samples with the same wide/DC request.
@@ -57,15 +60,29 @@ Only the 1 MSa/s request has prior bench timing evidence; higher rates, clock ac
 
 Reset also requests 1 MSa/s when supported and under operator control, except during playback or a pending rate change.
 Scope keeps the requested time per division across ten divisions, even when the capture is shorter.
-With pan at zero the selected crossing and T marker are centered at zero time.
+At 20, 50, 100, 200, 500 µs/div and 1 ms/div, zero pan centers the selected crossing and T marker at zero time.
 Auto can show an untriggered capture about its midpoint; Normal waits for a hit, and Single holds a qualifying frame until released.
 While waiting, any trace and T still on screen belong to the last accepted frame.
 Replay uses the recorded capture midpoint and does not reconstruct a trigger.
 At 48 MSa/s a 16,384-pair capture covers only 341.3 µs, so a 1 kHz signal can have no rising edge in a given capture.
 
-The navigator outlines the view across the combined capture and display interval.
+At 2, 5, 10, 20, 50, 100, 200, 500 ms/div and 1 s/div, live Scope rolls when the requested span exceeds one capture.
+The right edge follows the newest accepted capture end; zero time and T still identify its trigger, or zero marks its midpoint without a hit.
+Drag the navigator left to inspect earlier data and recenter to follow the newest end.
+Measurements and Spectrum describe the latest accepted capture, even while viewing earlier history.
+Replay always shows one recorded capture at a time.
+
+History retains ordered extremes in roughly 32 µs buckets, up to ten seconds, 2,048 segments or 16 MiB of display buffers, whichever fills first.
+It resides in memory only, resets on incompatible settings or source changes, and freezes with the accepted frame during hold or trigger waits.
+Simulation uses sample indices; device capture ends use approximate desktop receipt times, subject to transfer and scheduling jitter.
+Older overlapping captures can be dropped.
+Blank spaces between traces indicate missing display data; separate captures and known breaks are never connected.
+Small gaps can be narrower than a pixel and unknown losses may occur within a capture.
+Use short views to inspect the original current frame.
+
+The navigator outlines the view across the combined capture or history and display interval.
 When the view extends past the capture, the navigator shows the capture duration and, where space permits, the view duration.
-Hatching marks time outside the capture; it says nothing about continuity within it.
+Hatching marks time outside the available interval; it says nothing about continuity within it.
 Time cursors measure positions on the displayed scale even over hatched regions.
 Drag the navigator to pan earlier or later and zoom around the chosen center.
 Double-click or double-tap the navigator, or press Home with the plot focused, to recenter without changing acquisition settings.

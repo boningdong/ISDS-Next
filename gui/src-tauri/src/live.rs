@@ -15,6 +15,7 @@ use std::time::Instant;
 mod rates;
 
 pub struct Live {
+    pub(crate) history: crate::history::History,
     pub host: Option<LiveHost>,
     pub client: SharedClient,
     pub state: isds_session::Snapshot,
@@ -115,6 +116,7 @@ impl Live {
         #[cfg(feature = "offline-test")]
         eprintln!("stage: initial inspection completed");
         Ok(Self {
+            history: Default::default(),
             host,
             client,
             state,
@@ -193,6 +195,7 @@ impl Live {
             return Ok(());
         }
         let capture = self.client.display(None)?;
+        let received_at = Instant::now();
         let n = capture.frame.metadata().id.number;
         let skipped = n.saturating_sub(self.last + 1);
         if self.last != 0 {
@@ -230,6 +233,7 @@ impl Live {
         };
         self.waiting = next.is_none();
         if let Some(frame) = next {
+            self.history.accept(&frame, capture.revision, received_at);
             self.shown_revision = Some(capture.revision);
             self.received += 1;
             if config.mode == Mode::Single && frame.event.is_some() {

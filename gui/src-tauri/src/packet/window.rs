@@ -108,7 +108,11 @@ mod tests {
     fn both_axes_keep_sample_times_across_rates_edges_and_pan() {
         let samples: Vec<_> = (0..16384).map(f64::from).collect();
         for mhz in [1., 4., 8., 16., 48.] {
-            for time in [20, 50, 100, 200, 500, 1000, 1500] {
+            for time in [
+                20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000,
+                500000, 1000000,
+            ] {
+                assert!(view(time, 0.).config().is_ok());
                 for event in [None, Some(1), Some(7000), Some(8192), Some(16383)] {
                     for pan in [0., -25.125, 48.375, -1e30, 1e30] {
                         let k = event.unwrap_or(8192) as f64;
@@ -157,7 +161,7 @@ mod tests {
 
     #[test]
     fn crossing_survives_extrema_and_skipped_breaks() {
-        let w = Window::new(10, 1000., Some(5), &view(1500, 0.));
+        let w = Window::new(10, 1000., Some(5), &view(2000, 0.));
         let mut data = vec![];
         reduce(
             &mut data,
@@ -211,6 +215,8 @@ mod tests {
         assert_eq!(w.visible, 1..2);
         assert_eq!(w.plot.position(1), 0.5);
         for invalid in [
+            view(1500, 0.),
+            view(1000001, 0.),
             view(201, 0.),
             view(20, f64::INFINITY),
             view(20, f64::NAN),

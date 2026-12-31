@@ -33,7 +33,14 @@ export function Toolbar({
       s.spectrum && state?.frame?.spectrum ? state.frame.span / 10 : requested;
   const limited = Math.abs(effective - requested) > 1e-6;
   function time(v: number) {
-    edit({ time: clamp(v, 0, times.length - 1) });
+    const time = clamp(v, 0, times.length - 1);
+    // Rolling pan is measured from the live edge, short pan from the trigger.
+    const rolling = (i: number) =>
+      !s.spectrum &&
+      !state?.player &&
+      times[i] >= 2000 &&
+      times[i] * 10 > (state?.frame?.total ?? 0);
+    edit({ time, pan: rolling(time) === rolling(s.time) ? s.pan : 0 });
   }
   return (
     <div className="tools">
@@ -45,6 +52,7 @@ export function Toolbar({
           min={0}
           max={times.length - 1}
           value={s.time}
+          aria-valuetext={`${unit(requested)}/div`}
           onChange={(e) => time(+e.target.value)}
         />
         <button
@@ -162,6 +170,15 @@ export function Footer() {
         <span>CH{f.raw.indexOf(true) + 1} raw ADC</span>
       ) : null}
       {f.unknown && <span>Nominal time</span>}
+      {f.history && (
+        <>
+          <span>
+            Rolling ·{" "}
+            {f.history.receipt ? "Approx. receipt time" : "Sample time"}
+          </span>
+          <span>Gaps possible · Latest readings</span>
+        </>
+      )}
       {f.continuity !== "Continuous" && (
         <span>
           {f.continuity === "Breaks" ? "Known gap" : "Continuity unknown"}

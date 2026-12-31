@@ -175,7 +175,7 @@ async function run(width, look) {
     for (const mhz of [4, 48]) {
       await rate(mhz);
       await step(7000);
-      for (const time of [200, 1500]) {
+      for (const time of [200, 2000]) {
         await page.locator("#speed").press("Home");
         for (let i = 0; i < (time === 200 ? 3 : 6); i++)
           await page.locator("#speed").press("ArrowRight");
@@ -229,6 +229,66 @@ async function run(width, look) {
       path: resolve(out, `${width}-${look}-${name}.png`),
     });
   };
+  if (!mode && width === 1280) {
+    assert.equal(await page.locator("#float").count(), 0);
+    await page.click("#gear");
+    assert.equal(
+      await page
+        .locator("#weight,#intensity,#pattern,#style,#spacing,#type")
+        .count(),
+      0,
+    );
+    await shot("appearance");
+    await page
+      .getByRole("button", { name: "Measurements", exact: true })
+      .click();
+    assert.equal(
+      await page.locator("#inset,#textSize,#rowGap,#opacity,#blur").count(),
+      0,
+    );
+    await page.selectOption("#corner", "3");
+    await page.selectOption("#columns", "1");
+    await page.getByLabel("Label icons").uncheck();
+    await page.getByLabel("Period", { exact: true }).check();
+    await page.locator("#dock.float.top.right").waitFor();
+    const style = await page
+      .locator("#dock")
+      .evaluate((el) =>
+        ["--size", "--gap", "--opacity", "--inset", "--blur"].map((key) =>
+          el.style.getPropertyValue(key),
+        ),
+      );
+    assert.deepEqual(style, [
+      "14px",
+      "6px",
+      look === "cyber" ? "80%" : "85%",
+      "16px",
+      "4px",
+    ]);
+    await shot("measurements");
+    await page.getByRole("button", { name: "Reset measurements" }).click();
+    assert.equal(await page.inputValue("#columns"), "2");
+    assert.equal(await page.inputValue("#corner"), "0");
+    await page.keyboard.press("Escape");
+    assert(
+      await page
+        .locator("#gear")
+        .evaluate((el) => el === document.activeElement),
+    );
+    // Two independent real packets bracket a deliberate pause in the scripted source.
+    await rate(1);
+    await step(7000);
+    await page.waitForTimeout(150);
+    await step(7000);
+    await page.locator("#speed").press("End");
+    for (let i = 0; i < 3; i++) await page.locator("#speed").press("ArrowLeft");
+    await wait(() => window.drawn.header.frame.span === 1000000);
+    const latest = await page.evaluate(() => window.drawn.header.frame);
+    assert(latest.history.receipt && latest.history.duration > 166384);
+    await shot("receipt-gap");
+    await page.click("#reset");
+    await wait(() => window.drawn.header.frame.span === 2000);
+  }
   for (const mhz of [4, 16, 48]) {
     await rate(mhz);
     for (const k of mhz === 4 ? [7000] : [1, 7000, 16383]) {
@@ -432,10 +492,49 @@ async function run(width, look) {
     await shot("partial");
     await canvas.press("Home");
     await wait(() => window.drawn.header.frame.pan === 0);
-    for (let i = 0; i < 6; i++) await page.click("#plus");
-    await wait(() => window.drawn.header.frame.span === 15000);
+    const scales = [
+      20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000,
+      200000, 500000, 1000000,
+    ];
+    for (const time of scales.slice(1)) {
+      await page.click("#plus");
+      await wait((t) => window.drawn.header.frame.span === t * 10, time);
+      assert.equal(
+        await page.innerText("#time"),
+        (time < 1000
+          ? `${time} µs`
+          : time < 1e6
+            ? `${time / 1000} ms`
+            : "1 s") + "/div",
+      );
+    }
+    await page.click("#plus");
+    assert.equal(await page.inputValue("#speed"), "14");
+    const long = await page.evaluate(() => window.drawn);
+    assert(long.header.frame.history.receipt);
+    assert(long.labels.some(([t]) => t.startsWith("-") && t.endsWith(" s")));
+    assert(
+      Math.abs(
+        long.labels.find(([t]) => t === "T")[1] -
+          left -
+          W * (1 - (16384 - 7000) / 48 / 1e7),
+      ) < 1,
+    );
+    await page.click("#cursor");
+    await wait(() => document.querySelector("#delta").innerText === "Δ 3 s");
     await shot("largest");
-    for (let i = 0; i < 3; i++) await page.click("#minus");
+    await page.click("#cursor");
+    if (await page.isVisible("#speed")) {
+      await page.locator("#speed").press("Home");
+      await page.click("#minus");
+      assert.equal(await page.inputValue("#speed"), "0");
+      await page.locator("#speed").press("End");
+      await wait(() => window.drawn.header.frame.span === 10000000);
+    }
+    for (const time of scales.slice(3, -1).reverse()) {
+      await page.click("#minus");
+      await wait((t) => window.drawn.header.frame.span === t * 10, time);
+    }
     await wait(() => window.drawn.header.frame.span === 2000);
     await page.click("#cursor");
     await wait(() => document.querySelector("#delta").innerText === "Δ 600 µs");

@@ -325,17 +325,22 @@ async def visual(scope):
 
     await settings()
     saved = {}
-    for style, palette, x in (
-        ("space", "silver", 0.2),
-        ("lab", "paper", 0.4),
-        ("cyber", "graphite", 0.55),
+    def readings():
+        return tuple(scope.node(key)["checked"] for key in ("Label icons", "Period"))
+
+    for style, palette, changes in (
+        ("space", "silver", ("Label icons",)),
+        ("lab", "paper", ("Period",)),
+        ("cyber", "graphite", ("Label icons", "Period")),
     ):
         await option(style)
         await option(palette)
         await tab("Measurements")
-        await scope.pointer("opacity", x=x)
-        await settled(scope, "opacity")
-        saved[style] = (palette, scope.node("opacity")["value"])
+        assert readings() == (True, False)
+        for key in changes:
+            await scope.pointer(key)
+            await settled(scope, key)
+        saved[style] = (palette, readings())
         await tab("Appearance")
     assert len({v for _, v in saved.values()}) == 3
     await scope.key("Escape")
@@ -347,12 +352,12 @@ async def visual(scope):
     for style in ("cyber", "lab", "space"):
         await option(style)
         await tab("Measurements")
-        assert (scope.ui["palette"], scope.node("opacity")["value"]) == saved[style]
+        assert (scope.ui["palette"], readings()) == saved[style]
         if style == "cyber":
             await scope.pointer("Reset measurements")
             await settled(scope, "Reset measurements")
             assert (
-                scope.node("opacity")["value"] == "80"
+                readings() == (True, False)
                 and scope.ui["palette"] == "graphite"
             )
         await tab("Appearance")

@@ -103,11 +103,6 @@ export function Settings({
               "Top right",
             ])}
             {select("columns", "Columns", ["1", "2", "3"], 1)}
-            {range("inset", "Edge spacing", 0, 48)}
-            {range("textSize", "Text size", 10, 15)}
-            {range("rowGap", "Row gap", 1, 12)}
-            {range("opacity", "Opacity", 25, 100, "%")}
-            {range("blur", "Background blur", 0, 24)}
             <label className="row">
               Label icons
               <input
@@ -136,7 +131,7 @@ export function Settings({
                 </label>
               ))}
             </div>
-            <button className="box" onClick={() => edit(measurements(look))}>
+            <button className="box" onClick={() => edit(measurements())}>
               Reset measurements
             </button>
           </div>
@@ -249,25 +244,10 @@ export function Settings({
                   </label>
                 ))}
               </div>
-              {range("weight", "Trace width", 0.8, 4, "px", 0.1)}
               {cyber && range("glow", "Waveform glow", 0, 100, "%")}
               {cyber &&
                 p.glass &&
                 range("panelGlow", "Panel glow", 0, 100, "%")}
-              {range("intensity", "Grid intensity", 0, 60, "%")}
-              {select("pattern", "Grid pattern", [
-                "Lines",
-                "Dots",
-                "Major only",
-              ])}
-              {select("style", "Controls", [
-                "Inline values",
-                cyber ? "Paired gauges" : "Paired knobs",
-                "Sliders",
-                "Steppers",
-              ])}
-              {select("spacing", "Spacing", ["Comfortable", "Compact"])}
-              {select("type", "Readouts", ["IBM Plex Mono", "Figtree"])}
             </div>
             <button className="box" onClick={() => edit(appearance(look))}>
               Reset design

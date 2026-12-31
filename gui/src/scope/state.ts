@@ -15,11 +15,13 @@ import {
 export { times };
 export const volts = [0.2, 0.5, 1, 2, 5];
 export const unit = (n: number) =>
-  Math.abs(n) >= 1000
-    ? +(n / 1000).toFixed(3) + " ms"
-    : n
-      ? +n.toPrecision(4) + " µs"
-      : "0 s";
+  Math.abs(n) >= 1e6
+    ? +(n / 1e6).toFixed(6) + " s"
+    : Math.abs(n) >= 1000
+      ? +(n / 1000).toFixed(3) + " ms"
+      : n
+        ? +n.toPrecision(4) + " µs"
+        : "0 s";
 export const rate = (n: number) =>
   n >= 1e6 ? n / 1e6 + " MSa/s" : n / 1000 + " kSa/s";
 export const clamp = (v: number, min: number, max: number) =>
@@ -273,6 +275,7 @@ export function subscribe(canvas: HTMLCanvasElement, paint: () => void) {
               k === "received" ||
               k === "values" ||
               k === "captureStart" ||
+              k === "duration" ||
               k === "peak"
                 ? undefined
                 : v,

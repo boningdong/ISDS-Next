@@ -54,8 +54,7 @@ async def identity(scope):
     await scope.simulator()
     c = scope.c
     await c.call("resize", width=1440, height=900)
-    if scope.node("float")["name"] == "Float":
-        await scope.pointer("float")
+    assert not any(n["name"] in ("Dock", "Float") for n in scope.ui["nodes"])
     plot = scope.node("Two-channel oscilloscope")
     x, y, w, h = plot["bounds"]
     a, b, u, v = scope.node("hide")["bounds"]
@@ -70,7 +69,8 @@ async def identity(scope):
     )
     assert (await c.call("diagnostics"))["inputs"] == count + 1
     assert scope.node("hide")["name"] == "Hide"
-    await scope.pointer("float")
+    await scope.pointer("hide")
+    await scope.wait_control("Show")
     old = scope.node("grid")["ref"]
     token = c.state["snapshot"]
     await scope.pointer("gear")
