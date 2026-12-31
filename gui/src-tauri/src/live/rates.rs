@@ -250,9 +250,17 @@ fn physical_rate_packets() {
             fft["frame"]["frequency"].as_f64(),
             Some((20000. / bin).floor() * bin)
         );
-        for time in [20, 50, 100, 500, 1000, 1500] {
+        for time in [20, 50, 100, 500, 1000, 2000, 1000000] {
             let frame = &poll(&mut d, &format!("shown{i}-{time}"), time, false)["frame"];
             assert!((frame["span"].as_f64().unwrap() - f64::from(time) * 10.).abs() < 1e-8);
+            if time >= 2000 {
+                assert_eq!(frame["history"]["receipt"], true);
+                assert!(
+                    (frame["history"]["duration"].as_f64().unwrap() - 16384. / f64::from(mhz))
+                        .abs()
+                        < 1e-6
+                );
+            }
         }
     }
     assert_eq!(h["skipped"], "2");

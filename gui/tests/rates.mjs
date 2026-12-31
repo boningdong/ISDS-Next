@@ -236,10 +236,11 @@ async function run(width, look) {
       assert(ticks.length >= 3);
       ticks.forEach(([label, x, y, w, h], i) => {
         const expected =
+          (half === 10000 ? 8192 / (current.frame.rate / 1e6) - half : 0) +
           half *
-          (ticks.length === 5
-            ? [-1, -0.6, 0, 0.6, 1][i]
-            : (2 * i) / (ticks.length - 1) - 1);
+            (ticks.length === 5
+              ? [-1, -0.6, 0, 0.6, 1][i]
+              : (2 * i) / (ticks.length - 1) - 1);
         const n = parseFloat(label) * (label.endsWith("ms") ? 1000 : 1);
         assert(Math.abs(n - expected) <= 0.51, `${label} expected ${expected}`);
         assert(
@@ -338,7 +339,7 @@ async function run(width, look) {
     await click("#cursor");
     if (i === 3 || i === 4) {
       for (const [direction, times] of [
-        ["Increase", [500, 1000, 1500]],
+        ["Increase", [500, 1000, 2000]],
         ["Decrease", [1000, 500, 200, 100, 50, 20]],
         ["Increase", [50, 100, 200]],
       ]) {
@@ -346,7 +347,7 @@ async function run(width, look) {
           await click(`[aria-label="${direction} timebase"]`);
           await page.waitForFunction((t) => window.view.time_us === t, time);
           await load(`shown${i}${time === 200 ? "" : "-" + time}`);
-          if (time === 20 || time === 1500)
+          if (time === 20 || time === 2000)
             await shot(`axis${i}-${time}`, false, true);
         }
       }

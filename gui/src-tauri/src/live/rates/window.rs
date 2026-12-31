@@ -78,14 +78,24 @@ fn window_decisions() {
     let miss = bench.inspect(Some(7000), 0, 1, true);
     assert_eq!(miss["frame"]["hit"], false);
     assert_eq!(miss["frame"]["captureStart"], -8192.);
+    let history = poll(&mut bench.desktop, "", 1000000, false);
     let wait = bench.inspect(Some(7000), 2, 2, false);
     assert_eq!(wait["status"], "Waiting for trigger");
     assert_eq!(wait["frame"], miss["frame"]);
+    assert_eq!(
+        poll(&mut bench.desktop, "", 1000000, false)["frame"],
+        history["frame"]
+    );
     let single = bench.inspect(Some(7000), 2, 2, true);
     assert_eq!(single["status"], "Single");
     assert_eq!(single["frame"]["captureStart"], -7000.);
+    let hit = poll(&mut bench.desktop, "", 1000000, false);
     let held = bench.inspect(Some(1), 0, 1, false);
     assert_eq!(single["frame"], held["frame"]);
+    assert_eq!(
+        poll(&mut bench.desktop, "", 1000000, false)["frame"],
+        hit["frame"]
+    );
     bench.desktop.action(Action::Resume).unwrap();
     let wait = bench.inspect(Some(0), 2, 1, false);
     assert_eq!(wait["frame"], held["frame"]);

@@ -33,7 +33,10 @@ export async function connect(generation: number, simulator = false) {
 }
 
 const finite = z.number().finite();
-export const times = [20, 50, 100, 200, 500, 1000, 1500];
+export const times = [
+  20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000,
+  500000, 1000000,
+];
 const values = z.array(finite.nullable()).length(5).nullable();
 // Zero pan is the midpoint, even when the only sample is before it.
 export function scopePanMax(end: number, period: number, length: number) {
@@ -53,6 +56,13 @@ const frame = z
     span: finite.positive(),
     total: finite.positive(),
     captureStart: finite.nonpositive(),
+    history: z
+      .object({
+        duration: finite.positive().max(10_000_000),
+        offset: finite.nonpositive(),
+        receipt: z.boolean(),
+      })
+      .nullish(),
     pan: finite,
     hit: z.boolean(),
     values: z.array(values).length(2),
@@ -65,10 +75,25 @@ const frame = z
     const dt = 1e6 / f.rate,
       end = f.captureStart + f.total;
     const tolerance = 1e-9 * Math.max(1, f.total);
+    if (
+      !Number.isFinite(dt) ||
+      Math.abs(f.total - dt * f.length) > tolerance ||
+      end <= 0
+    )
+      return false;
+    if (f.history) {
+      const { duration, offset } = f.history;
+      return (
+        !f.spectrum &&
+        f.span >= 20000 &&
+        f.span > f.total &&
+        times.includes(f.span / 10) &&
+        duration + tolerance >= f.total &&
+        offset >= Math.min(0, f.span - duration) - tolerance &&
+        Math.abs(f.pan - (end - f.span / 2 + offset)) <= tolerance
+      );
+    }
     return (
-      Number.isFinite(dt) &&
-      Math.abs(f.total - dt * f.length) <= tolerance &&
-      end > 0 &&
       f.pan >= f.captureStart - tolerance &&
       f.pan <=
         (f.spectrum ? end - dt / 2 : scopePanMax(end, dt, f.length)) +
@@ -119,6 +144,8 @@ export function decode(data: ArrayBuffer): Packet {
       ),
     ),
   );
+  if (status.player && status.frame?.history)
+    throw Error("Unexpected replay history");
   let pos = 4 + size;
   const plots: Float32Array[] = [];
   if (status.frame)
