@@ -1,5 +1,7 @@
 # ISDS Next
 
+## Overview
+
 ISDS Next brings the **InstruStar ISDS205C** USB oscilloscope to macOS.
 Compare two signals, find the edge that matters and save a recording you can explore later with the scope unplugged.
 You can also try the whole workflow with a built-in signal simulator.
@@ -8,7 +10,7 @@ You can also try the whole workflow with a built-in signal simulator.
 
 *Space Age · A 1 kHz square wave from a connected ISDS205C.*
 
-## Explore a signal
+## Highlights
 
 Set a rising or falling edge trigger to line up repeating pulses, or use **Single** to hold the first frame that matches.
 Drag the overview to center a transition, then zoom in.
@@ -23,7 +25,7 @@ Open the resulting [`.isds` file](docs/recording.md) later to step through indiv
 *Cyberpunk · The same capture in a different instrument style.
 Both views use the desktop interface rendered in WebKit.*
 
-## One capture, several ways to work
+## Architecture
 
 The [desktop app](gui/README.md) and [interactive terminal](docs/reference.md#watch-the-simulated-scope) share a Rust library for measurements, recording and playback.
 The first app to start a [local session](docs/local-sessions.md) hosts acquisition.
@@ -44,7 +46,7 @@ For example, you can watch the waveform on the desktop and use the [`isds` comma
 The [Model Context Protocol (MCP) server](docs/mcp.md) gives automation clients access to that session too.
 You can reclaim control of sampling settings from an AI client at any time.
 
-## Try it without hardware
+## Get Started
 
 On Apple Silicon macOS, install the [build prerequisites](docs/reference.md#identify-on-apple-silicon-macos), then run these commands from the repository root in a true-color terminal:
 
@@ -61,11 +63,13 @@ Press **q** to quit and confirm with **Y** if prompted.
 Keep `--simulate` in the command above.
 The desktop app normally attempts USB acquisition on launch; use [desktop offline mode](gui/README.md) to open a recording without accessing hardware.
 
-## Hardware support
+## Hardware Support
 
 Physical capture is experimental and currently targets the ISDS205C(1.1) with descriptor revision `0x08`.
 Treat voltages as estimates.
 The sampling clock and continuity between samples remain unverified, so gaps can distort timing and frequency readings.
 Read the [device limitations](docs/reference.md#raw-device-input) before connecting a scope.
 
-**Documentation:** [Full reference](docs/reference.md) · [Desktop](gui/README.md) · [Terminal](docs/reference.md#watch-the-simulated-scope) · [Sessions](docs/local-sessions.md) · [Recordings](docs/recording.md) · [MCP](docs/mcp.md)
+## Documentation
+
+[Full reference](docs/reference.md) · [Desktop](gui/README.md) · [Terminal](docs/reference.md#watch-the-simulated-scope) · [Sessions](docs/local-sessions.md) · [Recordings](docs/recording.md) · [MCP](docs/mcp.md)
