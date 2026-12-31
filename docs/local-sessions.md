@@ -7,9 +7,9 @@ Both APIs use the same election and connection limits.
 Clients own analysis, display settings and any explicit disk recording.
 `isds-instrument` shares projection, readings, playback, exact recording and shutdown reporting between the terminal and desktop.
 The desktop bridge retains the elected host until explicit shutdown and joins as an operator.
-The [CLI](../README.md#read-and-change-a-shared-session) hosts acquisition for `record`, joins existing sessions and uses `short_operation` for ordinary standalone reads.
+The [CLI](reference.md#read-and-change-a-shared-session) hosts acquisition for `record`, joins existing sessions and uses `short_operation` for ordinary standalone reads.
 `inspect`, `configure` and exact CLI capture IDs use attach-only access.
-The [interactive scope](../README.md#watch-the-simulated-scope) starts or joins as an operator.
+The [interactive scope](reference.md#watch-the-simulated-scope) starts or joins as an operator.
 Each [MCP stdio server](mcp.md) starts or joins as a single AI peer and keeps that connection through successive calls.
 The terminal inspects control even when frozen or reviewing a clip, and reads current captures independently from local trigger and history decisions.
 An explicit recording adds an attach-only observer for the same instance; the terminal takes its display frames from that observer after append.
@@ -84,11 +84,11 @@ Dropping the host performs cleanup without reporting errors.
 Borrow `DeviceAccess` for identification or capture; the simulator receives no device access.
 It starts no worker or listener.
 On contention only the observer callback can run, after a successful shared handshake.
-The standalone [repeat command](../README.md#repeat-raw-captures) uses `DeviceAccess::repeat` for one bounded batch.
+The standalone [repeat command](reference.md#repeat-raw-captures) uses `DeviceAccess::repeat` for one bounded batch.
 Its observer callback refuses attachment because retained frames cannot establish a fresh acquisition sequence.
 
 `start_or_attach(source, initialize)` attempts one exclusive reservation.
-For `Source::Device`, the library takes the same `CaptureOwner` lock at `~/.isds.lock` as [standalone identification](../README.md#identify-on-apple-silicon-macos).
+For `Source::Device`, the library takes the same `CaptureOwner` lock at `~/.isds.lock` as [standalone identification](reference.md#identify-on-apple-silicon-macos).
 `Source::Simulator` uses `~/.isds/simulator.lock` independently.
 Leave both lock files in place across runs.
 

@@ -75,7 +75,7 @@ For example, `.isds-0123456789abcdef.partial` returns `FileError::InvalidPath`, 
 Validation precedes file creation.
 The writer creates a private random sibling in that reserved namespace exclusively and refuses existing destinations, including symlinks.
 Call `append` for each frame.
-[`isds record`](../README.md#record-explicitly) appends consecutive exact captures from the shared host.
+[`isds record`](reference.md#record-explicitly) appends consecutive exact captures from the shared host.
 An attached recorder checks session health before `finish`; an owning recorder requires successful acquisition and shutdown.
 Transport, worker and endpoint errors all prevent publication, including a device failure discovered during shutdown.
 The CLI reports secondary errors in `cleanup`, with `phases` identifying their stage.

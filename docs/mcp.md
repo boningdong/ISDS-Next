@@ -2,7 +2,7 @@
 
 ## Connect with simulated input
 
-Follow the [build instructions](../README.md#identify-on-apple-silicon-macos).
+Follow the [build instructions](reference.md#identify-on-apple-silicon-macos).
 In a trusted local MCP client, select stdio and supply the equivalent of this launch configuration, replacing the absolute path:
 
 ```json
@@ -23,7 +23,7 @@ An explicit source is mandatory and fixed for the connection.
 The only alternative, `--device`, can start physical acquisition immediately.
 **Physical testing is suspended after a shutdown timeout.**
 Do not enable that option during the suspension.
-The [experimental device limitations](../README.md#raw-device-input) apply.
+The [experimental device limitations](reference.md#raw-device-input) apply.
 
 ## Tools
 
@@ -45,7 +45,7 @@ Pass session, epoch, revision and capture numbers as canonical unsigned decimal 
 
 ### Read one frame
 
-Use `status` to read the [CLI inspect fields](../README.md#read-and-change-a-shared-session).
+Use `status` to read the [CLI inspect fields](reference.md#read-and-change-a-shared-session).
 When `capture_id` is null there is no published frame yet.
 Check `fault` before requesting another status.
 Pass the full returned object to both frame tools; for example, the arguments for `measure` could be:
@@ -56,7 +56,7 @@ Pass the full returned object to both frame tools; for example, the arguments fo
 
 The corresponding CLI invocation is `isds measure --simulate --capture-id simulated:123:2 --channel 1 --json`.
 Use actual IDs and compare its `result` with `structuredContent`.
-The [JSON v1 frame fields](../README.md#json-version-1) preserve units, timing, gaps, quality and unknown values.
+The [JSON v1 frame fields](reference.md#json-version-1) preserve units, timing, gaps, quality and unknown values.
 Reading a capture does not pin it in [bounded history](local-sessions.md#reading-captures).
 An evicted ID returns `capture_expired`; choosing a newer frame is an explicit caller decision.
 Large frames can exceed the client's message or context budget; use `measure` when only statistics are needed.
@@ -89,7 +89,7 @@ Use dedicated stdin and stdout pipes with one UTF-8 JSON-RPC message per line.
 The server processes calls in order and accepts up to 65,536 bytes before each newline.
 Notifications never invoke tools.
 Malformed JSON, invalid requests, unknown methods and unknown tools use JSON-RPC errors.
-Tool failures set `isError` and include `error.code` and `error.message` using the [CLI error identifiers](../README.md#errors-and-exit-status).
+Tool failures set `isError` and include `error.code` and `error.message` using the [CLI error identifiers](reference.md#errors-and-exit-status).
 Diagnostics go to stderr; `--json` is invalid.
 Oversized input, output failure or a response blocked for five seconds ends the connection.
 Discard any partial response and inspect the session before deciding whether to repeat an operation.
@@ -103,7 +103,7 @@ Check process exit status and stderr for acquisition and cleanup errors.
 
 ## Verify locally
 
-Run from the workspace root using Python 3.11 or newer, `uv` and the [build prerequisites](../README.md#identify-on-apple-silicon-macos).
+Run from the workspace root using Python 3.11 or newer, `uv` and the [build prerequisites](reference.md#identify-on-apple-silicon-macos).
 Cargo and `uv` can download missing dependencies into their caches.
 The scripts launch only explicit simulators and use disposable private homes, including temporary session files and an explicit recording in the control test.
 They need no provider key or device.
