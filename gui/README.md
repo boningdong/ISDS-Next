@@ -42,6 +42,9 @@ Use the gear or Escape to return.
 Drag the overview to pan, drag the nearest cursor with cursors enabled, or drag the trigger level on Scope.
 Adjust dials vertically or use arrow, Home and End keys.
 Settings are stored per instrument style in local webview storage.
+Measurements float over the plot; use Hide or Show in their title bar.
+Settings retains placement, columns, icons and reading selection.
+Older trace width, grid styling, control layout, spacing, readout font and measurement styling overrides are ignored.
 Changing the sample rate uses shared control; scale, position, grids, visibility, triggers and hold are local.
 For a revision 08 ISDS205C, select 1 (default), 4, 8, 16 or 48 MSa/s under Acquisition.
 Both channels retain 16,384 samples with the same wide/DC request.

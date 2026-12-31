@@ -329,26 +329,25 @@ async function standardViews() {
       "false",
     );
     await p.locator("#grid").click();
-    await p.locator("#float").click();
+    if (p === page) assert.equal(await p.locator("#float").count(), 0);
     await p.locator("#hide").click();
     assert.equal(await p.locator("#readings").isVisible(), false);
     await p.locator("#hide").click();
-    await p.locator("#float").click();
+    assert(await p.locator("#readings").isVisible());
   }
   await click("#gear");
-  await page.getByLabel("Trace width").press("ArrowRight");
-  assert.equal(await page.locator("#weight").inputValue(), "2.1");
+  await click("#themes button[data-id=silver]");
   await click("#looks button[data-look=cyber]");
-  assert.equal(await page.locator("#weight").inputValue(), "2");
+  assert.equal(await page.locator("body").getAttribute("data-theme"), "arc");
   await click("#looks button[data-look=lab]");
-  assert.equal(await page.locator("#weight").inputValue(), "2.1");
+  assert.equal(await page.locator("body").getAttribute("data-theme"), "silver");
   await page.getByText("Reset design", { exact: true }).click();
-  assert.equal(await page.locator("#weight").inputValue(), "2");
+  assert.equal(await page.locator("body").getAttribute("data-theme"), "tungsten");
   await page.getByText("Measurements", { exact: true }).first().click();
-  await page.locator("#opacity").press("ArrowLeft");
-  assert.equal(await page.locator("#opacity").inputValue(), "84");
+  await page.selectOption("#columns", "1");
+  assert.equal(await page.locator("#columns").inputValue(), "1");
   await page.getByRole("button", { name: "Reset measurements" }).click();
-  assert.equal(await page.locator("#opacity").inputValue(), "85");
+  assert.equal(await page.locator("#columns").inputValue(), "2");
   await page.keyboard.press("Escape");
   await click("#cursor");
   const bounds = await page.locator("canvas").boundingBox();

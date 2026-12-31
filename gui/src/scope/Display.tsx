@@ -196,21 +196,15 @@ export function Readings({
   const s = useView(),
     p = useDesign((d) => d.profiles[d.look]),
     frame = useSession((x) => x.status?.frame);
-  const [floating, float] = useState(true),
-    [hidden, hide] = useState(false),
+  const look = useDesign((d) => d.look);
+  const [hidden, hide] = useState(false),
     [compact, setCompact] = useState(false),
     [open, setOpen] = useState(false);
   const dock = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const article = dock.current!.closest("article")!;
     const observer = new ResizeObserver(() => {
-      // A docked table can claim 45vh plus its case gap. Base this decision
-      // on the article, so hiding the table cannot resize its own threshold.
-      const limit = floating
-        ? article.clientWidth < 465
-          ? 380
-          : 210
-        : Math.min(380, 150 + window.innerHeight * 0.45);
+      const limit = article.clientWidth < 465 ? 380 : 210;
       const small =
         article.clientHeight < limit && !article.closest(".settings");
       setCompact(small);
@@ -218,7 +212,7 @@ export function Readings({
     });
     observer.observe(article);
     return () => observer.disconnect();
-  }, [preview, expanded, floating]);
+  }, [preview, expanded]);
   const delta = Math.abs(s.points[1] - s.points[0]);
   const value = (i: number, j: number) => {
     const n = frame?.values[i]?.[j];
@@ -245,15 +239,14 @@ export function Readings({
         ref={dock}
         id="dock"
         hidden={(expanded && !preview) || (compact && !open)}
-        className={`${compact ? "compact float" : floating || preview ? "float" : ""} ${p.corner % 2 ? "right" : ""} ${p.corner > 1 ? "top" : ""}`}
+        className={`float ${compact ? "compact" : ""} ${p.corner % 2 ? "right" : ""} ${p.corner > 1 ? "top" : ""}`}
         style={variables({
-          "--width":
-            Math.max(207, 22 + p.textSize * (12.3 * p.columns - 1.6)) + "px",
-          "--size": p.textSize + "px",
-          "--gap": p.rowGap + "px",
-          "--opacity": p.opacity + "%",
-          "--inset": p.inset + "px",
-          "--blur": p.blur + "px",
+          "--width": Math.max(207, 22 + 14 * (12.3 * p.columns - 1.6)) + "px",
+          "--size": "14px",
+          "--gap": "6px",
+          "--opacity": look === "cyber" ? "80%" : "85%",
+          "--inset": "16px",
+          "--blur": "4px",
         })}
       >
         <div className="title">
@@ -270,15 +263,7 @@ export function Readings({
                   : unit(delta * frame.span))
               : ""}
           </span>
-          <button
-            hidden={compact}
-            className="push"
-            id="float"
-            onClick={() => float(!floating)}
-          >
-            {floating ? "Dock" : "Float"}
-          </button>
-          <button id="hide" onClick={() => hide(!hidden)}>
+          <button className="push" id="hide" onClick={() => hide(!hidden)}>
             {hidden ? "Show" : "Hide"}
           </button>
         </div>
@@ -312,40 +297,6 @@ export function Readings({
               <p>Enable a channel to see readings.</p>
             )}
           </div>
-          <table>
-            <thead>
-              <tr>
-                {[
-                  "Channel",
-                  "Frequency",
-                  "Period",
-                  "Peak-to-peak",
-                  "RMS",
-                  "Mean",
-                ].map((h) => (
-                  <th key={h}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {s.enabled.map(
-                (on, i) =>
-                  on && (
-                    <tr
-                      key={i}
-                      style={variables({
-                        "--mark": i ? "var(--b)" : "var(--a)",
-                      })}
-                    >
-                      <td>● CH{i + 1}</td>
-                      {[1, 4, 0, 2, 3].map((j) => (
-                        <td key={j}>{value(i, j)}</td>
-                      ))}
-                    </tr>
-                  ),
-              )}
-            </tbody>
-          </table>
         </div>
       </div>
     </>

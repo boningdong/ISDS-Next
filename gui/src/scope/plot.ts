@@ -179,7 +179,7 @@ export function plot(
       active = css("active"),
       font = `${w < 550 ? 10 : 11}px ${css("mono")}`;
     const light = cyber ? (p.glow / 100) * (mode === "dark" ? 1 : 0.46) : 0;
-    const weight = p.weight;
+    const weight = 2;
     const nav = meta && timeWindow(meta);
     const missing = nav?.missing && !s.spectrum;
     function clipCapture(coverage: number[]) {
@@ -381,14 +381,13 @@ export function plot(
     const paths = [tracePath(0, false), tracePath(1, false)];
     if (light) paths.forEach((path, i) => trace(path, i, true));
     if (s.grid) {
-      const alpha = p.intensity / 100,
-        pattern = p.pattern;
+      const alpha = 0.18;
       ctx.globalAlpha = alpha;
       for (let x = 0; x <= 10; x++)
         line(left + (x * W) / 10, top, left + (x * W) / 10, bot, axis);
       for (let y = top; y <= bot + 0.1; y += div) line(left, y, right, y, axis);
       ctx.globalAlpha = alpha * 0.38;
-      if (pattern === 0) {
+      {
         for (let i = 1; i < 50; i++)
           if (i % 5)
             line(
@@ -408,24 +407,17 @@ export function plot(
             axis,
             0.75,
           );
-      } else if (pattern === 1) {
-        ctx.fillStyle = axis;
-        ctx.globalAlpha = Math.min(1, alpha * 1.8);
-        for (let x = left; x < right; x += W / 50)
-          for (let y = top; y < bot; y += div / 4) ctx.fillRect(x, y, 1.3, 1.3);
       }
       ctx.globalAlpha = Math.min(1, alpha * 3.8);
       if (look === "space") {
         // A traditional scope graticule carries its short subdivisions along the center axes.
         const center = left + W / 2;
         for (let i = 1; i < (split ? 80 : 40); i++) {
-          if (pattern === 2 && i % 5) continue;
           const y = top + (i * div) / 5,
             tick = i % 5 === 0 ? 4 : 2;
           line(center - tick, y, center + tick, y, axis);
         }
         for (let i = 1; i < 50; i++) {
-          if (pattern === 2 && i % 5) continue;
           const x = left + (i * W) / 50,
             tick = i % 5 === 0 ? 4 : 2;
           for (let j = 0; j < (split ? 2 : 1); j++)
